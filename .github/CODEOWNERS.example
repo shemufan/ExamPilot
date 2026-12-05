@@ -1,0 +1,20 @@
+# 真实 GitHub login 全员确认后，复制为 CODEOWNERS 并替换以下角色占位。
+# 未启用规则；不以仓库 owner 推定所有成员的 GitHub 身份。
+# LEAD=佘沐繁 FRONTEND=王塬鑫 BACKEND=黄茂军 QA=张贯一
+# *                                        <LEAD_LOGIN>
+# /frontend/                               <FRONTEND_LOGIN>
+# /backend/                                <BACKEND_LOGIN>
+# /backend/app/application/agents/          <LEAD_LOGIN>
+# /backend/app/application/workflows/       <LEAD_LOGIN>
+# /backend/app/application/schemas/agent/   <LEAD_LOGIN> <BACKEND_LOGIN>
+# /contracts/                              <LEAD_LOGIN> <BACKEND_LOGIN>
+# /contracts/openapi.yaml                  <BACKEND_LOGIN> <FRONTEND_LOGIN>
+# /contracts/agent/                        <LEAD_LOGIN> <BACKEND_LOGIN>
+# /contracts/examples/                     <QA_LOGIN>
+# /tests/                                  <QA_LOGIN>
+# /evaluation/                             <QA_LOGIN>
+# /docs/testing/                           <QA_LOGIN>
+# /.github/workflows/                      <QA_LOGIN> <LEAD_LOGIN>
+# /deploy/                                 <BACKEND_LOGIN>
+# /compose.yaml                            <BACKEND_LOGIN>
+# /.env.example                            <BACKEND_LOGIN>

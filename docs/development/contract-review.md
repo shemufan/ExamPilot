@@ -1,0 +1,69 @@
+# v2.0 契约审查记录
+
+范围：Task 2 / W1-02。原interface-contracts.md、project-structure.md、team-ownership.md及CONTRIBUTING.md保持不变。
+逐一解析原文140个JSON代码块，语法均合法；导出的样例保留原值、原行号和源文件SHA-256，不静默修正样例。
+
+## CRV-01：REST真源与生成方向
+
+位置：interface-contracts.md §10.1（约4622行）描述从Pydantic/FastAPI导出REST；本次任务§五明确REST以OpenAPI为真源。
+影响：若继续Task 1导出方式，会把完整64业务契约覆盖成只有健康接口的文档。
+处理：按本次用户明确指令，OpenAPI→Python/TS；健康接口独立导出runtime-openapi.yaml。
+最小文档修正建议：§10.1区分“REST定义真源”和“运行时已实现路由导出”，不把接口定义当作接口实现。
+状态：本次指令已解决生成方向，不阻塞代码生成；需四方审阅文档表述。
+
+## CRV-02：ReadTools显式ctx与绑定ctx两种表述
+
+位置：§7.2（3901行附近）要求注入绑定ctx的gateway，但方法签名仍显式接收ctx；§7.5（4206行）称WorkflowPorts.tools为绑定ctx的ReadTools。
+影响：若让模型直接填写内部方法签名，会把ctx/user_id/consent_id暴露成工具参数；若删去所有ctx又不符合内部I/O端口约定。
+处理：ReadTools严格保留原文显式ctx签名；另列BoundReadTools描述服务器绑定后的调用视图。
+工具参数JSON Schema只有course_id/query/top_k或chunk_id，不含上下文；测试Fake展示绑定方式，生产未注册gateway。
+最小修正建议：明确ReadTools为内部端口，BoundReadTools为模型可见接口，并由服务端绑定二者。
+状态：不阻塞DTO/Schema生成；真实gateway/工作流集成前需佘沐繁、黄茂军共同确认命名与注入方式。
+
+## CRV-03：PDF 416缺少专属错误码
+
+位置：API-19（992行）承诺Range 206与416；§2.3的HTTP错误表未给416映射。
+影响：能定义416的状态、JSON错误结构和Content-Range，但不能推定一个新业务error.code。
+处理：OpenAPI明确声明416及统一ErrorResponse，并用x-contract-review标记本条；未发明RANGE_NOT_SATISFIABLE等新枚举。
+最小修正建议：后端、前端、QA确认416使用现有哪个code，或通过正式变更新增专用code并同步枚举/测试。
+状态：结构与类型生成不阻塞；416分支的最终错误码约定仍未冻结，PDF真实接口实现前必须确认。
+
+## CRV-04：描述空串是专门定义的例外
+
+位置：§2.1一般描述长度1–2000；API-09（526行）、API-22（1078行）明确description默认空串。
+影响：若所有描述都用minLength=1，合法省略后得到的默认值会违反自身Schema，也无法表示手动知识点的空描述。
+处理：Course/KnowledgePoint及其输入的DescriptionText使用0–2000，默认值严格按两个接口保留；理由、解释、反馈及Agent生成描述仍要求非空。
+最小修正建议：§2.1注明“专门定义默认空串的description除外”。这是已有专门规则优先，不是新业务行为。
+状态：不阻塞生成；由后端/Agent/前端/QA确认表述统一。
+
+## CRV-05：需输入上下文或真实适配器才能验证的规则
+
+位置：§6.2的page/chunk顺序和3072 tokens、§6.3的题量/分配与语义来源、§6.4空任务例外、§7授权/预算/租约、§8完整排程与发布校验。
+影响：EvidenceChunk未带chunk序号，无法仅从DTO证明同页片段顺序；token上限依赖指定tokenizer；PlanningOutput本身不含“全部工作已完成”的权威状态。
+处理：DTO校验已有字段的类型、边界、唯一性和可本地判断的关系；Schema记录相关上下文约束，不下载tokenizer/模型，不用字符数冒充token数。
+题目恰好达到某次输入question_count、来源确属本课程、保留既有任务/依赖、实际排程硬约束及发布权限由DataPort/业务服务执行。
+最小修正建议：在契约中明确结构校验、输入输出成对校验、授权校验及真实效果评估的层次；如需DTO验证同页顺序，应经评审补充可验证序号。
+状态：不阻塞结构契约生成；真实业务和Agent效果验收不能据此宣称通过。
+
+## CRV-06：整卷题量与单批AssessmentInput的交接容量
+
+位置：API-27允许1–20题；§6.3规定AssessmentInput.question_count为单批1–10；§7.3的load_assessment_input返回单个AssessmentInput，同时称批次由工作流切分。
+影响：如果直接把11–20题的整卷请求传给这个端口，返回类型不能表达分批前的完整分配快照；分别重算每批分配又可能改变整卷round-robin数量。
+处理：保留HTTP与WorkflowRequest的1–20上限，保留Agent单批1–10，不静默把整卷限为10或放宽Agent上限；Protocol严格保留现有返回签名。
+最小修正建议：双方确认是在调用端口前显式传入已确定的批次，还是让端口返回完整分配/批次集合；后者需要正式修订端口返回DTO及相应Schema。
+状态：不阻塞当前类型/Schema生成；11–20题真实工作流的分配交接仍待佘沐繁、黄茂军、QA确认，不能据当前契约测试声称该业务链路可运行。
+
+## 已从完整示例确认的字段澄清
+
+- API-32第1557行明确isCorrect=null：QuestionResult保留必填boolean|null；valid题返回boolean，pending_review/invalid返回null。
+- API-40初次/重规划异步202，manual_adjustment同步201；不能以API索引只列202而漏掉201。
+- API-12/13、API-34、API-59/60的初始revision=0是§2.1一般revision≥1的明确例外，分别建InitialRevision。
+- “新增任务不传稳定key”按完整PlanningOutput示例表示existing_task_key必填且为null；不省略该字段，不改成模型指定正式主键。
+- 固定示例的考试“未来”相对于输入now_at校验，不依赖测试机器当前日期，避免样例随年月自动失效。
+
+## 生成器实现说明
+
+PATCH通过锁定版本Pydantic 2.12.4的实验性MISSING区分未提供与null，负例和序列化测试覆盖此差异；升级Pydantic须重跑契约测试。
+TS的JsonValue递归别名由同一个OpenAPI JsonValue Schema生成；判别联合显式声明mapping，保留真实wire枚举值而不是组件名称。
+REST生成DTO附带同源生成的Schema元数据，执行可表达的组合/条件约束；分数multipleOf=0.01使用十进制校验，避免合法0.29被二进制浮点误拒绝。
+未发现需要删除、改写或排除的原始JSON样例。仍需四位负责人及非作者PR审查，不能用本记录代替批准。

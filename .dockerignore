@@ -1,0 +1,15 @@
+.git
+.agents
+.codex
+.aws
+.tools
+.cache
+.env
+.env.*
+**/node_modules
+**/dist
+**/.venv
+**/__pycache__
+runtime
+uploads
+model-cache

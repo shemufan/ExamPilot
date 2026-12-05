@@ -1,0 +1,78 @@
+name: exampilot
+
+x-backend: &backend
+  image: exampilot-backend:bootstrap
+  build:
+    context: ./backend
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-exampilot}:${POSTGRES_PASSWORD:-local_dev_only}@db:5432/${POSTGRES_DB:-exampilot}
+    PRIVATE_STORAGE_PATH: /data/uploads
+    EMBEDDING_MODEL_PATH: /models/multilingual-e5-small
+    EMBEDDING_LOCAL_FILES_ONLY: "true"
+  volumes:
+    - private-pdf:/data/uploads
+    - embedding-models:/models:ro
+  init: true
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.1-pg17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-exampilot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_only}
+      POSTGRES_DB: ${POSTGRES_DB:-exampilot}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *backend
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/db', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.entrypoints.worker.main"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  private-pdf:
+  embedding-models:

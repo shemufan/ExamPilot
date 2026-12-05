@@ -1,0 +1,62 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run contracts:check
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run build
+
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg17
+        env:
+          POSTGRES_USER: exampilot
+          POSTGRES_PASSWORD: ci_only
+          POSTGRES_DB: exampilot_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U exampilot -d exampilot_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://exampilot:ci_only@127.0.0.1:5432/exampilot_test
+      TEST_DATABASE_URL: postgresql+psycopg://exampilot:ci_only@127.0.0.1:5432/exampilot_test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: uv run ruff check app tests migrations ../tests
+      - run: uv run ruff format --check app tests migrations ../tests
+      - run: uv run alembic upgrade head
+      - run: uv run pytest
+      - run: uv run python -m app.entrypoints.worker.main --check
+      - run: docker compose -f ../compose.yaml config --quiet
