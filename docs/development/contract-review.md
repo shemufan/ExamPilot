@@ -55,6 +55,12 @@
 
 Phase 5 联调验收例：整卷请求 11 题，按完整范围只分配一次，得到考点 A=6、B=5。首批携带 A6+B4，次批携带 B1；每个已分配考点在所属批至少带一段自己的有效原始来源。合并校验应得到 11 道规范化题干互不重复的题，整卷配额仍为 A=6、B=5。批次仅消费已分配的配额，Agent 每批上限仍为 10 题。
 
+## CRV-07：重规划新增任务范围
+
+位置：§6.4 重规划快照。课程范围包含可供解释的知识点，必需覆盖清单只列待覆盖必需点，完成记录也未携带知识点映射。这些字段无法区分仅因完成而退出待办的知识点与本次获准新增的非必需复习。
+
+Phase 5 交接：后端从同一权威快照修订读取任务与知识点关联、完成进度和本次允许新增的学习范围。可信调用方用 `ReplanningModelPort(ctx=ctx, model=ports.model, allowed_new_knowledge_point_ids=frozenset(ids))` 将该集合传给 Planning Agent；无可新增点应显式传空集合。新任务的每个知识点均需在集合内，已保留旧任务按原有身份及约束验证。若上游尚不能提供该集合，重规划在模型调用前拒绝。现有 `PlanningInput`、`JobContext`、`DataPort` 和对外接口维持原定义，其他 Phase 5 工作流可独立推进。
+
 ## 已从完整示例确认的字段澄清
 
 - API-32第1557行明确isCorrect=null：QuestionResult保留必填boolean|null；valid题返回boolean，pending_review/invalid返回null。
