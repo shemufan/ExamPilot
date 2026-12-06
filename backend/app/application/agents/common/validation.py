@@ -14,22 +14,22 @@ def validate_output[Output: AgentOutput](
     if type(output) is output_type:
         try:
             payload = output.model_dump_json(warnings="error")
-            if not _has_undeclared_fields(output):
+            if not has_undeclared_fields(output):
                 return output_type.model_validate_json(payload, strict=True)
         except (ValidationError, PydanticSerializationError):
             pass
     raise ContractError("MODEL_OUTPUT_INVALID", "模型输出不符合指定结构。")
 
 
-def _has_undeclared_fields(value: object) -> bool:
+def has_undeclared_fields(value: object) -> bool:
     # Pydantic serialization can omit undeclared fields injected via an unchecked model copy.
     if isinstance(value, BaseModel):
         fields = vars(value)
         return bool(value.model_extra or fields.keys() - type(value).model_fields.keys()) or any(
-            _has_undeclared_fields(field) for field in fields.values()
+            has_undeclared_fields(field) for field in fields.values()
         )
     if isinstance(value, list):
-        return any(_has_undeclared_fields(item) for item in value)
+        return any(has_undeclared_fields(item) for item in value)
     return False
 
 
