@@ -5,7 +5,8 @@ import { useCourses } from "../workspace/courses";
 import { activeMode, studyModes } from "../workspace/preferences";
 import { workspaceRoutes } from "../workspace/routes";
 
-const { selected, refresh, examDays, sprintSuggested } = useCourses();
+const { selected, refresh, loading, error, examDays, sprintSuggested } =
+  useCourses();
 const learningAvailable = computed(() =>
   workspaceRoutes.some((route) => route.path === "/learning"),
 );
@@ -16,6 +17,10 @@ onMounted(refresh);
   <section aria-labelledby="workspace-title">
     <h1 id="workspace-title">学习概览</h1>
     <p class="intro">选择课程与学习场景，从下一项可执行的任务开始。</p>
+    <p v-if="loading" role="status">正在加载课程…</p>
+    <p v-if="error" class="ep-error" role="alert">
+      {{ error }} <button type="button" @click="refresh">重试</button>
+    </p>
     <div class="ep-card">
       <h2>{{ studyModes[activeMode].label }}</h2>
       <p v-if="selected">当前课程 · {{ selected.name }}</p>
