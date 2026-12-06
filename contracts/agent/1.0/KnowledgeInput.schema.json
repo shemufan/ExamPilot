@@ -1,0 +1,89 @@
+{
+  "$defs": {
+    "EvidenceChunk": {
+      "additionalProperties": false,
+      "properties": {
+        "chunk_id": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "material_id": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string",
+          "x-max-tokenizer-tokens": 384
+        }
+      },
+      "required": [
+        "chunk_id",
+        "material_id",
+        "page",
+        "text"
+      ],
+      "title": "EvidenceChunk",
+      "type": "object"
+    },
+    "Identifier": {
+      "maxLength": 80,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "batch_count": {
+      "minimum": 1,
+      "title": "Batch Count",
+      "type": "integer"
+    },
+    "batch_index": {
+      "minimum": 0,
+      "title": "Batch Index",
+      "type": "integer"
+    },
+    "course_id": {
+      "$ref": "#/$defs/Identifier"
+    },
+    "material_id": {
+      "$ref": "#/$defs/Identifier"
+    },
+    "material_revision": {
+      "minimum": 1,
+      "title": "Material Revision",
+      "type": "integer"
+    },
+    "page_chunks": {
+      "items": {
+        "$ref": "#/$defs/EvidenceChunk"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "title": "Page Chunks",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "course_id",
+    "material_id",
+    "material_revision",
+    "batch_index",
+    "batch_count",
+    "page_chunks"
+  ],
+  "title": "KnowledgeInput",
+  "type": "object"
+}

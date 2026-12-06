@@ -1,5 +1,7 @@
-"""Shared Agent generation helpers are reserved for 佘沐繁.
+"""Shared Prompt construction and typed generation for Agents."""
 
-Prompt, model-call strategy and structured-output handling are not implemented.
-Infrastructure adapters and authorization/budget enforcement remain backend-owned.
-"""
+from .generation import generate_typed
+from .prompts import build_messages
+from .validation import require_allowed_refs, require_exact_count
+
+__all__ = ["build_messages", "generate_typed", "require_allowed_refs", "require_exact_count"]

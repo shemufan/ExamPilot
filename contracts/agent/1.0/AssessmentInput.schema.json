@@ -1,0 +1,190 @@
+{
+  "$defs": {
+    "AssessmentKind": {
+      "enum": [
+        "diagnostic",
+        "retest"
+      ],
+      "type": "string"
+    },
+    "DescriptionText": {
+      "maxLength": 2000,
+      "minLength": 0,
+      "type": "string"
+    },
+    "EvidenceChunk": {
+      "additionalProperties": false,
+      "properties": {
+        "chunk_id": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "material_id": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "page": {
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string",
+          "x-max-tokenizer-tokens": 384
+        }
+      },
+      "required": [
+        "chunk_id",
+        "material_id",
+        "page",
+        "text"
+      ],
+      "title": "EvidenceChunk",
+      "type": "object"
+    },
+    "Identifier": {
+      "maxLength": 80,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "type": "string"
+    },
+    "KnowledgeOrigin": {
+      "enum": [
+        "generated",
+        "manual"
+      ],
+      "type": "string"
+    },
+    "KnowledgeRef": {
+      "additionalProperties": false,
+      "properties": {
+        "chapter": {
+          "$ref": "#/$defs/ShortText"
+        },
+        "course_id": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "description": {
+          "$ref": "#/$defs/DescriptionText"
+        },
+        "included": {
+          "title": "Included",
+          "type": "boolean"
+        },
+        "knowledge_point_id": {
+          "$ref": "#/$defs/Identifier"
+        },
+        "origin": {
+          "$ref": "#/$defs/KnowledgeOrigin"
+        },
+        "source_chunk_ids": {
+          "$ref": "#/$defs/UniqueIds"
+        },
+        "title": {
+          "$ref": "#/$defs/ShortText"
+        }
+      },
+      "required": [
+        "knowledge_point_id",
+        "course_id",
+        "title",
+        "chapter",
+        "description",
+        "source_chunk_ids",
+        "origin",
+        "included"
+      ],
+      "title": "KnowledgeRef",
+      "type": "object"
+    },
+    "QuestionAllocation": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "knowledge_point_id": {
+          "$ref": "#/$defs/Identifier"
+        }
+      },
+      "required": [
+        "knowledge_point_id",
+        "count"
+      ],
+      "title": "QuestionAllocation",
+      "type": "object"
+    },
+    "ShortText": {
+      "maxLength": 120,
+      "minLength": 1,
+      "type": "string"
+    },
+    "UniqueIds": {
+      "items": {
+        "$ref": "#/$defs/Identifier"
+      },
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "course_id": {
+      "$ref": "#/$defs/Identifier"
+    },
+    "evidence_chunks": {
+      "items": {
+        "$ref": "#/$defs/EvidenceChunk"
+      },
+      "maxItems": 40,
+      "minItems": 1,
+      "title": "Evidence Chunks",
+      "type": "array"
+    },
+    "kind": {
+      "$ref": "#/$defs/AssessmentKind"
+    },
+    "knowledge_points": {
+      "items": {
+        "$ref": "#/$defs/KnowledgeRef"
+      },
+      "maxItems": 20,
+      "minItems": 1,
+      "title": "Knowledge Points",
+      "type": "array"
+    },
+    "question_allocations": {
+      "items": {
+        "$ref": "#/$defs/QuestionAllocation"
+      },
+      "maxItems": 20,
+      "minItems": 1,
+      "title": "Question Allocations",
+      "type": "array"
+    },
+    "question_count": {
+      "maximum": 10,
+      "minimum": 1,
+      "title": "Question Count",
+      "type": "integer"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "course_id",
+    "kind",
+    "question_count",
+    "knowledge_points",
+    "evidence_chunks",
+    "question_allocations"
+  ],
+  "title": "AssessmentInput",
+  "type": "object"
+}
