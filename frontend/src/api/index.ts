@@ -8,6 +8,7 @@ if (import.meta.env.PROD && mockEnabled) {
 }
 
 const client = createApiClient(mockEnabled);
+export const apiClient = createApiClient(false);
 export const checkApiHealth = () => client.get<HealthResponse>("/health");
 export const checkDatabaseHealth = () =>
   client.get<DatabaseHealthResponse>("/health/db");
