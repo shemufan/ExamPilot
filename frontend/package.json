@@ -13,7 +13,7 @@
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
     "lint": "eslint . --max-warnings 0",
-    "format:check": "prettier --check src tests scripts *.ts *.mjs *.json index.html",
+    "format:check": "prettier --check --end-of-line auto src tests scripts *.ts *.mjs *.json index.html",
     "contracts:generate": "node scripts/generate-contracts.mjs",
     "contracts:check": "node scripts/generate-contracts.mjs --check"
   },

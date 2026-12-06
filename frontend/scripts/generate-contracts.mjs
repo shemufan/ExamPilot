@@ -63,7 +63,7 @@ const rendered = await prettier.format(astToString(ast), {
 
 if (process.argv.includes("--check")) {
   const current = await readFile(target, "utf8");
-  if (current !== rendered)
+  if (current.replaceAll("\r\n", "\n") !== rendered)
     throw new Error("Generated TypeScript differs; run contracts:generate");
 } else {
   await writeFile(target, rendered, "utf8");
