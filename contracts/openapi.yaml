@@ -613,7 +613,7 @@
       "x-api-id": "API-12"
       "x-requirements": "UC-13"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -622,7 +622,7 @@
       "parameters": []
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回当前用户的可用学习时间，未配置时返回初始值。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"

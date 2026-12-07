@@ -20,6 +20,7 @@ from app.config import Settings
 from app.domain.delete_previews import DeleteImpact, DeletePreviewSigner
 from app.entrypoints.api.dependencies import get_login_service
 from app.entrypoints.api.main import create_app
+from app.infrastructure.db.models.availability import AvailabilityRow
 from app.infrastructure.db.session import configure_event_loop
 
 pytestmark = pytest.mark.integration
@@ -253,6 +254,87 @@ async def _delete_test_account(app, username):
         await connection.execute(
             text("DELETE FROM users WHERE username = :username"), {"username": username}
         )
+
+
+def test_availability_read_loads_only_the_session_users_settings(database_url):
+    usernames = [f"availability{uuid4().hex[:18]}" for _ in range(2)]
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as owner,
+            _account_client(app) as other,
+        ):
+            try:
+                user = await _register_account(owner, usernames[0])
+                other_user = await _register_account(other, usernames[1])
+                await _login_account(owner, usernames[0])
+                await _login_account(other, usernames[1])
+
+                initial = await owner.get("/api/availability")
+                assert initial.status_code == 200
+                assert initial.json()["revision"] == 0
+
+                weekly = [{"weekday": 1, "start": "19:00", "end": "21:00"}]
+                overrides = [
+                    {
+                        "date": "2026-12-12",
+                        "slots": [{"start": "09:00", "end": "10:00"}],
+                        "dailyLimitMinutes": None,
+                    }
+                ]
+                async with app.state.runtime.engine.begin() as connection:
+                    await connection.execute(
+                        AvailabilityRow.__table__.insert().values(
+                            user_id=user["id"],
+                            revision=4,
+                            timezone="Asia/Tokyo",
+                            planning_start_at=datetime.fromisoformat("2026-12-06T19:00:00+09:00"),
+                            daily_limit_minutes=120,
+                            weekly_slots=weekly,
+                            date_overrides=overrides,
+                        )
+                    )
+
+                saved = await owner.get("/api/availability")
+                assert saved.status_code == 200, saved.text
+                assert saved.json() == {
+                    "revision": 4,
+                    "timezone": "Asia/Tokyo",
+                    "planningStartAt": "2026-12-06T10:00:00Z",
+                    "dailyLimitMinutes": 120,
+                    "weeklySlots": weekly,
+                    "dateOverrides": overrides,
+                }
+                unconfigured = await other.get("/api/availability")
+                assert unconfigured.status_code == 200
+                assert unconfigured.json() == initial.json()
+
+                token_hash = sha256(owner.cookies["ep_session"].encode("ascii")).digest()
+                async with app.state.runtime.engine.begin() as connection:
+                    assert (
+                        await connection.scalar(
+                            text("SELECT revision FROM user_availability WHERE user_id = :id"),
+                            {"id": other_user["id"]},
+                        )
+                        is None
+                    )
+                    await connection.execute(
+                        text(
+                            "UPDATE sessions SET idle_expires_at = now() WHERE token_hash = :hash"
+                        ),
+                        {"hash": token_hash},
+                    )
+
+                expired = await owner.get("/api/availability")
+                assert expired.status_code == 401
+                assert expired.json()["error"]["code"] == "UNAUTHENTICATED"
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
 
 
 def test_course_listing_returns_only_active_courses_in_exam_order(database_url):
