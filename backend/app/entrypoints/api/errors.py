@@ -5,6 +5,14 @@ from starlette.exceptions import HTTPException
 
 from app.application.errors import ContractError
 
+_CONTRACT_ERROR_STATUS = {
+    "BAD_REQUEST": 400,
+    "FORBIDDEN": 403,
+    "USERNAME_TAKEN": 409,
+    "INVALID_INPUT": 422,
+    "SERVICE_UNAVAILABLE": 503,
+}
+
 
 def error_response(
     request: Request,
@@ -35,7 +43,7 @@ def install_exception_handlers(app: FastAPI) -> None:
     async def contract_error(request: Request, error: ContractError) -> JSONResponse:
         return error_response(
             request,
-            503 if error.code == "SERVICE_UNAVAILABLE" else 500,
+            _CONTRACT_ERROR_STATUS.get(error.code, 500),
             error.code,
             error.message,
             error.retryable,

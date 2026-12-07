@@ -2511,7 +2511,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 账号创建成功。 */
       201: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];

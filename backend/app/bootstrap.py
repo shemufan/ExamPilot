@@ -2,13 +2,16 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
+from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.health import HealthService
 from app.config import Settings
+from app.infrastructure.db.repositories.users import PostgresUserRepository
 from app.infrastructure.db.session import (
     PostgresProbe,
     create_database_engine,
     create_session_factory,
 )
+from app.infrastructure.passwords import Argon2PasswordHasher
 
 
 @dataclass
@@ -17,6 +20,7 @@ class Runtime:
     engine: AsyncEngine
     sessions: async_sessionmaker
     health: HealthService
+    registration: RegistrationService
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -25,9 +29,11 @@ class Runtime:
 def build_runtime(settings: Settings | None = None) -> Runtime:
     config = settings or Settings()
     engine = create_database_engine(config)
+    sessions = create_session_factory(engine)
     return Runtime(
         settings=config,
         engine=engine,
-        sessions=create_session_factory(engine),
+        sessions=sessions,
         health=HealthService(PostgresProbe(engine, config.database_connect_timeout_seconds)),
+        registration=RegistrationService(PostgresUserRepository(sessions), Argon2PasswordHasher()),
     )

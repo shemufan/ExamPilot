@@ -2,7 +2,7 @@
 "info":
   "title": "ExamPilot REST Contract"
   "version": "2.0.0"
-  "description": "Contract-only baseline v2.0 for the 64 ExamPilot business REST endpoints."
+  "description": "ExamPilot business REST contract v2.0. Implementation status is listed per operation."
 "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema"
 "servers":
   - 
@@ -15,7 +15,7 @@
   - 
     "name": "UI-extension"
 "x-source-document": "docs/development/interface-contracts.md"
-"x-implementation-status": "contract-only"
+"x-implementation-status": "partially-implemented"
 "x-client-response-policy": "Ignore unknown response fields; requests reject unknown fields."
 "x-session-policy":
   "cookie": "ep_session"
@@ -35,7 +35,7 @@
       "x-api-id": "API-01"
       "x-requirements": "UC-06"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security": []
@@ -44,7 +44,7 @@
           "$ref": "#/components/parameters/Origin"
       "responses":
         "201":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "账号创建成功。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
