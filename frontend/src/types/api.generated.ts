@@ -175,6 +175,7 @@ export interface paths {
      * UC-11/21
      * @description UC-11/21。清理该课程资料、知识点、测验、掌握及检索；历史/当前关联任务保留必要快照并标 unavailable；不自动创建新版本。
      *     DELETE_PREVIEW_STALE、VERSION_CONFLICT、INVALID_STATE。
+     *     当前支持课程自身的确认删除与幂等重试；关联数据清理随各模块持久化接入。
      */
     delete: operations["api54"];
     options?: never;
@@ -2852,7 +2853,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回课程删除结果和更新后的规划输入版本。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];

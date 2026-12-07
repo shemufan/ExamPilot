@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.application.services.accounts_courses.account_session import AccountSessionService
 from app.application.services.accounts_courses.course_creation import CourseCreationService
+from app.application.services.accounts_courses.course_delete import CourseDeleteService
 from app.application.services.accounts_courses.course_delete_preview import (
     CourseDeletePreviewService,
 )
@@ -38,6 +39,7 @@ class Runtime:
     login: LoginService
     account_session: AccountSessionService
     course_creation: CourseCreationService
+    course_delete: CourseDeleteService
     course_delete_preview: CourseDeletePreviewService
     course_detail: CourseDetailService
     course_listing: CourseListingService
@@ -52,7 +54,6 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
     engine = create_database_engine(config)
     sessions = create_session_factory(engine)
     users = PostgresUserRepository(sessions)
-    courses = PostgresCourseRepository(sessions)
     passwords = Argon2PasswordHasher()
     signing_key = config.delete_preview_signing_key.get_secret_value().encode("utf-8")
     if not signing_key and config.app_env != "production":
@@ -60,6 +61,7 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
     delete_preview_signer = (
         DeletePreviewSigner(signing_key) if len(signing_key) >= DELETE_PREVIEW_KEY_BYTES else None
     )
+    courses = PostgresCourseRepository(sessions, delete_preview_signer)
     return Runtime(
         settings=config,
         engine=engine,
@@ -71,6 +73,7 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
             PostgresAccountSessionRepository(sessions), passwords
         ),
         course_creation=CourseCreationService(courses),
+        course_delete=CourseDeleteService(courses),
         course_delete_preview=CourseDeletePreviewService(courses, delete_preview_signer),
         course_detail=CourseDetailService(courses),
         course_listing=CourseListingService(courses),

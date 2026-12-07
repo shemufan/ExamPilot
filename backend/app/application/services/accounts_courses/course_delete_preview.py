@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 from app.application.errors import ContractError
 from app.application.ports.courses import CourseDeletePreviewRepository
-from app.application.schemas.api.generated import DeleteCounts, DeletePreview
+from app.application.schemas.api.generated import DeletePreview
 from app.domain.delete_previews import DELETE_PREVIEW_TTL, DeletePreviewClaims, DeletePreviewSigner
 
 
@@ -35,13 +35,7 @@ class CourseDeletePreviewService:
             resource_id=claims.resource_id,
             delete_token=self.signer.sign(claims),
             expires_at=expires_at,
-            counts=DeleteCounts(
-                materials=len(impact.material_ids),
-                knowledge_points=len(impact.knowledge_point_ids),
-                assessments=len(impact.assessment_ids),
-                submissions=len(impact.submission_ids),
-                affected_tasks=len(impact.affected_task_keys),
-            ),
+            counts=snapshot.counts(),
             affected_task_keys=sorted(impact.affected_task_keys),
             warnings=[],
         )

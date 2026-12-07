@@ -12,9 +12,11 @@ from app.application.schemas.api.generated import (
     CourseMutationResponse,
     CoursePatchRequest,
     DeletePreview,
+    DeleteResponse,
     ErrorResponse,
 )
 from app.application.services.accounts_courses.course_creation import CourseCreationService
+from app.application.services.accounts_courses.course_delete import CourseDeleteService
 from app.application.services.accounts_courses.course_delete_preview import (
     CourseDeletePreviewService,
 )
@@ -25,13 +27,17 @@ from app.domain.contract_types import Identifier
 from app.entrypoints.api.dependencies import (
     SESSION_WRITE_HEADERS,
     AccountSessionRequest,
+    CourseDeleteHeaders,
     get_account_session_request,
     get_course_creation_service,
+    get_course_delete_headers,
     get_course_delete_preview_service,
+    get_course_delete_service,
     get_course_detail_service,
     get_course_listing_service,
     get_course_update_service,
     get_csrf_header,
+    require_same_origin,
     require_same_origin_json,
 )
 
@@ -146,3 +152,30 @@ async def preview_course_deletion(
     preview = await service.preview(account_session.token_hash, course_id)
     response.headers["Cache-Control"] = "no-store"
     return preview
+
+
+@router.delete(
+    "/courses/{courseId}",
+    operation_id="api54",
+    response_model=DeleteResponse,
+    dependencies=[Depends(require_same_origin)],
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 409, 422, 500, 503)},
+    openapi_extra=SESSION_WRITE_HEADERS,
+)
+async def delete_course(
+    course_id: Annotated[Identifier, Path(alias="courseId")],
+    response: Response,
+    account_session: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    csrf_token: Annotated[str | None, Depends(get_csrf_header)],
+    headers: Annotated[CourseDeleteHeaders, Depends(get_course_delete_headers)],
+    service: Annotated[CourseDeleteService, Depends(get_course_delete_service)],
+) -> DeleteResponse:
+    result = await service.delete(
+        account_session.token_hash,
+        csrf_token,
+        course_id,
+        headers.delete_token,
+        headers.idempotency_key,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result

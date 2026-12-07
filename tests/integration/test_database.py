@@ -618,6 +618,147 @@ def test_course_delete_preview_does_not_change_the_course_and_is_owner_only(data
     asyncio.run(exercise())
 
 
+def test_course_delete_replays_the_same_result_and_hides_the_deleted_course(database_url):
+    usernames = [f"delete{uuid4().hex[:20]}" for _ in range(2)]
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as owner,
+            _account_client(app) as other,
+        ):
+            try:
+                user = await _register_account(owner, usernames[0])
+                await _register_account(other, usernames[1])
+                owner_login = await _login_account(owner, usernames[0])
+                other_login = await _login_account(other, usernames[1])
+                created = await owner.post(
+                    "/api/courses",
+                    json={"name": "数据结构", "examAt": None, "idempotencyKey": "new_course"},
+                    headers={"X-CSRF-Token": owner_login["csrfToken"]},
+                )
+                assert created.status_code == 201, created.text
+                course = created.json()
+                path = f"/api/courses/{course['id']}"
+                preview = await owner.get(f"{path}/delete-preview")
+                assert preview.status_code == 200
+                headers = {
+                    "X-CSRF-Token": owner_login["csrfToken"],
+                    "X-Delete-Token": preview.json()["deleteToken"],
+                    "Idempotency-Key": "delete_once",
+                }
+                wrong_csrf = {**headers, "X-CSRF-Token": other_login["csrfToken"]}
+                invalid = await owner.delete(path, headers=wrong_csrf)
+                private = await other.delete(path, headers=wrong_csrf)
+                assert invalid.status_code == 403
+                assert invalid.json()["error"]["code"] == "CSRF_INVALID"
+                assert private.status_code == 404
+
+                first, replay = await asyncio.gather(
+                    owner.delete(path, headers=headers), owner.delete(path, headers=headers)
+                )
+                assert first.status_code == replay.status_code == 200
+                assert first.json() == replay.json()
+                assert first.json()["resourceId"] == course["id"]
+                assert first.json()["deleted"] is True
+                assert first.json()["inputRevision"] == 3
+                assert first.json()["counts"] == preview.json()["counts"]
+
+                conflict = await owner.delete(path, headers={**headers, "X-Delete-Token": "other"})
+                assert conflict.status_code == 409
+                assert conflict.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+                new_key = await owner.delete(path, headers={**headers, "Idempotency-Key": "new"})
+                assert new_key.status_code == 404
+                assert (await owner.get(path)).status_code == 404
+                assert (await owner.get(f"{path}/delete-preview")).status_code == 404
+                assert (await owner.get("/api/courses")).json() == {"items": [], "total": 0}
+                async with app.state.runtime.engine.connect() as connection:
+                    assert (
+                        await connection.scalar(
+                            text("SELECT input_revision FROM users WHERE id = :id"),
+                            {"id": user["id"]},
+                        )
+                        == 3
+                    )
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def test_course_delete_requires_an_unexpired_preview_of_the_current_version(database_url):
+    username = f"delete{uuid4().hex[:20]}"
+    signing_key = "test-only-course-delete-integration-signing-key"
+    app = create_app(
+        Settings(
+            app_env="test",
+            database_url=database_url,
+            delete_preview_signing_key=SecretStr(signing_key),
+        )
+    )
+
+    async def exercise():
+        async with app.router.lifespan_context(app), _account_client(app) as client:
+            await _register_account(client, username)
+            try:
+                login = await _login_account(client, username)
+                csrf = {"X-CSRF-Token": login["csrfToken"]}
+                created = await client.post(
+                    "/api/courses",
+                    json={"name": "操作系统", "examAt": None, "idempotencyKey": "new_course"},
+                    headers=csrf,
+                )
+                assert created.status_code == 201, created.text
+                path = f"/api/courses/{created.json()['id']}"
+                preview = await client.get(f"{path}/delete-preview")
+                assert preview.status_code == 200
+                token = preview.json()["deleteToken"]
+                signer = DeletePreviewSigner(signing_key.encode("utf-8"))
+                now = datetime.now(UTC).replace(microsecond=0)
+                claims = signer.verify(token, now)
+                assert claims is not None
+                expired = signer.sign(
+                    claims.model_copy(update={"expires_at": now - timedelta(seconds=1)})
+                )
+                changed_impact = signer.sign(
+                    claims.model_copy(
+                        update={"impact_hash": DeleteImpact(material_ids=("m_01",)).fingerprint()}
+                    )
+                )
+                wrong_course = signer.sign(claims.model_copy(update={"resource_id": str(uuid4())}))
+                headers = {**csrf, "Idempotency-Key": "confirm", "X-Delete-Token": token}
+
+                for invalid_token in (expired, changed_impact, wrong_course, token + "A"):
+                    rejected = await client.delete(
+                        path, headers={**headers, "X-Delete-Token": invalid_token}
+                    )
+                    assert rejected.status_code == 409
+                    assert rejected.json()["error"]["code"] == "DELETE_PREVIEW_STALE"
+
+                changed = await client.patch(
+                    path, json={"revision": 1, "name": "操作系统 II"}, headers=csrf
+                )
+                assert changed.status_code == 200
+                stale = await client.delete(path, headers=headers)
+                assert stale.status_code == 409
+                assert stale.json()["error"]["code"] == "VERSION_CONFLICT"
+                assert (await client.get(path)).json() == changed.json()["course"]
+
+                fresh = await client.get(f"{path}/delete-preview")
+                assert fresh.status_code == 200
+                deleted = await client.delete(
+                    path, headers={**headers, "X-Delete-Token": fresh.json()["deleteToken"]}
+                )
+                assert deleted.status_code == 200
+                assert deleted.json()["inputRevision"] == 3
+            finally:
+                await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
 def test_course_creation_replays_original_response_and_scopes_keys_to_the_account(database_url):
     usernames = [f"course{uuid4().hex[:20]}" for _ in range(2)]
     app = create_app(Settings(app_env="test", database_url=database_url))
