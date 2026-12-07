@@ -211,7 +211,7 @@
       "x-api-id": "API-05"
       "x-requirements": "UC-09"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -225,7 +225,7 @@
           "$ref": "#/components/parameters/CsrfToken"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回修改后的账号信息。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -265,7 +265,7 @@
       "x-api-id": "API-06"
       "x-requirements": "UC-10"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -279,10 +279,12 @@
           "$ref": "#/components/parameters/CsrfToken"
       "responses":
         "204":
-          "description": "成功，无响应体。"
+          "description": "密码修改成功，全部旧会话已失效。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
+            "Set-Cookie":
+              "$ref": "#/components/headers/SessionCookie"
         "400":
           "$ref": "#/components/responses/Error400"
         "401":

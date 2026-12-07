@@ -13,6 +13,7 @@ from app.application.ports.sessions import (
     NewSession,
 )
 from app.infrastructure.db.models.session import LoginFailureRow, SessionRow
+from app.infrastructure.db.models.user import UserRow
 
 _LOGIN_FAILURE_LIMIT = 10
 _LOGIN_WINDOW = timedelta(seconds=60)
@@ -81,6 +82,14 @@ class PostgresSessionRepository:
                         LoginFailureRow(username=username, client_ip=client_ip, failed_at=now)
                     )
                 else:
+                    # Share the account row lock with password changes before issuing a session.
+                    current_password_hash = await session.scalar(
+                        select(UserRow.password_hash)
+                        .where(UserRow.id == new_session.user_id)
+                        .with_for_update()
+                    )
+                    if current_password_hash != new_session.verified_password_hash:
+                        raise ContractError("INVALID_CREDENTIALS", "用户名或密码错误。")
                     session.add(
                         SessionRow(
                             user_id=new_session.user_id,

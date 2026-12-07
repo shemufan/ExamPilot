@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -37,6 +37,18 @@ def _refresh_idle_expiration(current_session: SessionRow, now: datetime) -> None
     )
 
 
+async def _lock_account_for_session(database: AsyncSession, token_hash: bytes) -> UserRow:
+    session_user_id = (
+        select(SessionRow.user_id).where(SessionRow.token_hash == token_hash).scalar_subquery()
+    )
+    user = await database.scalar(
+        select(UserRow).where(UserRow.id == session_user_id).with_for_update()
+    )
+    if user is None:
+        raise ContractError("UNAUTHENTICATED", "请重新登录。")
+    return user
+
+
 class PostgresAccountSessionRepository:
     def __init__(self, sessions: async_sessionmaker) -> None:
         self.sessions = sessions
@@ -62,5 +74,69 @@ class PostgresAccountSessionRepository:
                     user=User.model_validate(user, from_attributes=True),
                     csrf_token=current_session.csrf_token,
                 )
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def update_nickname(
+        self,
+        token_hash: bytes,
+        csrf_token: str | None,
+        expected_revision: int,
+        nickname: str | None,
+    ) -> User:
+        try:
+            async with self.sessions.begin() as database:
+                user = await _lock_account_for_session(database, token_hash)
+                current_session, now = await _locked_active_session(database, token_hash)
+                _check_csrf(current_session, csrf_token)
+                if user.revision != expected_revision:
+                    raise ContractError(
+                        "VERSION_CONFLICT",
+                        "账号信息已更新，请刷新后重试。",
+                        details={
+                            "expectedRevision": expected_revision,
+                            "currentRevision": user.revision,
+                        },
+                    )
+                if nickname is not None and nickname != user.nickname:
+                    user.nickname = nickname
+                    user.revision += 1
+                _refresh_idle_expiration(current_session, now)
+                return User.model_validate(user, from_attributes=True)
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def get_password_hash(self, token_hash: bytes, csrf_token: str | None) -> str:
+        try:
+            async with self.sessions() as database:
+                current_session, _ = await _locked_active_session(database, token_hash)
+                _check_csrf(current_session, csrf_token)
+                password_hash = await database.scalar(
+                    select(UserRow.password_hash).where(UserRow.id == current_session.user_id)
+                )
+                if password_hash is None:
+                    raise ContractError("UNAUTHENTICATED", "请重新登录。")
+                return password_hash
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def change_password(
+        self,
+        token_hash: bytes,
+        csrf_token: str | None,
+        verified_password_hash: str,
+        new_password_hash: str,
+    ) -> None:
+        try:
+            async with self.sessions.begin() as database:
+                user = await _lock_account_for_session(database, token_hash)
+                current_session, _ = await _locked_active_session(database, token_hash)
+                _check_csrf(current_session, csrf_token)
+                if user.password_hash != verified_password_hash:
+                    raise ContractError("INVALID_CREDENTIALS", "当前密码错误。")
+
+                user.password_hash = new_password_hash
+                user.revision += 1
+                await database.execute(delete(SessionRow).where(SessionRow.user_id == user.id))
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None

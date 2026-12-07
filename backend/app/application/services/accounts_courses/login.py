@@ -44,6 +44,7 @@ class LoginService:
             user_id=account.user.id,
             token_hash=hash_session_token(session_token),
             csrf_token=csrf_token,
+            verified_password_hash=account.password_hash,
         )
         self._check_limit(await self.sessions.finish_attempt(username, client_ip, session))
         return LoginResult(

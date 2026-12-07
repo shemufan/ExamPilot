@@ -13,8 +13,10 @@ from alembic.script import ScriptDirectory
 from argon2 import PasswordHasher
 from sqlalchemy import text
 
+from app.application.services.accounts_courses.login import LoginService
 from app.bootstrap import build_runtime
 from app.config import Settings
+from app.entrypoints.api.dependencies import get_login_service
 from app.entrypoints.api.main import create_app
 from app.infrastructure.db.session import configure_event_loop
 
@@ -22,6 +24,7 @@ pytestmark = pytest.mark.integration
 BACKEND = Path(__file__).resolve().parents[2] / "backend"
 _ACCOUNT_ORIGIN = "https://accounts.example"
 _ACCOUNT_PASSWORD = " IntegrationPass123! "
+_NEW_ACCOUNT_PASSWORD = " RevisedPass456! "
 
 
 @pytest.fixture
@@ -286,6 +289,235 @@ def test_logout_revokes_only_the_current_session(database_url):
                         "/api/sessions/current", headers={"X-CSRF-Token": second_login["csrfToken"]}
                     )
                     assert other_device.status_code == 204
+            finally:
+                await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("expiry", ["idle", "absolute"])
+def test_current_user_caps_idle_extension_and_rejects_expired_sessions(database_url, expiry):
+    username = f"profile{uuid4().hex[:20]}"
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with app.router.lifespan_context(app), _account_client(app) as client:
+            profile = await _register_account(client, username)
+            try:
+                login = await _login_account(client, username)
+                token_hash = sha256(client.cookies["ep_session"].encode("ascii")).digest()
+                async with app.state.runtime.engine.begin() as connection:
+                    await connection.execute(
+                        text(
+                            "UPDATE sessions SET idle_expires_at = now() + interval '2 minutes', "
+                            "absolute_expires_at = now() + interval '5 minutes' "
+                            "WHERE token_hash = :hash"
+                        ),
+                        {"hash": token_hash},
+                    )
+
+                me = await client.get("/api/users/me")
+                assert me.status_code == 200
+                assert me.json() == {"user": profile, "csrfToken": login["csrfToken"]}
+                async with app.state.runtime.engine.begin() as connection:
+                    result = await connection.execute(
+                        text(
+                            "SELECT idle_expires_at, absolute_expires_at FROM sessions "
+                            "WHERE token_hash = :hash"
+                        ),
+                        {"hash": token_hash},
+                    )
+                    checked_session = result.one()
+                    assert checked_session.idle_expires_at == checked_session.absolute_expires_at
+                    await connection.execute(
+                        text(
+                            "UPDATE sessions SET "
+                            "idle_expires_at = CASE WHEN :idle THEN now() "
+                            "ELSE idle_expires_at END, "
+                            "absolute_expires_at = CASE WHEN :idle THEN absolute_expires_at "
+                            "ELSE now() END "
+                            "WHERE token_hash = :hash"
+                        ),
+                        {"hash": token_hash, "idle": expiry == "idle"},
+                    )
+                expired = await client.get("/api/users/me")
+                assert expired.status_code == 401
+                assert expired.json()["error"]["code"] == "UNAUTHENTICATED"
+            finally:
+                await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def test_nickname_update_uses_account_revision_and_session_csrf(database_url):
+    username = f"nickname{uuid4().hex[:20]}"
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with app.router.lifespan_context(app), _account_client(app) as first:
+            await _register_account(first, username)
+            try:
+                async with _account_client(app) as second:
+                    first_login = await _login_account(first, username)
+                    second_login = await _login_account(second, username)
+                    first_headers = {"X-CSRF-Token": first_login["csrfToken"]}
+                    second_headers = {"X-CSRF-Token": second_login["csrfToken"]}
+                    wrong_csrf = await first.patch(
+                        "/api/users/me",
+                        json={"revision": 1, "nickname": "无效请求"},
+                        headers=second_headers,
+                    )
+                    assert wrong_csrf.status_code == 403
+                    assert wrong_csrf.json()["error"]["code"] == "CSRF_INVALID"
+
+                    responses = await asyncio.gather(
+                        first.patch(
+                            "/api/users/me",
+                            json={"revision": 1, "nickname": "设备一"},
+                            headers=first_headers,
+                        ),
+                        second.patch(
+                            "/api/users/me",
+                            json={"revision": 1, "nickname": "设备二"},
+                            headers=second_headers,
+                        ),
+                    )
+                    success, conflict = sorted(responses, key=lambda response: response.status_code)
+                    assert (success.status_code, conflict.status_code) == (200, 409)
+                    assert success.json()["revision"] == 2
+                    assert conflict.json()["error"]["code"] == "VERSION_CONFLICT"
+                    assert conflict.json()["error"]["details"] == {
+                        "expectedRevision": 1,
+                        "currentRevision": 2,
+                    }
+                    no_change = await first.patch(
+                        "/api/users/me", json={"revision": 2}, headers=first_headers
+                    )
+                    assert no_change.status_code == 200
+                    assert no_change.json() == success.json()
+                    me = await second.get("/api/users/me")
+                    assert me.json()["user"] == success.json()
+                    async with app.state.runtime.engine.connect() as connection:
+                        input_revision = await connection.scalar(
+                            text("SELECT input_revision FROM users WHERE username = :username"),
+                            {"username": username},
+                        )
+                    assert input_revision == 1
+            finally:
+                await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+async def _change_account_password(client, csrf_token):
+    return await client.put(
+        "/api/users/me/password",
+        json={
+            "currentPassword": _ACCOUNT_PASSWORD,
+            "newPassword": _NEW_ACCOUNT_PASSWORD,
+            "confirmPassword": _NEW_ACCOUNT_PASSWORD,
+        },
+        headers={"X-CSRF-Token": csrf_token},
+    )
+
+
+def test_change_password_revokes_all_sessions_and_replaces_the_credentials(database_url):
+    username = f"passwd{uuid4().hex[:20]}"
+    other_username = f"other{uuid4().hex[:20]}"
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as first,
+            _account_client(app) as second,
+            _account_client(app) as other_account,
+        ):
+            await _register_account(first, username)
+            try:
+                await _register_account(other_account, other_username)
+                first_login = await _login_account(first, username)
+                await _login_account(second, username)
+                await _login_account(other_account, other_username)
+                old_tokens = [first.cookies["ep_session"], second.cookies["ep_session"]]
+
+                changed = await _change_account_password(first, first_login["csrfToken"])
+                assert changed.status_code == 204
+                assert changed.content == b""
+                assert "Max-Age=0" in changed.headers["Set-Cookie"]
+                for token in old_tokens:
+                    stale = await first.get(
+                        "/api/users/me", headers={"Cookie": f"ep_session={token}"}
+                    )
+                    assert stale.status_code == 401
+                    assert stale.json()["error"]["code"] == "UNAUTHENTICATED"
+                other_profile = await other_account.get("/api/users/me")
+                assert other_profile.status_code == 200
+                assert other_profile.json()["user"]["username"] == other_username
+
+                old_login = await first.post(
+                    "/api/sessions", json={"username": username, "password": _ACCOUNT_PASSWORD}
+                )
+                assert old_login.status_code == 401
+                assert old_login.json()["error"]["code"] == "INVALID_CREDENTIALS"
+                new_login = await _login_account(first, username, _NEW_ACCOUNT_PASSWORD)
+                assert new_login["user"]["revision"] == 2
+                assert first.cookies["ep_session"] not in old_tokens
+            finally:
+                await _delete_test_account(app, username)
+                await _delete_test_account(app, other_username)
+
+    asyncio.run(exercise())
+
+
+def test_change_password_blocks_a_login_verified_with_the_old_hash(database_url):
+    username = f"race{uuid4().hex[:20]}"
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as active,
+            _account_client(app) as pending,
+        ):
+            await _register_account(active, username)
+            try:
+                signed_in = await _login_account(active, username)
+                real_login = app.state.runtime.login
+                old_password_verified = asyncio.Event()
+                allow_issuance = asyncio.Event()
+
+                class PausedPasswordVerifier:
+                    async def verify(self, password, password_hash):
+                        verified = await real_login.passwords.verify(password, password_hash)
+                        if verified:
+                            old_password_verified.set()
+                            await allow_issuance.wait()
+                        return verified
+
+                paused_login = LoginService(
+                    real_login.users, PausedPasswordVerifier(), real_login.sessions
+                )
+                app.dependency_overrides[get_login_service] = lambda: paused_login
+                async with asyncio.TaskGroup() as requests:
+                    stale_login = requests.create_task(
+                        pending.post(
+                            "/api/sessions",
+                            json={"username": username, "password": _ACCOUNT_PASSWORD},
+                        )
+                    )
+                    try:
+                        await asyncio.wait_for(old_password_verified.wait(), timeout=10)
+                        changed = await _change_account_password(active, signed_in["csrfToken"])
+                        assert changed.status_code == 204
+                    finally:
+                        allow_issuance.set()
+
+                response = stale_login.result()
+                assert response.status_code == 401
+                assert response.json()["error"]["code"] == "INVALID_CREDENTIALS"
+                assert "Set-Cookie" not in response.headers
+                await _login_account(pending, username, _NEW_ACCOUNT_PASSWORD)
             finally:
                 await _delete_test_account(app, username)
 

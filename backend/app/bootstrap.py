@@ -45,5 +45,7 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
         health=HealthService(PostgresProbe(engine, config.database_connect_timeout_seconds)),
         registration=RegistrationService(users, passwords),
         login=LoginService(users, passwords, PostgresSessionRepository(sessions)),
-        account_session=AccountSessionService(PostgresAccountSessionRepository(sessions)),
+        account_session=AccountSessionService(
+            PostgresAccountSessionRepository(sessions), passwords
+        ),
     )
