@@ -8,11 +8,16 @@ import {
   usePreferences,
 } from "../workspace/preferences";
 import { workspaceRoutes } from "../workspace/routes";
+import { useSession } from "../workspace/session";
 
 const { preferences, update } = usePreferences();
+const { user, loadSession } = useSession();
 let clockTimer: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
   clockTimer = setInterval(updateExamClock, 30000);
+  void loadSession().catch(() => {
+    /* 首页和账号页会各自展示会话/服务状态 */
+  });
 });
 onUnmounted(() => clearInterval(clockTimer));
 </script>
@@ -53,6 +58,9 @@ onUnmounted(() => clearInterval(clockTimer));
           </button>
         </div>
         <span v-if="mockEnabled" class="ep-badge">本地 Mock</span>
+        <RouterLink v-else class="ep-button" to="/auth">
+          {{ user ? `账号 · ${user.nickname}` : "登录 / 注册" }}
+        </RouterLink>
         <details class="ep-preferences">
           <summary>偏好设置</summary>
           <div class="ep-card ep-fields">
