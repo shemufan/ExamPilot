@@ -1,5 +1,7 @@
 import { apiClient, mockEnabled } from "../../api";
 import type { components } from "../../types/api.generated";
+import { ensureCsrfToken } from "../../workspace/session";
+import { findActiveConsent } from "../consents/data";
 
 type Schema = components["schemas"];
 const MAX_PAGES_PER_REQUEST = 10;
@@ -136,6 +138,115 @@ export function getJob(id: string) {
   return apiClient.get<Schema["Job"]>("/jobs/" + encodeURIComponent(id));
 }
 
+export function getMaterialPdfUrl(materialId: string) {
+  return `/api/materials/${encodeURIComponent(materialId)}/content`;
+}
+
+export async function retryJob(jobId: string, idempotencyKey: string) {
+  const csrfToken = await ensureCsrfToken();
+  const payload: Schema["IdempotentRequest"] = { idempotencyKey };
+  return apiClient.postJson<Schema["JobReceipt"]>(
+    `/jobs/${encodeURIComponent(jobId)}/retry`,
+    payload,
+    csrfToken,
+  );
+}
+
+export async function cancelJob(jobId: string, idempotencyKey: string) {
+  const csrfToken = await ensureCsrfToken();
+  const payload: Schema["IdempotentRequest"] = { idempotencyKey };
+  return apiClient.postJson<Schema["Job"]>(
+    `/jobs/${encodeURIComponent(jobId)}/cancel`,
+    payload,
+    csrfToken,
+  );
+}
+
+export async function reprocessMaterial(
+  materialId: string,
+  revision: number,
+  courseId: string,
+  idempotencyKey: string,
+) {
+  const csrfToken = await ensureCsrfToken();
+  const consent = await findActiveConsent("material_processing", [courseId]);
+  if (!consent) {
+    throw new Error("当前课程尚无有效的资料处理授权，请先前往“模型授权”开通。");
+  }
+  const payload: Schema["ReprocessRequest"] = {
+    revision,
+    consentId: consent.id,
+    idempotencyKey,
+  };
+  return apiClient.postJson<Schema["JobReceipt"]>(
+    `/materials/${encodeURIComponent(materialId)}/reprocess`,
+    payload,
+    csrfToken,
+  );
+}
+
+export function previewDeleteMaterial(materialId: string) {
+  return apiClient.get<Schema["DeletePreview"]>(
+    `/materials/${encodeURIComponent(materialId)}/delete-preview`,
+  );
+}
+
+export async function confirmDeleteMaterial(
+  materialId: string,
+  deleteToken: string,
+  idempotencyKey: string,
+) {
+  const csrfToken = await ensureCsrfToken();
+  return apiClient.delete<Schema["DeleteResponse"]>(
+    `/materials/${encodeURIComponent(materialId)}`,
+    csrfToken,
+    {
+      "X-Delete-Token": deleteToken,
+      "Idempotency-Key": idempotencyKey,
+    },
+  );
+}
+
+export async function createKnowledgePoint(
+  courseId: string,
+  payload: Schema["KnowledgeCreateRequest"],
+) {
+  const csrfToken = await ensureCsrfToken();
+  return apiClient.postJson<Schema["KnowledgeMutationResponse"]>(
+    `/courses/${encodeURIComponent(courseId)}/knowledge-points`,
+    payload,
+    csrfToken,
+  );
+}
+
+export async function updateKnowledgePoint(
+  id: string,
+  payload: Schema["KnowledgePatchRequest"],
+) {
+  const csrfToken = await ensureCsrfToken();
+  return apiClient.patchJson<Schema["KnowledgeMutationResponse"]>(
+    `/knowledge-points/${encodeURIComponent(id)}`,
+    payload,
+    csrfToken,
+  );
+}
+
+export async function searchCourseSources(
+  courseId: string,
+  query: string,
+  topK = 5,
+) {
+  const csrfToken = await ensureCsrfToken();
+  const payload: Schema["SearchRequest"] = { query, topK };
+  return (
+    await apiClient.postJson<Schema["SearchResponse"]>(
+      `/courses/${encodeURIComponent(courseId)}/search`,
+      payload,
+      csrfToken,
+    )
+  ).items;
+}
+
 export async function uploadDocuments(
   courseId: string,
   files: File[],
@@ -148,19 +259,11 @@ export async function uploadDocuments(
     if ((await file.slice(0, 5).text()) !== "%PDF-")
       throw new Error("文件不是有效的 PDF，请重新选择。");
   }
-  const { csrfToken } =
-    await apiClient.get<Schema["CurrentUserResponse"]>("/users/me");
-  const { items } = await apiClient.get<Schema["ConsentList"]>(
-    "/model-consents?status=active",
-  );
-  const consent = items.find(
-    (item) =>
-      item.status === "active" &&
-      item.purpose === "material_processing" &&
-      item.courseIds.includes(courseId) &&
-      Date.parse(item.expiresAt) > Date.now(),
-  );
-  if (!consent) throw new Error("当前课程尚无有效的资料处理授权。");
+  const csrfToken = await ensureCsrfToken();
+  const consent = await findActiveConsent("material_processing", [courseId]);
+  if (!consent) {
+    throw new Error("当前课程尚无有效的资料处理授权，请先前往“模型授权”开通。");
+  }
   const form = new FormData();
   for (const file of files) form.append("files", file);
   form.set("consentId", consent.id);
