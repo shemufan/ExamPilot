@@ -1,0 +1,215 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  CONSENT_DATA_CATEGORIES,
+  createConsent,
+  revokeConsent,
+} from "../../src/features/consents/data";
+import {
+  cancelJob,
+  confirmDeleteMaterial,
+  createKnowledgePoint,
+  retryJob,
+  updateKnowledgePoint,
+} from "../../src/features/materials/data";
+import { clearSession, loginAccount } from "../../src/workspace/session";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  clearSession();
+});
+
+describe("consents and material/knowledge P0 operations", () => {
+  it("enforces fixed dataCategories per purpose and single-course rule for non-plan consents", async () => {
+    expect(CONSENT_DATA_CATEGORIES.material_processing).toEqual([
+      "course_text",
+      "source_metadata",
+    ]);
+    expect(CONSENT_DATA_CATEGORIES.plan_generation).toEqual([
+      "knowledge_summary",
+      "mastery_summary",
+      "exam_schedule",
+      "availability",
+      "task_progress",
+    ]);
+
+    await expect(
+      createConsent("material_processing", ["c1", "c2"], 3600, "idem_1"),
+    ).rejects.toThrow(/一门课程/);
+  });
+
+  it("sends contract-compliant consent create/revoke, knowledge CRUD, job ops, and material delete", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            user: { id: "u1", username: "s1", nickname: "同学", revision: 1 },
+            csrfToken: "csrf_ops",
+            idleTimeoutSeconds: 1800,
+            absoluteTimeoutSeconds: 86400,
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: "consent_01",
+            purpose: "material_processing",
+            courseIds: ["c1"],
+            dataCategories: ["course_text", "source_metadata"],
+            status: "active",
+            createdAt: "2026-12-07T00:00:00Z",
+            expiresAt: "2026-12-08T00:00:00Z",
+          }),
+          { status: 201 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            knowledgePoint: {
+              id: "kp_manual",
+              courseId: "c1",
+              title: "手动补充考点",
+              chapter: "未分类",
+              description: "",
+              included: true,
+              origin: "manual",
+              sources: [],
+              eligibleForAssessment: false,
+              revision: 1,
+            },
+            inputRevision: 2,
+            planImpact: {
+              reviewSuggested: false,
+              affectedTaskKeys: [],
+              reasons: [],
+            },
+          }),
+          { status: 201 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            knowledgePoint: {
+              id: "kp_manual",
+              courseId: "c1",
+              title: "手动补充考点",
+              chapter: "未分类",
+              description: "",
+              included: false,
+              origin: "manual",
+              sources: [],
+              eligibleForAssessment: false,
+              revision: 2,
+            },
+            inputRevision: 3,
+            planImpact: {
+              reviewSuggested: true,
+              affectedTaskKeys: [],
+              reasons: ["复习范围缩小"],
+            },
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            jobId: "job_retry",
+            status: "pending",
+            resourceId: "mat_1",
+          }),
+          { status: 202 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            jobId: "job_retry",
+            kind: "material_processing",
+            status: "cancelled",
+            stage: "parse",
+            attempt: 1,
+            resourceId: "mat_1",
+            courseIds: ["c1"],
+            result: null,
+            error: {
+              code: "JOB_CANCELLED",
+              message: "用户取消",
+              details: {},
+              retryable: false,
+              requestId: "req_1",
+            },
+            createdAt: "2026-12-07T00:00:00Z",
+            updatedAt: "2026-12-07T00:01:00Z",
+            cancelRequested: true,
+            canRetry: false,
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            resourceType: "material",
+            resourceId: "mat_1",
+            deleted: true,
+            counts: {
+              materials: 1,
+              knowledgePoints: 0,
+              assessments: 0,
+              submissions: 0,
+              affectedTasks: 0,
+            },
+            inputRevision: 4,
+            planImpact: {
+              reviewSuggested: false,
+              affectedTaskKeys: [],
+              reasons: [],
+            },
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await loginAccount({ username: "s1", password: "Password123!" });
+
+    const createdConsent = await createConsent(
+      "material_processing",
+      ["c1"],
+      3600,
+      "idem_c1",
+    );
+    expect(createdConsent.id).toBe("consent_01");
+    expect(await revokeConsent("consent_01")).toBeUndefined();
+
+    const kp = await createKnowledgePoint("c1", {
+      title: "手动补充考点",
+      chapter: "未分类",
+      description: "",
+      included: true,
+      sourceChunkIds: [],
+      idempotencyKey: "idem_kp1",
+    });
+    expect(kp.knowledgePoint.description).toBe("");
+
+    const patched = await updateKnowledgePoint("kp_manual", {
+      revision: 1,
+      included: false,
+    });
+    expect(patched.knowledgePoint.included).toBe(false);
+
+    const retried = await retryJob("job_01", "idem_r1");
+    expect(retried.jobId).toBe("job_retry");
+
+    const cancelled = await cancelJob("job_retry", "idem_x1");
+    expect(cancelled.status).toBe("cancelled");
+
+    const deleted = await confirmDeleteMaterial("mat_1", "del_m1", "idem_dm1");
+    expect(deleted.deleted).toBe(true);
+    const deleteHeaders = fetchMock.mock.calls[7][1].headers as Headers;
+    expect(deleteHeaders.get("X-Delete-Token")).toBe("del_m1");
+    expect(deleteHeaders.get("Idempotency-Key")).toBe("idem_dm1");
+  });
+});
