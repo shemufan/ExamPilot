@@ -1,9 +1,13 @@
 from dataclasses import dataclass
+from secrets import token_bytes
 
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.application.services.accounts_courses.account_session import AccountSessionService
 from app.application.services.accounts_courses.course_creation import CourseCreationService
+from app.application.services.accounts_courses.course_delete_preview import (
+    CourseDeletePreviewService,
+)
 from app.application.services.accounts_courses.course_detail import CourseDetailService
 from app.application.services.accounts_courses.course_listing import CourseListingService
 from app.application.services.accounts_courses.course_update import CourseUpdateService
@@ -11,6 +15,7 @@ from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.health import HealthService
 from app.config import Settings
+from app.domain.delete_previews import DELETE_PREVIEW_KEY_BYTES, DeletePreviewSigner
 from app.infrastructure.db.repositories.account_sessions import PostgresAccountSessionRepository
 from app.infrastructure.db.repositories.courses import PostgresCourseRepository
 from app.infrastructure.db.repositories.sessions import PostgresSessionRepository
@@ -33,6 +38,7 @@ class Runtime:
     login: LoginService
     account_session: AccountSessionService
     course_creation: CourseCreationService
+    course_delete_preview: CourseDeletePreviewService
     course_detail: CourseDetailService
     course_listing: CourseListingService
     course_update: CourseUpdateService
@@ -48,6 +54,12 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
     users = PostgresUserRepository(sessions)
     courses = PostgresCourseRepository(sessions)
     passwords = Argon2PasswordHasher()
+    signing_key = config.delete_preview_signing_key.get_secret_value().encode("utf-8")
+    if not signing_key and config.app_env != "production":
+        signing_key = token_bytes(DELETE_PREVIEW_KEY_BYTES)
+    delete_preview_signer = (
+        DeletePreviewSigner(signing_key) if len(signing_key) >= DELETE_PREVIEW_KEY_BYTES else None
+    )
     return Runtime(
         settings=config,
         engine=engine,
@@ -59,6 +71,7 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
             PostgresAccountSessionRepository(sessions), passwords
         ),
         course_creation=CourseCreationService(courses),
+        course_delete_preview=CourseDeletePreviewService(courses, delete_preview_signer),
         course_detail=CourseDetailService(courses),
         course_listing=CourseListingService(courses),
         course_update=CourseUpdateService(courses),

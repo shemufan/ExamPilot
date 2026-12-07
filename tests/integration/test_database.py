@@ -1,7 +1,7 @@
 import asyncio
 import os
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -11,11 +11,13 @@ import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from argon2 import PasswordHasher
+from pydantic import SecretStr
 from sqlalchemy import text
 
 from app.application.services.accounts_courses.login import LoginService
 from app.bootstrap import build_runtime
 from app.config import Settings
+from app.domain.delete_previews import DeleteImpact, DeletePreviewSigner
 from app.entrypoints.api.dependencies import get_login_service
 from app.entrypoints.api.main import create_app
 from app.infrastructure.db.session import configure_event_loop
@@ -533,6 +535,82 @@ def test_course_update_serializes_versions_and_checks_course_ownership(database_
                 fetched = await owner.get(path)
                 assert fetched.status_code == 200
                 assert fetched.json() == success.json()["course"]
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def test_course_delete_preview_does_not_change_the_course_and_is_owner_only(database_url):
+    usernames = [f"preview{uuid4().hex[:20]}" for _ in range(2)]
+    signing_key = "test-only-shared-course-preview-signing-key"
+    app = create_app(
+        Settings(
+            app_env="production",
+            database_url=database_url,
+            delete_preview_signing_key=SecretStr(signing_key),
+        )
+    )
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as owner,
+            _account_client(app) as other,
+        ):
+            try:
+                user = await _register_account(owner, usernames[0])
+                await _register_account(other, usernames[1])
+                login = await _login_account(owner, usernames[0])
+                await _login_account(other, usernames[1])
+                created = await owner.post(
+                    "/api/courses",
+                    json={"name": "数据结构", "examAt": None, "idempotencyKey": "preview"},
+                    headers={"X-CSRF-Token": login["csrfToken"]},
+                )
+                assert created.status_code == 201, created.text
+                course = created.json()
+                path = f"/api/courses/{course['id']}"
+                preview = await owner.get(f"{path}/delete-preview")
+                assert preview.status_code == 200, preview.text
+                body = preview.json()
+                assert body["resourceId"] == course["id"]
+                assert body["counts"] == {
+                    "materials": 0,
+                    "knowledgePoints": 0,
+                    "assessments": 0,
+                    "submissions": 0,
+                    "affectedTasks": 0,
+                }
+                assert body["affectedTaskKeys"] == []
+                signer = DeletePreviewSigner(signing_key.encode("utf-8"))
+                claims = signer.verify(body["deleteToken"], datetime.now(UTC))
+                assert claims is not None
+                assert (
+                    claims.user_id,
+                    claims.resource_id,
+                    claims.revision,
+                    claims.impact_hash,
+                ) == (user["id"], course["id"], course["revision"], DeleteImpact().fingerprint())
+
+                private = await other.get(f"{path}/delete-preview")
+                missing = await other.get(f"/api/courses/{uuid4()}/delete-preview")
+                assert private.status_code == missing.status_code == 404
+                assert (
+                    private.json()["error"]["code"]
+                    == missing.json()["error"]["code"]
+                    == "NOT_FOUND"
+                )
+                assert (await owner.get(path)).json() == course
+                async with app.state.runtime.engine.connect() as connection:
+                    assert (
+                        await connection.scalar(
+                            text("SELECT input_revision FROM users WHERE id = :id"),
+                            {"id": user["id"]},
+                        )
+                        == 2
+                    )
             finally:
                 for username in usernames:
                     await _delete_test_account(app, username)

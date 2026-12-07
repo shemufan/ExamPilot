@@ -6,7 +6,9 @@ from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.application.errors import ContractError
+from app.application.ports.courses import CourseDeletePreviewSnapshot
 from app.application.schemas.api.generated import Course, CourseCreateRequest, CoursePatchRequest
+from app.domain.delete_previews import DeleteImpact
 from app.infrastructure.db.models.course import CourseRow
 from app.infrastructure.db.models.idempotency import IdempotencyRow
 from app.infrastructure.db.repositories.account_sessions import (
@@ -52,6 +54,19 @@ class PostgresCourseRepository:
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 
     async def get_course(self, token_hash: bytes, course_id: str) -> Course | None:
+        row = await self._read_course(token_hash, course_id)
+        return Course.model_validate(row, from_attributes=True) if row is not None else None
+
+    async def get_delete_preview(
+        self, token_hash: bytes, course_id: str
+    ) -> CourseDeletePreviewSnapshot | None:
+        row = await self._read_course(token_hash, course_id)
+        if row is None:
+            return None
+        # Linked materials, assessments and plan tasks do not have persistence yet.
+        return CourseDeletePreviewSnapshot(row.user_id, row.id, row.revision, DeleteImpact())
+
+    async def _read_course(self, token_hash: bytes, course_id: str) -> CourseRow | None:
         try:
             async with self.sessions.begin() as database:
                 current_session, now = await lock_active_session(database, token_hash)
@@ -63,7 +78,7 @@ class PostgresCourseRepository:
                 if row is None:
                     return None
                 refresh_idle_expiration(current_session, now)
-                return Course.model_validate(row, from_attributes=True)
+                return row
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 

@@ -1,6 +1,8 @@
+from dataclasses import dataclass
 from typing import Protocol
 
 from app.application.schemas.api.generated import Course, CourseCreateRequest, CoursePatchRequest
+from app.domain.delete_previews import DeleteImpact
 
 
 class CourseCreationRepository(Protocol):
@@ -19,6 +21,20 @@ class CourseListingRepository(Protocol):
 
 class CourseDetailRepository(Protocol):
     async def get_course(self, token_hash: bytes, course_id: str) -> Course | None: ...
+
+
+@dataclass(frozen=True)
+class CourseDeletePreviewSnapshot:
+    user_id: str
+    course_id: str
+    revision: int
+    impact: DeleteImpact
+
+
+class CourseDeletePreviewRepository(Protocol):
+    async def get_delete_preview(
+        self, token_hash: bytes, course_id: str
+    ) -> CourseDeletePreviewSnapshot | None: ...
 
 
 class CourseUpdateRepository(Protocol):

@@ -2905,11 +2905,11 @@
     "get":
       "operationId": "api53"
       "summary": "UC-11/21"
-      "description": "UC-11/21。返回当前删除影响。knowledgePoints 统计受影响（可能失效）知识点；assessments/submissions 统计将被删除的记录，不将仅受来源影响的历史测验计作删除。\n无额外业务错误；适用第 2 节通用错误。"
+      "description": "UC-11/21。返回当前删除影响。knowledgePoints 统计受影响（可能失效）知识点；assessments/submissions 统计将被删除的记录，不将仅受来源影响的历史测验计作删除。\n当前支持课程自身的预览和签名凭据；关联数据统计随各模块持久化接入。适用第 2 节通用错误。"
       "x-api-id": "API-53"
       "x-requirements": "UC-11/21"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "partially-implemented"
       "tags":
         - "P0"
       "security":
@@ -2924,7 +2924,7 @@
             "$ref": "#/components/schemas/Identifier"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回课程删除影响和 10 分钟有效的凭据。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"

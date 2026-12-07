@@ -8,6 +8,9 @@ from fastapi.security import APIKeyCookie
 from app.application.errors import ContractError
 from app.application.services.accounts_courses.account_session import AccountSessionService
 from app.application.services.accounts_courses.course_creation import CourseCreationService
+from app.application.services.accounts_courses.course_delete_preview import (
+    CourseDeletePreviewService,
+)
 from app.application.services.accounts_courses.course_detail import CourseDetailService
 from app.application.services.accounts_courses.course_listing import CourseListingService
 from app.application.services.accounts_courses.course_update import CourseUpdateService
@@ -54,6 +57,10 @@ def get_account_session_service(request: Request) -> AccountSessionService:
 
 def get_course_creation_service(request: Request) -> CourseCreationService:
     return request.app.state.runtime.course_creation
+
+
+def get_course_delete_preview_service(request: Request) -> CourseDeletePreviewService:
+    return request.app.state.runtime.course_delete_preview
 
 
 def get_course_detail_service(request: Request) -> CourseDetailService:

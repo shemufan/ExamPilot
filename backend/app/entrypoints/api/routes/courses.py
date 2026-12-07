@@ -11,9 +11,13 @@ from app.application.schemas.api.generated import (
     CourseList,
     CourseMutationResponse,
     CoursePatchRequest,
+    DeletePreview,
     ErrorResponse,
 )
 from app.application.services.accounts_courses.course_creation import CourseCreationService
+from app.application.services.accounts_courses.course_delete_preview import (
+    CourseDeletePreviewService,
+)
 from app.application.services.accounts_courses.course_detail import CourseDetailService
 from app.application.services.accounts_courses.course_listing import CourseListingService
 from app.application.services.accounts_courses.course_update import CourseUpdateService
@@ -23,6 +27,7 @@ from app.entrypoints.api.dependencies import (
     AccountSessionRequest,
     get_account_session_request,
     get_course_creation_service,
+    get_course_delete_preview_service,
     get_course_detail_service,
     get_course_listing_service,
     get_course_update_service,
@@ -124,3 +129,20 @@ async def update_course(
     result = await service.update(account_session.token_hash, csrf_token, course_id, payload)
     response.headers["Cache-Control"] = "no-store"
     return result
+
+
+@router.get(
+    "/courses/{courseId}/delete-preview",
+    operation_id="api53",
+    response_model=DeletePreview,
+    responses={code: {"model": ErrorResponse} for code in (401, 403, 404, 422, 500, 503)},
+)
+async def preview_course_deletion(
+    course_id: Annotated[Identifier, Path(alias="courseId")],
+    response: Response,
+    account_session: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    service: Annotated[CourseDeletePreviewService, Depends(get_course_delete_preview_service)],
+) -> DeletePreview:
+    preview = await service.preview(account_session.token_hash, course_id)
+    response.headers["Cache-Control"] = "no-store"
+    return preview

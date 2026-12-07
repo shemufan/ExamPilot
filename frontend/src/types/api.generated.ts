@@ -947,7 +947,7 @@ export interface paths {
     /**
      * UC-11/21
      * @description UC-11/21。返回当前删除影响。knowledgePoints 统计受影响（可能失效）知识点；assessments/submissions 统计将被删除的记录，不将仅受来源影响的历史测验计作删除。
-     *     无额外业务错误；适用第 2 节通用错误。
+     *     当前支持课程自身的预览和签名凭据；关联数据统计随各模块持久化接入。适用第 2 节通用错误。
      */
     get: operations["api53"];
     put?: never;
@@ -4456,7 +4456,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回课程删除影响和 10 分钟有效的凭据。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
