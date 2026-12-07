@@ -2580,7 +2580,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 成功，无响应体。 */
+      /** @description 退出成功，会话 Cookie 已清除。 */
       204: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];

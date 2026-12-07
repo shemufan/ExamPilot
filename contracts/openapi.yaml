@@ -127,7 +127,7 @@
       "x-api-id": "API-03"
       "x-requirements": "UC-08"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -141,7 +141,7 @@
           "$ref": "#/components/parameters/CsrfToken"
       "responses":
         "204":
-          "description": "成功，无响应体。"
+          "description": "退出成功，会话 Cookie 已清除。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -171,7 +171,7 @@
       "x-api-id": "API-04"
       "x-requirements": "UC-09"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -180,7 +180,7 @@
       "parameters": []
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回当前登录账号及本会话的 CSRF token。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"

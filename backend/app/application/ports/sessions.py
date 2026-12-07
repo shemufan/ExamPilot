@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 from typing import Final, Protocol
 
+from app.application.schemas.api.generated import CurrentUserResponse
+
 SESSION_IDLE_SECONDS: Final = 1800
 SESSION_ABSOLUTE_SECONDS: Final = 86400
 
@@ -20,3 +22,9 @@ class SessionRepository(Protocol):
     ) -> int | None:
         """Recheck the limit and record a failed attempt or a new session atomically."""
         ...
+
+
+class AccountSessionRepository(Protocol):
+    async def revoke_session(self, token_hash: bytes, csrf_token: str | None) -> None: ...
+
+    async def get_current_user(self, token_hash: bytes) -> CurrentUserResponse: ...

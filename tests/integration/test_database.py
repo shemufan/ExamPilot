@@ -1,5 +1,6 @@
 import asyncio
 import os
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
@@ -19,6 +20,8 @@ from app.infrastructure.db.session import configure_event_loop
 
 pytestmark = pytest.mark.integration
 BACKEND = Path(__file__).resolve().parents[2] / "backend"
+_ACCOUNT_ORIGIN = "https://accounts.example"
+_ACCOUNT_PASSWORD = " IntegrationPass123! "
 
 
 @pytest.fixture
@@ -206,5 +209,84 @@ def test_login_limits_concurrent_failures_by_account_and_ip(database_url, shared
                 remaining_failures = result.scalars().all()
             assert len(remaining_failures) == 10
             assert failure_ids[0] not in remaining_failures
+
+    asyncio.run(exercise())
+
+
+@asynccontextmanager
+async def _account_client(app):
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url=_ACCOUNT_ORIGIN,
+        headers={"Origin": _ACCOUNT_ORIGIN},
+    ) as client:
+        yield client
+
+
+async def _register_account(client, username):
+    response = await client.post(
+        "/api/users",
+        json={
+            "username": username,
+            "nickname": "测试学生",
+            "password": _ACCOUNT_PASSWORD,
+            "confirmPassword": _ACCOUNT_PASSWORD,
+        },
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _login_account(client, username, password=_ACCOUNT_PASSWORD):
+    response = await client.post("/api/sessions", json={"username": username, "password": password})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _delete_test_account(app, username):
+    async with app.state.runtime.engine.begin() as connection:
+        await connection.execute(
+            text("DELETE FROM users WHERE username = :username"), {"username": username}
+        )
+
+
+def test_logout_revokes_only_the_current_session(database_url):
+    username = f"logout{uuid4().hex[:20]}"
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with app.router.lifespan_context(app), _account_client(app) as first:
+            await _register_account(first, username)
+            try:
+                async with _account_client(app) as second:
+                    first_login = await _login_account(first, username)
+                    second_login = await _login_account(second, username)
+                    first_token = first.cookies["ep_session"]
+                    invalid = await first.delete(
+                        "/api/sessions/current", headers={"X-CSRF-Token": second_login["csrfToken"]}
+                    )
+                    assert invalid.status_code == 403
+                    assert invalid.json()["error"]["code"] == "CSRF_INVALID"
+
+                    first_headers = {
+                        "Cookie": f"ep_session={first_token}",
+                        "X-CSRF-Token": first_login["csrfToken"],
+                    }
+                    responses = await asyncio.gather(
+                        first.delete("/api/sessions/current", headers=first_headers),
+                        first.delete("/api/sessions/current", headers=first_headers),
+                    )
+                    success, revoked = sorted(responses, key=lambda response: response.status_code)
+                    assert (success.status_code, revoked.status_code) == (204, 401)
+                    assert revoked.json()["error"]["code"] == "UNAUTHENTICATED"
+                    assert success.content == b""
+                    assert "Max-Age=0" in success.headers["Set-Cookie"]
+
+                    other_device = await second.delete(
+                        "/api/sessions/current", headers={"X-CSRF-Token": second_login["csrfToken"]}
+                    )
+                    assert other_device.status_code == 204
+            finally:
+                await _delete_test_account(app, username)
 
     asyncio.run(exercise())

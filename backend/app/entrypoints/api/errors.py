@@ -8,7 +8,9 @@ from app.application.errors import ContractError
 _CONTRACT_ERROR_STATUS = {
     "BAD_REQUEST": 400,
     "INVALID_CREDENTIALS": 401,
+    "UNAUTHENTICATED": 401,
     "FORBIDDEN": 403,
+    "CSRF_INVALID": 403,
     "USERNAME_TAKEN": 409,
     "INVALID_INPUT": 422,
     "RATE_LIMITED": 429,

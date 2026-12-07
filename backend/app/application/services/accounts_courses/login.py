@@ -1,5 +1,4 @@
 from dataclasses import dataclass, field
-from hashlib import sha256
 from secrets import token_urlsafe
 
 from app.application.errors import ContractError
@@ -11,6 +10,7 @@ from app.application.ports.sessions import (
     SessionRepository,
 )
 from app.application.schemas.api.generated import LoginRequest, LoginResponse
+from app.domain.sessions import hash_session_token
 
 
 @dataclass(frozen=True)
@@ -42,7 +42,7 @@ class LoginService:
         csrf_token = token_urlsafe(32)
         session = NewSession(
             user_id=account.user.id,
-            token_hash=sha256(session_token.encode("ascii")).digest(),
+            token_hash=hash_session_token(session_token),
             csrf_token=csrf_token,
         )
         self._check_limit(await self.sessions.finish_attempt(username, client_ip, session))

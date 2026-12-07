@@ -1,11 +1,35 @@
+from dataclasses import dataclass, field
 from ipaddress import IPv6Address, ip_address
+from typing import Annotated
 
-from fastapi import Request
+from fastapi import Request, Response, Security
+from fastapi.security import APIKeyCookie
 
 from app.application.errors import ContractError
+from app.application.services.accounts_courses.account_session import AccountSessionService
 from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.health import HealthService
+from app.domain.sessions import hash_session_token, is_session_token
+
+SESSION_COOKIE_NAME = "ep_session"
+SESSION_COOKIE_PATH = "/api"
+SESSION_WRITE_HEADERS = {
+    "parameters": [
+        {"name": name, "in": "header", "required": True, "schema": {"type": "string"}}
+        for name in ("Origin", "X-CSRF-Token")
+    ]
+}
+
+_session_cookie = APIKeyCookie(
+    name=SESSION_COOKIE_NAME, scheme_name="SessionCookie", auto_error=False
+)
+
+
+@dataclass(frozen=True)
+class AccountSessionRequest:
+    token_hash: bytes = field(repr=False)
+    secure_cookie: bool
 
 
 def get_health_service(request: Request) -> HealthService:
@@ -20,6 +44,43 @@ def get_login_service(request: Request) -> LoginService:
     return request.app.state.runtime.login
 
 
+def get_account_session_service(request: Request) -> AccountSessionService:
+    return request.app.state.runtime.account_session
+
+
+def session_cookie_secure(request: Request) -> bool:
+    if request.url.scheme == "https":
+        return True
+    if (
+        request.app.state.runtime.settings.app_env == "development"
+        and request.url.scheme == "http"
+        and request.url.hostname in {"localhost", "127.0.0.1", "::1"}
+    ):
+        return False
+    raise ContractError("FORBIDDEN", "账号会话必须使用 HTTPS。")
+
+
+async def get_account_session_request(
+    request: Request, token: Annotated[str | None, Security(_session_cookie)]
+) -> AccountSessionRequest:
+    secure = session_cookie_secure(request)
+    if token is None or not is_session_token(token):
+        raise ContractError("UNAUTHENTICATED", "请重新登录。")
+    return AccountSessionRequest(hash_session_token(token), secure)
+
+
+async def get_csrf_header(request: Request) -> str | None:
+    values = request.headers.getlist("x-csrf-token")
+    return values[0] if len(values) == 1 else None
+
+
+def clear_session_cookie(response: Response, secure: bool) -> None:
+    response.delete_cookie(
+        SESSION_COOKIE_NAME, path=SESSION_COOKIE_PATH, secure=secure, httponly=True, samesite="lax"
+    )
+    response.headers["Cache-Control"] = "no-store"
+
+
 async def get_login_client_ip(request: Request) -> str:
     try:
         address = ip_address(request.client.host if request.client else "")
@@ -30,13 +91,16 @@ async def get_login_client_ip(request: Request) -> str:
     return address.compressed.split("%", 1)[0]
 
 
-async def require_same_origin_json(request: Request) -> None:
+async def require_same_origin(request: Request) -> None:
     scheme = request.url.scheme
     default_port = ":443" if scheme == "https" else ":80"
     authority = request.url.netloc.lower().removesuffix(default_port)
     if request.headers.getlist("origin") != [f"{scheme}://{authority}"]:
         raise ContractError("FORBIDDEN", "请求必须来自应用同源。", details={"field": "Origin"})
 
+
+async def require_same_origin_json(request: Request) -> None:
+    await require_same_origin(request)
     media_types = [
         value.partition(";")[0].strip().lower() for value in request.headers.getlist("content-type")
     ]
