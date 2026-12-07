@@ -44,11 +44,74 @@ export function createApiClient(useMock: boolean) {
       }
       throw new ApiError(response.status, envelope.error);
     }
+    if (response.status === 204) {
+      return undefined as ResponseType;
+    }
     return (await response.json()) as ResponseType;
+  }
+  function jsonHeaders(
+    csrfToken?: string,
+    extraHeaders?: Record<string, string>,
+  ) {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...extraHeaders,
+    };
+    if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+    return headers;
   }
   return {
     get<ResponseType>(path: string) {
       return request<ResponseType>(path);
+    },
+    postJson<ResponseType>(
+      path: string,
+      body: unknown,
+      csrfToken?: string,
+      extraHeaders?: Record<string, string>,
+    ) {
+      return request<ResponseType>(path, {
+        method: "POST",
+        body: JSON.stringify(body),
+        headers: jsonHeaders(csrfToken, extraHeaders),
+      });
+    },
+    putJson<ResponseType>(
+      path: string,
+      body: unknown,
+      csrfToken: string,
+      extraHeaders?: Record<string, string>,
+    ) {
+      return request<ResponseType>(path, {
+        method: "PUT",
+        body: JSON.stringify(body),
+        headers: jsonHeaders(csrfToken, extraHeaders),
+      });
+    },
+    patchJson<ResponseType>(
+      path: string,
+      body: unknown,
+      csrfToken: string,
+      extraHeaders?: Record<string, string>,
+    ) {
+      return request<ResponseType>(path, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+        headers: jsonHeaders(csrfToken, extraHeaders),
+      });
+    },
+    delete<ResponseType = void>(
+      path: string,
+      csrfToken: string,
+      extraHeaders?: Record<string, string>,
+    ) {
+      return request<ResponseType>(path, {
+        method: "DELETE",
+        headers: {
+          "X-CSRF-Token": csrfToken,
+          ...extraHeaders,
+        },
+      });
     },
     postForm<ResponseType>(
       path: string,

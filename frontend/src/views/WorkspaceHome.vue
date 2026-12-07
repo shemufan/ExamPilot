@@ -1,25 +1,61 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
-import { mockEnabled } from "../api";
+import { computed, onMounted, ref } from "vue";
+import { apiClient, mockEnabled } from "../api";
+import { ApiError } from "../api/errors";
+import type { components } from "../types/api.generated";
 import { useCourses } from "../workspace/courses";
 import { activeMode, studyModes } from "../workspace/preferences";
 import { workspaceRoutes } from "../workspace/routes";
 
+type Schema = components["schemas"];
 const { selected, refresh, loading, error, examDays, sprintSuggested } =
   useCourses();
+const overview = ref<Schema["Overview"] | null>(null);
+const overviewLoading = ref(false);
+const overviewError = ref("");
+const unauthenticated = ref(false);
 const learningAvailable = computed(() =>
   workspaceRoutes.some((route) => route.path === "/learning"),
 );
-onMounted(refresh);
+
+async function loadOverview() {
+  if (mockEnabled || overviewLoading.value) return;
+  overviewLoading.value = true;
+  overviewError.value = "";
+  unauthenticated.value = false;
+  try {
+    overview.value = await apiClient.get<Schema["Overview"]>("/overview");
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 401) {
+      unauthenticated.value = true;
+    } else {
+      overviewError.value =
+        cause instanceof Error ? cause.message : "学习总览暂不可用。";
+    }
+  } finally {
+    overviewLoading.value = false;
+  }
+}
+
+function reloadAll() {
+  void refresh();
+  void loadOverview();
+}
+
+onMounted(reloadAll);
 </script>
 
 <template>
   <section aria-labelledby="workspace-title">
     <h1 id="workspace-title">学习概览</h1>
     <p class="intro">选择课程与学习场景，从下一项可执行的任务开始。</p>
-    <p v-if="loading" role="status">正在加载课程…</p>
-    <p v-if="error" class="ep-error" role="alert">
-      {{ error }} <button type="button" @click="refresh">重试</button>
+    <p v-if="loading || overviewLoading" role="status">正在加载学习概览…</p>
+    <p v-if="unauthenticated" class="ep-hint" role="status">
+      尚未登录账号。<RouterLink to="/auth">前往登录或注册</RouterLink>
+    </p>
+    <p v-if="error || overviewError" class="ep-error" role="alert">
+      {{ overviewError || error }}
+      <button type="button" @click="reloadAll">重试</button>
     </p>
     <div class="ep-card">
       <h2>{{ studyModes[activeMode].label }}</h2>
@@ -51,6 +87,28 @@ onMounted(refresh);
         </RouterLink>
       </nav>
       <RouterLink v-else to="/health">查看服务状态</RouterLink>
+    </div>
+    <div v-if="!mockEnabled && overview" class="ep-grid">
+      <article class="ep-card">
+        <h2>今日任务（{{ overview.today }}）</h2>
+        <p v-if="!overview.todayTasks.length">今日暂无已排定任务。</p>
+        <ul v-else class="ep-list">
+          <li v-for="task in overview.todayTasks" :key="task.taskKey">
+            {{ task.title }} · {{ task.required ? "必做" : "可选" }} ·
+            {{ task.status }}
+          </li>
+        </ul>
+      </article>
+      <article class="ep-card">
+        <h2>计划与后台任务</h2>
+        <p v-if="overview.currentPlan">
+          当前计划版本 V{{ overview.currentPlan.versionNumber }}
+        </p>
+        <p v-else>尚未发布正式计划。</p>
+        <p v-if="overview.jobs.length">
+          未终止后台任务：{{ overview.jobs.length }} 项
+        </p>
+      </article>
     </div>
     <p v-if="mockEnabled" class="ep-hint">
       当前为开发演示，工作区数据仅用于本地复验。
