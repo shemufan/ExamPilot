@@ -3,11 +3,12 @@ import json
 from unittest.mock import Mock
 
 import pytest
+from backend.tests.fakes.agent_inputs import knowledge_batch, knowledge_context
 from backend.tests.fakes.agent_ports import FakeModelPort, FakeReadTools
 
 from app.application.agents import generate_knowledge
 from app.application.ports import ContractError, ModelPort, ToolError
-from app.application.schemas.agent import KnowledgeInput, KnowledgeOutput
+from app.application.schemas.agent import KnowledgeOutput
 from app.application.schemas.agent.knowledge import KnowledgeCandidate
 from app.application.schemas.internal import (
     JobContext,
@@ -21,44 +22,12 @@ from app.application.schemas.internal import (
 
 @pytest.fixture
 def ctx():
-    return JobContext(
-        job_id="material_job",
-        user_id="test_user",
-        kind="material_processing",
-        allowed_course_ids=["course_01"],
-        allowed_material_id="material_01",
-        consent_id="test_consent",
-        input_revision=1,
-        generation=1,
-        attempt=1,
-        lease_owner="test_worker",
-        schema_version="1.0",
-        budget_micros=1_000_000,
-        spent_micros=0,
-        cancel_requested=False,
-    )
+    return knowledge_context()
 
 
 @pytest.fixture
 def batch():
-    return KnowledgeInput.model_validate(
-        {
-            "schema_version": "1.0",
-            "course_id": "course_01",
-            "material_id": "material_01",
-            "material_revision": 1,
-            "batch_index": 0,
-            "batch_count": 2,
-            "page_chunks": [
-                {
-                    "chunk_id": "chunk_z",
-                    "material_id": "material_01",
-                    "page": 12,
-                    "text": "第三章 进程调度。轮转调度使用固定时间片。",
-                }
-            ],
-        }
-    )
+    return knowledge_batch()
 
 
 @pytest.fixture

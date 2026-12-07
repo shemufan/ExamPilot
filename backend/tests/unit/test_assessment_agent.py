@@ -3,6 +3,7 @@ import json
 from unittest.mock import Mock
 
 import pytest
+from backend.tests.fakes.agent_inputs import assessment_batch, assessment_context
 from backend.tests.fakes.agent_ports import FakeModelPort, FakeReadTools
 
 from app.application.agents import generate_assessment
@@ -10,73 +11,17 @@ from app.application.agents.common import JobBoundModelPort
 from app.application.ports import ContractError, ToolError
 from app.application.schemas.agent import AssessmentInput, AssessmentOutput
 from app.application.schemas.agent.assessment import QuestionCandidate
-from app.application.schemas.internal import JobContext, ModelResponse, ModelUsage, SearchResult
+from app.application.schemas.internal import ModelResponse, ModelUsage, SearchResult
 
 
 @pytest.fixture
 def ctx():
-    return JobContext(
-        job_id="diagnostic_job",
-        user_id="test_student",
-        kind="assessment_generation",
-        allowed_course_ids=["course_01"],
-        allowed_material_id=None,
-        consent_id="test_consent",
-        input_revision=1,
-        generation=1,
-        attempt=1,
-        lease_owner="test_worker",
-        schema_version="1.0",
-        budget_micros=150_000,
-        spent_micros=0,
-        cancel_requested=False,
-    )
+    return assessment_context()
 
 
 @pytest.fixture
 def batch():
-    return AssessmentInput.model_validate(
-        {
-            "schema_version": "1.0",
-            "course_id": "course_01",
-            "kind": "diagnostic",
-            "question_count": 3,
-            "knowledge_points": [
-                {
-                    "knowledge_point_id": key,
-                    "course_id": "course_01",
-                    "title": title,
-                    "chapter": "第三章 进程调度",
-                    "description": text,
-                    "source_chunk_ids": sources,
-                    "origin": origin,
-                    "included": True,
-                }
-                for key, title, text, sources, origin in (
-                    (
-                        "point_a",
-                        "时间片轮转",
-                        "使用固定时间片。",
-                        ["unloaded_source", "chunk_a"],
-                        "generated",
-                    ),
-                    ("point_b", "先来先服务", "按到达顺序调度。", ["chunk_b"], "manual"),
-                )
-            ],
-            "evidence_chunks": [
-                {"chunk_id": key, "material_id": material, "page": page, "text": text}
-                for key, material, page, text in (
-                    ("chunk_a", "material_01", 4, "时间片耗尽的未完成进程回到就绪队列末尾。"),
-                    ("chunk_b", "material_02", 1, "先来先服务按进程进入就绪队列的顺序调度。"),
-                    ("supplement", "material_02", 2, "调度过程使用就绪队列。"),
-                )
-            ],
-            "question_allocations": [
-                {"knowledge_point_id": "point_a", "count": 2},
-                {"knowledge_point_id": "point_b", "count": 1},
-            ],
-        }
-    )
+    return assessment_batch()
 
 
 @pytest.fixture

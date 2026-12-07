@@ -1,10 +1,9 @@
 import asyncio
 import json
-import re
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from backend.tests.fakes.agent_inputs import planning_context, planning_example_json
 from backend.tests.fakes.agent_ports import FakeModelPort, FakeReadTools
 
 from app.application.agents import generate_plan
@@ -13,15 +12,12 @@ from app.application.agents.planning import ReplanningModelPort
 from app.application.ports import ContractError
 from app.application.schemas.agent import PlanningInput, PlanningOutput
 from app.application.schemas.agent.common import Dependency
-from app.application.schemas.internal import JobContext, ModelResponse, ModelUsage, SearchResult
+from app.application.schemas.internal import ModelResponse, ModelUsage, SearchResult
 
 
 @pytest.fixture(scope="module")
 def contract_examples():
-    spec = Path(__file__).resolve().parents[3] / "docs/development/interface-contracts.md"
-    text = spec.read_text(encoding="utf-8")
-    section = text.split("### 6.4 Planning Agent", 1)[1].split("### 6.5", 1)[0]
-    payloads = re.findall(r"```json\s*\n(.*?)```", section, re.DOTALL)
+    payloads = planning_example_json()
     return tuple(
         model.model_validate_json(payload)
         for model, payload in zip((PlanningInput, PlanningOutput) * 2, payloads, strict=True)
@@ -38,26 +34,6 @@ def replan(contract_examples):
     return tuple(item.model_copy(deep=True) for item in contract_examples[2:])
 
 
-def job_for(snapshot, **changes):
-    fields = {
-        "job_id": "job_planning",
-        "user_id": "test_student",
-        "kind": "plan_generation" if snapshot.mode == "initial" else "replan",
-        "allowed_course_ids": [course.course_id for course in snapshot.courses],
-        "allowed_material_id": None,
-        "consent_id": "test_consent",
-        "input_revision": snapshot.input_revision,
-        "generation": 1,
-        "attempt": 1,
-        "lease_owner": "test_worker",
-        "schema_version": "1.0",
-        "budget_micros": 500_000,
-        "spent_micros": 0,
-        "cancel_requested": False,
-    }
-    return JobContext.model_validate(fields | changes)
-
-
 def fake_for(output):
     return FakeModelPort(
         ModelResponse.model_construct(
@@ -71,7 +47,7 @@ def fake_for(output):
 
 
 def run_plan(snapshot, fake, *, ctx=None, tools=None, allowed_new_points=None):
-    ctx = job_for(snapshot) if ctx is None else ctx
+    ctx = planning_context(snapshot) if ctx is None else ctx
     tools = FakeReadTools(SearchResult(items=[], total=0)) if tools is None else tools
     if snapshot.mode == "replan":
         # The default fake authorization covers just this fixture's required points.
@@ -168,7 +144,7 @@ def test_confirmed_optional_new_work_is_allowed_outside_required_coverage(replan
 @pytest.mark.parametrize("bound_scope_is_missing", [True, False])
 def test_replan_without_new_task_scope_fails_before_model_call(replan, bound_scope_is_missing):
     snapshot, expected = replan
-    ctx = job_for(snapshot)
+    ctx = planning_context(snapshot)
     fake = fake_for(expected)
     if bound_scope_is_missing:
         model = JobBoundModelPort(ctx, fake)
@@ -267,7 +243,7 @@ def test_lost_source_task_cannot_be_dropped_or_rewritten(replan, problem):
 @pytest.mark.parametrize("mode", ["initial", "replan"])
 def test_contract_examples_and_single_tool_free_model_call(request, mode):
     snapshot, expected = request.getfixturevalue(mode)
-    ctx = job_for(snapshot)
+    ctx = planning_context(snapshot)
     fake = fake_for(expected)
     tools = Mock(wraps=FakeReadTools(SearchResult(items=[], total=0)))
 
@@ -337,7 +313,7 @@ def test_prompt_keeps_untrusted_text_and_omits_internal_or_detailed_calendar_dat
         }
     )
     fake = fake_for(expected)
-    ctx = job_for(snapshot)
+    ctx = planning_context(snapshot)
     run_plan(snapshot, fake, ctx=ctx)
     system, user = fake.calls[0][1].messages
     assert (system.role, user.role) == ("system", "user")
@@ -382,7 +358,7 @@ def test_completed_records_without_authoritative_completion_do_not_allow_empty_o
 )
 def test_bad_input_fails_before_model_call(initial, problem, code):
     snapshot, expected = initial
-    ctx = job_for(snapshot)
+    ctx = planning_context(snapshot)
     first, second = snapshot.courses
     if problem == "initial_excluded":
         snapshot = snapshot.model_copy(update={"excluded_task_keys": ["stale_task"]})
@@ -392,11 +368,11 @@ def test_bad_input_fails_before_model_call(initial, problem, code):
             update={"mastery": [first_mastery, unknown.model_copy(update={"sample_count": 1})]}
         )
     elif problem == "bad_revision":
-        ctx = job_for(snapshot, input_revision=snapshot.input_revision + 1)
+        ctx = planning_context(snapshot, input_revision=snapshot.input_revision + 1)
     elif problem == "wrong_job":
-        ctx = job_for(snapshot, kind="replan")
+        ctx = planning_context(snapshot, kind="replan")
     elif problem == "wrong_scope":
-        ctx = job_for(snapshot, allowed_course_ids=[first.course_id])
+        ctx = planning_context(snapshot, allowed_course_ids=[first.course_id])
     elif problem == "unsourced_new":
         point = first.knowledge_points[0].model_copy(update={"source_chunk_ids": []})
         snapshot = snapshot.model_copy(
@@ -706,8 +682,8 @@ def test_concurrent_plans_keep_original_bound_contexts(initial):
             return await super().generate_structured(ctx, request)
 
     snapshot, output = initial
-    first = job_for(snapshot)
-    second = job_for(snapshot, job_id="job_2", user_id="student_2")
+    first = planning_context(snapshot)
+    second = planning_context(snapshot, job_id="job_2", user_id="student_2")
     fake = InterleavedModel(fake_for(output).response)
     tools = FakeReadTools(SearchResult(items=[], total=0))
 
