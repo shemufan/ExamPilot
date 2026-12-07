@@ -253,6 +253,134 @@ async def _delete_test_account(app, username):
         )
 
 
+def test_course_creation_replays_original_response_and_scopes_keys_to_the_account(database_url):
+    usernames = [f"course{uuid4().hex[:20]}" for _ in range(2)]
+    app = create_app(Settings(app_env="test", database_url=database_url))
+    payload = {"name": "数据结构", "examAt": "2026-12-19T09:00:00+08:00", "idempotencyKey": "same"}
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as first,
+            _account_client(app) as other,
+        ):
+            try:
+                first_user = await _register_account(first, usernames[0])
+                await _register_account(other, usernames[1])
+                first_login = await _login_account(first, usernames[0])
+                other_login = await _login_account(other, usernames[1])
+                first_headers = {"X-CSRF-Token": first_login["csrfToken"]}
+                other_headers = {"X-CSRF-Token": other_login["csrfToken"]}
+
+                created, repeated = await asyncio.gather(
+                    first.post("/api/courses", json=payload, headers=first_headers),
+                    first.post("/api/courses", json=payload, headers=first_headers),
+                )
+                assert created.status_code == repeated.status_code == 201
+                course = created.json()
+                assert repeated.json() == course
+                assert course["examAt"] == "2026-12-19T01:00:00Z"
+
+                async with app.state.runtime.engine.begin() as connection:
+                    await connection.execute(
+                        text("UPDATE courses SET name = '已修改' WHERE id = :id"),
+                        {"id": course["id"]},
+                    )
+                    assert (
+                        await connection.scalar(
+                            text("SELECT input_revision FROM users WHERE id = :id"),
+                            {"id": first_user["id"]},
+                        )
+                        == 2
+                    )
+
+                replay = await first.post("/api/courses", json=payload, headers=first_headers)
+                assert replay.status_code == 201
+                assert replay.json() == course
+                conflict = await first.post(
+                    "/api/courses", json={**payload, "priority": 4}, headers=first_headers
+                )
+                invalid = await first.post("/api/courses", json=payload, headers=other_headers)
+                assert conflict.status_code == 409
+                assert conflict.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+                assert invalid.status_code == 403
+                assert invalid.json()["error"]["code"] == "CSRF_INVALID"
+
+                independent = await other.post("/api/courses", json=payload, headers=other_headers)
+                assert independent.status_code == 201
+                assert independent.json()["id"] != course["id"]
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def test_course_creation_serializes_the_limit_across_sessions(database_url):
+    username = f"limit{uuid4().hex[:20]}"
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as first,
+            _account_client(app) as second,
+        ):
+            user = await _register_account(first, username)
+            try:
+                first_login = await _login_account(first, username)
+                second_login = await _login_account(second, username)
+                first_headers = {"X-CSRF-Token": first_login["csrfToken"]}
+                second_headers = {"X-CSRF-Token": second_login["csrfToken"]}
+                initial = {"name": "课程", "examAt": None, "idempotencyKey": "course-0"}
+                for index in range(9):
+                    created = await first.post(
+                        "/api/courses",
+                        json={**initial, "idempotencyKey": f"course-{index}"},
+                        headers=first_headers,
+                    )
+                    assert created.status_code == 201, created.text
+
+                responses = await asyncio.gather(
+                    first.post(
+                        "/api/courses",
+                        json={**initial, "idempotencyKey": "ten"},
+                        headers=first_headers,
+                    ),
+                    second.post(
+                        "/api/courses",
+                        json={**initial, "idempotencyKey": "eleven"},
+                        headers=second_headers,
+                    ),
+                )
+                success, limited = sorted(responses, key=lambda response: response.status_code)
+                assert (success.status_code, limited.status_code) == (201, 422)
+                assert limited.json()["error"]["code"] == "LIMIT_EXCEEDED"
+                assert limited.json()["error"]["details"] == {"limit": 10, "actual": 11}
+
+                replay = await second.post("/api/courses", json=initial, headers=second_headers)
+                assert replay.status_code == 201
+                async with app.state.runtime.engine.connect() as connection:
+                    assert (
+                        await connection.scalar(
+                            text("SELECT count(*) FROM courses WHERE user_id = :id"),
+                            {"id": user["id"]},
+                        )
+                        == 10
+                    )
+                    assert (
+                        await connection.scalar(
+                            text("SELECT input_revision FROM users WHERE id = :id"),
+                            {"id": user["id"]},
+                        )
+                        == 11
+                    )
+            finally:
+                await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
 def test_logout_revokes_only_the_current_session(database_url):
     username = f"logout{uuid4().hex[:20]}"
     app = create_app(Settings(app_env="test", database_url=database_url))

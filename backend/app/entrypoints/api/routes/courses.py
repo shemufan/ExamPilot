@@ -1,0 +1,53 @@
+import re
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Response, status
+from pydantic import field_validator
+
+from app.application.schemas.api.generated import Course, CourseCreateRequest, ErrorResponse
+from app.application.services.accounts_courses.course_creation import CourseCreationService
+from app.entrypoints.api.dependencies import (
+    SESSION_WRITE_HEADERS,
+    AccountSessionRequest,
+    get_account_session_request,
+    get_course_creation_service,
+    get_csrf_header,
+    require_same_origin_json,
+)
+
+router = APIRouter(prefix="/api", tags=["P0"])
+_EXAM_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)")
+
+
+class CourseCreateBody(CourseCreateRequest):
+    @field_validator("exam_at", mode="before")
+    @classmethod
+    def parse_exam_at(cls, value: object) -> object:
+        # FastAPI passes a decoded JSON string to the strict datetime field.
+        if isinstance(value, str):
+            if not _EXAM_TIMESTAMP.fullmatch(value):
+                raise ValueError("Expected a whole-minute RFC 3339 timestamp with a time zone")
+            return datetime.fromisoformat(value)
+        return value
+
+
+@router.post(
+    "/courses",
+    operation_id="api09",
+    status_code=status.HTTP_201_CREATED,
+    response_model=Course,
+    dependencies=[Depends(require_same_origin_json)],
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 409, 422, 500, 503)},
+    openapi_extra=SESSION_WRITE_HEADERS,
+)
+async def create_course(
+    payload: CourseCreateBody,
+    response: Response,
+    account_session: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    csrf_token: Annotated[str | None, Depends(get_csrf_header)],
+    service: Annotated[CourseCreationService, Depends(get_course_creation_service)],
+) -> Course:
+    course = await service.create(account_session.token_hash, csrf_token, payload)
+    response.headers["Cache-Control"] = "no-store"
+    return course

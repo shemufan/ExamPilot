@@ -40,7 +40,7 @@ def test_database_unavailable_is_retryable_and_sanitized():
 
 def test_missing_business_route_is_not_success():
     with api_client() as client:
-        response = client.get("/api/courses")
+        response = client.get("/api/courses/course_01")
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "NOT_FOUND"
 

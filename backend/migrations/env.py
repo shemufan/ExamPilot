@@ -3,10 +3,10 @@ import asyncio
 from alembic import context
 
 from app.config import Settings
-from app.infrastructure.db.models.session import SessionRow
-from app.infrastructure.db.session import configure_event_loop, create_database_engine
+from app.infrastructure.db.models import course, idempotency, session  # noqa: F401
+from app.infrastructure.db.session import Base, configure_event_loop, create_database_engine
 
-target_metadata = SessionRow.metadata
+target_metadata = Base.metadata
 
 
 def run_offline() -> None:

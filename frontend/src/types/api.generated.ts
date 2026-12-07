@@ -147,7 +147,7 @@ export interface paths {
     /**
      * UC-11/12
      * @description UC-11/12。创建课程；examAt 可 null；priority 默认 3，description 默认空串；考试已过去可保留历史但不可用于未来规划。
-     *     LIMIT_EXCEEDED（10 门）。
+     *     LIMIT_EXCEEDED（10 门）、IDEMPOTENCY_CONFLICT。
      */
     post: operations["api09"];
     delete?: never;
@@ -2780,7 +2780,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 课程创建成功。 */
       201: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
