@@ -7,9 +7,11 @@ from app.application.errors import ContractError
 
 _CONTRACT_ERROR_STATUS = {
     "BAD_REQUEST": 400,
+    "INVALID_CREDENTIALS": 401,
     "FORBIDDEN": 403,
     "USERNAME_TAKEN": 409,
     "INVALID_INPUT": 422,
+    "RATE_LIMITED": 429,
     "SERVICE_UNAVAILABLE": 503,
 }
 
@@ -41,7 +43,7 @@ def error_response(
 def install_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(ContractError)
     async def contract_error(request: Request, error: ContractError) -> JSONResponse:
-        return error_response(
+        response = error_response(
             request,
             _CONTRACT_ERROR_STATUS.get(error.code, 500),
             error.code,
@@ -49,6 +51,10 @@ def install_exception_handlers(app: FastAPI) -> None:
             error.retryable,
             error.details,
         )
+        retry_after = error.details.get("retryAfterSeconds")
+        if error.code == "RATE_LIMITED" and isinstance(retry_after, int):
+            response.headers["Retry-After"] = str(retry_after)
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request: Request, error: RequestValidationError) -> JSONResponse:

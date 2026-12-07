@@ -1,5 +1,7 @@
 import asyncio
 import os
+from datetime import timedelta
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
@@ -92,5 +94,117 @@ def test_concurrent_registration_stores_one_account(database_url):
             assert account.revision == account.input_revision == 1
             assert account.password_hash.startswith("$argon2id$")
             assert PasswordHasher().verify(account.password_hash, password)
+
+    asyncio.run(exercise())
+
+
+def test_login_persists_hashed_sessions_and_expiration(database_url):
+    username = f"login{uuid4().hex[:20]}"
+    password = " IntegrationPass123! "
+    payload = {"username": username, "password": password, "nickname": "测试学生"}
+    origin = "https://exampilot.example"
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url=origin,
+                headers={"Origin": origin},
+            ) as client:
+                registered = await client.post(
+                    "/api/users", json={**payload, "confirmPassword": password}
+                )
+                assert registered.status_code == 201
+                login = {"username": username.upper(), "password": password}
+                logins = [await client.post("/api/sessions", json=login) for _ in range(2)]
+            expected_tokens = {}
+            for response in logins:
+                assert response.status_code == 200
+                assert response.json()["user"] == registered.json()
+                session_digest = sha256(response.cookies["ep_session"].encode("ascii")).digest()
+                expected_tokens[session_digest] = response.json()["csrfToken"]
+
+            async with app.state.runtime.engine.begin() as connection:
+                result = await connection.execute(
+                    text(
+                        "SELECT token_hash, csrf_token, created_at, "
+                        "idle_expires_at, absolute_expires_at "
+                        "FROM sessions JOIN users ON users.id = sessions.user_id "
+                        "WHERE users.username = :username"
+                    ),
+                    {"username": username},
+                )
+                sessions = result.all()
+                await connection.execute(
+                    text("DELETE FROM users WHERE username = :username"), {"username": username}
+                )
+            assert len(sessions) == len(expected_tokens) == 2
+            for session in sessions:
+                assert expected_tokens[session.token_hash] == session.csrf_token
+                assert session.idle_expires_at - session.created_at == timedelta(minutes=30)
+                assert session.absolute_expires_at - session.created_at == timedelta(hours=24)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("shared_key", ["username", "client_ip"])
+def test_login_limits_concurrent_failures_by_account_and_ip(database_url, shared_key):
+    nonce = uuid4().hex
+    username_prefix = f"limit{nonce[:20]}"
+    ip_prefix = f"2001:db8:{nonce[20:24]}:{nonce[24:28]}::"
+    origin = "https://exampilot.example"
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def attempt(index):
+        username_suffix = 0 if shared_key == "username" else index
+        ip_suffix = 1 if shared_key == "client_ip" else index + 1
+        transport = httpx.ASGITransport(app=app, client=(f"{ip_prefix}{ip_suffix:x}", 50123))
+        async with httpx.AsyncClient(transport=transport, base_url=origin) as client:
+            return await client.post(
+                "/api/sessions",
+                json={
+                    "username": f"{username_prefix}{username_suffix}",
+                    "password": "WrongPass123!",
+                },
+                headers={"Origin": origin},
+            )
+
+    async def exercise():
+        async with app.router.lifespan_context(app):
+            responses = await asyncio.gather(*(attempt(index) for index in range(12)))
+            assert sorted(response.status_code for response in responses) == [401] * 10 + [429] * 2
+            for response in responses:
+                assert "Set-Cookie" not in response.headers
+                if response.status_code == 429:
+                    assert response.json()["error"]["code"] == "RATE_LIMITED"
+                    assert 1 <= int(response.headers["Retry-After"]) <= 60
+
+            match = {"username": f"{username_prefix}%"}
+            async with app.state.runtime.engine.begin() as connection:
+                result = await connection.execute(
+                    text("SELECT id FROM login_failures WHERE username LIKE :username ORDER BY id"),
+                    match,
+                )
+                failure_ids = result.scalars().all()
+                assert len(failure_ids) == 10
+                await connection.execute(
+                    text(
+                        "UPDATE login_failures SET failed_at = now() - interval '61 seconds' "
+                        "WHERE id = :id"
+                    ),
+                    {"id": failure_ids[0]},
+                )
+
+            assert (await attempt(12)).status_code == 401
+            assert (await attempt(13)).status_code == 429
+            async with app.state.runtime.engine.begin() as connection:
+                result = await connection.execute(
+                    text("DELETE FROM login_failures WHERE username LIKE :username RETURNING id"),
+                    match,
+                )
+                remaining_failures = result.scalars().all()
+            assert len(remaining_failures) == 10
+            assert failure_ids[0] not in remaining_failures
 
     asyncio.run(exercise())
