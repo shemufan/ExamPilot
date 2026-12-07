@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.application.services.accounts_courses.account_session import AccountSessionService
 from app.application.services.accounts_courses.availability_read import AvailabilityReadService
+from app.application.services.accounts_courses.availability_write import AvailabilityWriteService
 from app.application.services.accounts_courses.course_creation import CourseCreationService
 from app.application.services.accounts_courses.course_delete import CourseDeleteService
 from app.application.services.accounts_courses.course_delete_preview import (
@@ -41,6 +42,7 @@ class Runtime:
     login: LoginService
     account_session: AccountSessionService
     availability_read: AvailabilityReadService
+    availability_write: AvailabilityWriteService
     course_creation: CourseCreationService
     course_delete: CourseDeleteService
     course_delete_preview: CourseDeletePreviewService
@@ -65,6 +67,7 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
         DeletePreviewSigner(signing_key) if len(signing_key) >= DELETE_PREVIEW_KEY_BYTES else None
     )
     courses = PostgresCourseRepository(sessions, delete_preview_signer)
+    availability = PostgresAvailabilityRepository(sessions)
     return Runtime(
         settings=config,
         engine=engine,
@@ -75,7 +78,8 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
         account_session=AccountSessionService(
             PostgresAccountSessionRepository(sessions), passwords
         ),
-        availability_read=AvailabilityReadService(PostgresAvailabilityRepository(sessions)),
+        availability_read=AvailabilityReadService(availability),
+        availability_write=AvailabilityWriteService(availability),
         course_creation=CourseCreationService(courses),
         course_delete=CourseDeleteService(courses),
         course_delete_preview=CourseDeletePreviewService(courses, delete_preview_signer),
