@@ -2,14 +2,24 @@ from dataclasses import dataclass, field
 from ipaddress import IPv6Address, ip_address
 from typing import Annotated
 
-from fastapi import Request, Response, Security
+from fastapi import Header, Request, Response, Security
 from fastapi.security import APIKeyCookie
 
 from app.application.errors import ContractError
 from app.application.services.accounts_courses.account_session import AccountSessionService
+from app.application.services.accounts_courses.course_creation import CourseCreationService
+from app.application.services.accounts_courses.course_delete import CourseDeleteService
+from app.application.services.accounts_courses.course_delete_preview import (
+    CourseDeletePreviewService,
+)
+from app.application.services.accounts_courses.course_detail import CourseDetailService
+from app.application.services.accounts_courses.course_listing import CourseListingService
+from app.application.services.accounts_courses.course_update import CourseUpdateService
 from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.health import HealthService
+from app.domain.contract_types import IdempotencyKey
+from app.domain.delete_previews import DELETE_PREVIEW_MAX_TOKEN_LENGTH
 from app.domain.sessions import hash_session_token, is_session_token
 
 SESSION_COOKIE_NAME = "ep_session"
@@ -32,6 +42,12 @@ class AccountSessionRequest:
     secure_cookie: bool
 
 
+@dataclass(frozen=True)
+class CourseDeleteHeaders:
+    delete_token: str = field(repr=False)
+    idempotency_key: str
+
+
 def get_health_service(request: Request) -> HealthService:
     return request.app.state.runtime.health
 
@@ -46,6 +62,30 @@ def get_login_service(request: Request) -> LoginService:
 
 def get_account_session_service(request: Request) -> AccountSessionService:
     return request.app.state.runtime.account_session
+
+
+def get_course_creation_service(request: Request) -> CourseCreationService:
+    return request.app.state.runtime.course_creation
+
+
+def get_course_delete_service(request: Request) -> CourseDeleteService:
+    return request.app.state.runtime.course_delete
+
+
+def get_course_delete_preview_service(request: Request) -> CourseDeletePreviewService:
+    return request.app.state.runtime.course_delete_preview
+
+
+def get_course_detail_service(request: Request) -> CourseDetailService:
+    return request.app.state.runtime.course_detail
+
+
+def get_course_listing_service(request: Request) -> CourseListingService:
+    return request.app.state.runtime.course_listing
+
+
+def get_course_update_service(request: Request) -> CourseUpdateService:
+    return request.app.state.runtime.course_update
 
 
 def session_cookie_secure(request: Request) -> bool:
@@ -72,6 +112,20 @@ async def get_account_session_request(
 async def get_csrf_header(request: Request) -> str | None:
     values = request.headers.getlist("x-csrf-token")
     return values[0] if len(values) == 1 else None
+
+
+async def get_course_delete_headers(
+    request: Request,
+    delete_token: Annotated[
+        str,
+        Header(alias="X-Delete-Token", min_length=1, max_length=DELETE_PREVIEW_MAX_TOKEN_LENGTH),
+    ],
+    idempotency_key: Annotated[IdempotencyKey, Header(alias="Idempotency-Key")],
+) -> CourseDeleteHeaders:
+    for name in ("X-Delete-Token", "Idempotency-Key"):
+        if len(request.headers.getlist(name)) != 1:
+            raise ContractError("BAD_REQUEST", "请求头只能提供一次。", details={"field": name})
+    return CourseDeleteHeaders(delete_token, idempotency_key)
 
 
 def clear_session_cookie(response: Response, secure: bool) -> None:

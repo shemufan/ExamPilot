@@ -147,7 +147,7 @@ export interface paths {
     /**
      * UC-11/12
      * @description UC-11/12。创建课程；examAt 可 null；priority 默认 3，description 默认空串；考试已过去可保留历史但不可用于未来规划。
-     *     LIMIT_EXCEEDED（10 门）。
+     *     LIMIT_EXCEEDED（10 门）、IDEMPOTENCY_CONFLICT。
      */
     post: operations["api09"];
     delete?: never;
@@ -175,6 +175,7 @@ export interface paths {
      * UC-11/21
      * @description UC-11/21。清理该课程资料、知识点、测验、掌握及检索；历史/当前关联任务保留必要快照并标 unavailable；不自动创建新版本。
      *     DELETE_PREVIEW_STALE、VERSION_CONFLICT、INVALID_STATE。
+     *     当前支持课程自身的确认删除与幂等重试；关联数据清理随各模块持久化接入。
      */
     delete: operations["api54"];
     options?: never;
@@ -183,6 +184,7 @@ export interface paths {
      * UC-11/12
      * @description UC-11/12。允许 name/description/examAt/priority、includedKnowledgePointIds；范围字段若传入则完整替换该课程的 included 集合，仅可引用本课程有效点；空数组允许明确清空，不能生成空范围计划。返回影响；不会移动任务。
      *     VERSION_CONFLICT、INVALID_INPUT（他课知识点）。
+     *     当前支持基础信息编辑；提交 includedKnowledgePointIds 暂时返回 SERVICE_UNAVAILABLE，整笔更新不会保存。
      */
     patch: operations["api11"];
     trace?: never;
@@ -946,7 +948,7 @@ export interface paths {
     /**
      * UC-11/21
      * @description UC-11/21。返回当前删除影响。knowledgePoints 统计受影响（可能失效）知识点；assessments/submissions 统计将被删除的记录，不将仅受来源影响的历史测验计作删除。
-     *     无额外业务错误；适用第 2 节通用错误。
+     *     当前支持课程自身的预览和签名凭据；关联数据统计随各模块持久化接入。适用第 2 节通用错误。
      */
     get: operations["api53"];
     put?: never;
@@ -2742,7 +2744,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回当前用户的课程列表。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -2780,7 +2782,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 课程创建成功。 */
       201: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -2812,7 +2814,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回当前用户的课程详情。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -2851,7 +2853,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回课程删除结果和更新后的规划输入版本。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -2892,7 +2894,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回更新后的课程和规划输入版本。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -4455,7 +4457,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回课程删除影响和 10 分钟有效的凭据。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];

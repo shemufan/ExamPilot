@@ -12,7 +12,7 @@ from app.infrastructure.db.models.session import SessionRow
 from app.infrastructure.db.models.user import UserRow
 
 
-async def _locked_active_session(
+async def lock_active_session(
     database: AsyncSession, token_hash: bytes
 ) -> tuple[SessionRow, datetime]:
     current_session = await database.scalar(
@@ -26,18 +26,18 @@ async def _locked_active_session(
     return current_session, now
 
 
-def _check_csrf(current_session: SessionRow, csrf_token: str | None) -> None:
+def check_csrf(current_session: SessionRow, csrf_token: str | None) -> None:
     if not matches_csrf_token(current_session.csrf_token, csrf_token):
         raise ContractError("CSRF_INVALID", "请求的 CSRF 凭证无效。")
 
 
-def _refresh_idle_expiration(current_session: SessionRow, now: datetime) -> None:
+def refresh_idle_expiration(current_session: SessionRow, now: datetime) -> None:
     current_session.idle_expires_at = min(
         now + timedelta(seconds=SESSION_IDLE_SECONDS), current_session.absolute_expires_at
     )
 
 
-async def _lock_account_for_session(database: AsyncSession, token_hash: bytes) -> UserRow:
+async def lock_account_for_session(database: AsyncSession, token_hash: bytes) -> UserRow:
     session_user_id = (
         select(SessionRow.user_id).where(SessionRow.token_hash == token_hash).scalar_subquery()
     )
@@ -56,8 +56,8 @@ class PostgresAccountSessionRepository:
     async def revoke_session(self, token_hash: bytes, csrf_token: str | None) -> None:
         try:
             async with self.sessions.begin() as database:
-                current_session, _ = await _locked_active_session(database, token_hash)
-                _check_csrf(current_session, csrf_token)
+                current_session, _ = await lock_active_session(database, token_hash)
+                check_csrf(current_session, csrf_token)
                 await database.delete(current_session)
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
@@ -65,11 +65,11 @@ class PostgresAccountSessionRepository:
     async def get_current_user(self, token_hash: bytes) -> CurrentUserResponse:
         try:
             async with self.sessions.begin() as database:
-                current_session, now = await _locked_active_session(database, token_hash)
+                current_session, now = await lock_active_session(database, token_hash)
                 user = await database.get(UserRow, current_session.user_id)
                 if user is None:
                     raise ContractError("UNAUTHENTICATED", "请重新登录。")
-                _refresh_idle_expiration(current_session, now)
+                refresh_idle_expiration(current_session, now)
                 return CurrentUserResponse(
                     user=User.model_validate(user, from_attributes=True),
                     csrf_token=current_session.csrf_token,
@@ -86,9 +86,9 @@ class PostgresAccountSessionRepository:
     ) -> User:
         try:
             async with self.sessions.begin() as database:
-                user = await _lock_account_for_session(database, token_hash)
-                current_session, now = await _locked_active_session(database, token_hash)
-                _check_csrf(current_session, csrf_token)
+                user = await lock_account_for_session(database, token_hash)
+                current_session, now = await lock_active_session(database, token_hash)
+                check_csrf(current_session, csrf_token)
                 if user.revision != expected_revision:
                     raise ContractError(
                         "VERSION_CONFLICT",
@@ -101,7 +101,7 @@ class PostgresAccountSessionRepository:
                 if nickname is not None and nickname != user.nickname:
                     user.nickname = nickname
                     user.revision += 1
-                _refresh_idle_expiration(current_session, now)
+                refresh_idle_expiration(current_session, now)
                 return User.model_validate(user, from_attributes=True)
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
@@ -109,8 +109,8 @@ class PostgresAccountSessionRepository:
     async def get_password_hash(self, token_hash: bytes, csrf_token: str | None) -> str:
         try:
             async with self.sessions() as database:
-                current_session, _ = await _locked_active_session(database, token_hash)
-                _check_csrf(current_session, csrf_token)
+                current_session, _ = await lock_active_session(database, token_hash)
+                check_csrf(current_session, csrf_token)
                 password_hash = await database.scalar(
                     select(UserRow.password_hash).where(UserRow.id == current_session.user_id)
                 )
@@ -129,9 +129,9 @@ class PostgresAccountSessionRepository:
     ) -> None:
         try:
             async with self.sessions.begin() as database:
-                user = await _lock_account_for_session(database, token_hash)
-                current_session, _ = await _locked_active_session(database, token_hash)
-                _check_csrf(current_session, csrf_token)
+                user = await lock_account_for_session(database, token_hash)
+                current_session, _ = await lock_active_session(database, token_hash)
+                check_csrf(current_session, csrf_token)
                 if user.password_hash != verified_password_hash:
                     raise ContractError("INVALID_CREDENTIALS", "当前密码错误。")
 

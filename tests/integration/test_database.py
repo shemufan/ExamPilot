@@ -1,7 +1,7 @@
 import asyncio
 import os
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -11,11 +11,13 @@ import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from argon2 import PasswordHasher
+from pydantic import SecretStr
 from sqlalchemy import text
 
 from app.application.services.accounts_courses.login import LoginService
 from app.bootstrap import build_runtime
 from app.config import Settings
+from app.domain.delete_previews import DeleteImpact, DeletePreviewSigner
 from app.entrypoints.api.dependencies import get_login_service
 from app.entrypoints.api.main import create_app
 from app.infrastructure.db.session import configure_event_loop
@@ -251,6 +253,638 @@ async def _delete_test_account(app, username):
         await connection.execute(
             text("DELETE FROM users WHERE username = :username"), {"username": username}
         )
+
+
+def test_course_listing_returns_only_active_courses_in_exam_order(database_url):
+    usernames = [f"list{uuid4().hex[:20]}" for _ in range(2)]
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def create_course(client, csrf_token, name, exam_at):
+        response = await client.post(
+            "/api/courses",
+            json={"name": name, "examAt": exam_at, "idempotencyKey": name},
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as first,
+            _account_client(app) as other,
+        ):
+            try:
+                await _register_account(first, usernames[0])
+                await _register_account(other, usernames[1])
+                first_csrf = (await _login_account(first, usernames[0]))["csrfToken"]
+                other_csrf = (await _login_account(other, usernames[1]))["csrfToken"]
+
+                empty = await first.get("/api/courses")
+                assert empty.status_code == 200
+                assert empty.json() == {"items": [], "total": 0}
+
+                undated = await create_course(first, first_csrf, "未定时间", None)
+                later = await create_course(
+                    first, first_csrf, "较晚考试", "2026-12-22T09:00:00+08:00"
+                )
+                early = await create_course(
+                    first, first_csrf, "较早考试", "2026-12-19T09:00:00+08:00"
+                )
+                tied = await create_course(
+                    first, first_csrf, "考试同一时间", "2026-12-19T01:00:00Z"
+                )
+                deleted = await create_course(first, first_csrf, "已删除", "2026-12-15T09:00:00Z")
+                other_course = await create_course(other, other_csrf, "其他账号的课程", None)
+
+                token_hash = sha256(first.cookies["ep_session"].encode("ascii")).digest()
+                async with app.state.runtime.engine.begin() as connection:
+                    await connection.execute(
+                        text("UPDATE courses SET deleted_at = clock_timestamp() WHERE id = :id"),
+                        {"id": deleted["id"]},
+                    )
+                    short_expiry = await connection.scalar(
+                        text(
+                            "UPDATE sessions SET idle_expires_at = now() + interval '2 minutes' "
+                            "WHERE token_hash = :hash RETURNING idle_expires_at"
+                        ),
+                        {"hash": token_hash},
+                    )
+
+                listing = await first.get("/api/courses")
+                assert listing.status_code == 200
+                tied_courses = sorted([early, tied], key=lambda course: course["id"])
+                assert listing.json() == {"items": [*tied_courses, later, undated], "total": 4}
+
+                other_listing = await other.get("/api/courses")
+                assert other_listing.status_code == 200
+                assert other_listing.json() == {"items": [other_course], "total": 1}
+                async with app.state.runtime.engine.begin() as connection:
+                    refreshed = await connection.scalar(
+                        text("SELECT idle_expires_at FROM sessions WHERE token_hash = :hash"),
+                        {"hash": token_hash},
+                    )
+                    assert refreshed > short_expiry
+                    await connection.execute(
+                        text(
+                            "UPDATE sessions SET idle_expires_at = now() WHERE token_hash = :hash"
+                        ),
+                        {"hash": token_hash},
+                    )
+
+                expired = await first.get("/api/courses")
+                assert expired.status_code == 401
+                assert expired.json()["error"]["code"] == "UNAUTHENTICATED"
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def test_course_detail_only_returns_active_courses_owned_by_the_session(database_url):
+    usernames = [f"detail{uuid4().hex[:20]}" for _ in range(2)]
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as owner,
+            _account_client(app) as other,
+        ):
+            try:
+                await _register_account(owner, usernames[0])
+                await _register_account(other, usernames[1])
+                owner_login = await _login_account(owner, usernames[0])
+                await _login_account(other, usernames[1])
+                created = await owner.post(
+                    "/api/courses",
+                    json={
+                        "name": "数据结构",
+                        "examAt": "2026-12-19T09:00:00+08:00",
+                        "idempotencyKey": "detail",
+                    },
+                    headers={"X-CSRF-Token": owner_login["csrfToken"]},
+                )
+                assert created.status_code == 201, created.text
+                course = created.json()
+                path = f"/api/courses/{course['id']}"
+
+                detail = await owner.get(path)
+                assert detail.status_code == 200
+                assert detail.json() == course
+                private = await other.get(path)
+                missing = await owner.get(f"/api/courses/{uuid4()}")
+                short_id = await owner.get("/api/courses/course_01")
+
+                async with app.state.runtime.engine.begin() as connection:
+                    await connection.execute(
+                        text("UPDATE courses SET deleted_at = clock_timestamp() WHERE id = :id"),
+                        {"id": course["id"]},
+                    )
+                deleted = await owner.get(path)
+
+                responses = (private, missing, short_id, deleted)
+                assert all(response.status_code == 404 for response in responses)
+                errors = [response.json()["error"] for response in responses]
+                for response, error in zip(responses, errors, strict=True):
+                    assert error.pop("requestId") == response.headers["X-Request-Id"]
+                    assert error["code"] == "NOT_FOUND"
+                    assert error["details"] == {}
+                assert all(error == errors[0] for error in errors[1:])
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def test_course_update_preserves_omitted_fields_and_versions(database_url):
+    username = f"edit{uuid4().hex[:20]}"
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with app.router.lifespan_context(app), _account_client(app) as client:
+            await _register_account(client, username)
+            try:
+                login = await _login_account(client, username)
+                headers = {"X-CSRF-Token": login["csrfToken"]}
+                created = await client.post(
+                    "/api/courses",
+                    json={
+                        "name": "数据结构",
+                        "description": "期末复习",
+                        "examAt": "2026-12-19T09:00:00+08:00",
+                        "idempotencyKey": "edit",
+                    },
+                    headers=headers,
+                )
+                assert created.status_code == 201, created.text
+                course = created.json()
+                path = f"/api/courses/{course['id']}"
+
+                renamed = await client.patch(
+                    path, json={"revision": 1, "name": " 数据结构 II "}, headers=headers
+                )
+                assert renamed.status_code == 200, renamed.text
+                assert renamed.json()["course"] == {**course, "name": "数据结构 II", "revision": 2}
+                assert renamed.json()["inputRevision"] == 2
+
+                unchanged = await client.patch(
+                    path,
+                    json={"revision": 2, "name": "数据结构 II", "examAt": "2026-12-19T01:00:00Z"},
+                    headers=headers,
+                )
+                assert unchanged.status_code == 200, unchanged.text
+                assert unchanged.json() == renamed.json()
+
+                cleared = await client.patch(
+                    path, json={"revision": 2, "examAt": None, "priority": 4}, headers=headers
+                )
+                assert cleared.status_code == 200, cleared.text
+                assert cleared.json() == {
+                    "course": {
+                        **renamed.json()["course"],
+                        "examAt": None,
+                        "priority": 4,
+                        "revision": 3,
+                    },
+                    "inputRevision": 3,
+                    "planImpact": {"reviewSuggested": False, "affectedTaskKeys": [], "reasons": []},
+                }
+
+                unsupported = await client.patch(
+                    path,
+                    json={
+                        "revision": 3,
+                        "description": "不可保存",
+                        "includedKnowledgePointIds": [],
+                    },
+                    headers=headers,
+                )
+                assert unsupported.status_code == 503
+                assert unsupported.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+                assert unsupported.json()["error"]["details"] == {
+                    "field": "includedKnowledgePointIds"
+                }
+                fetched = await client.get(path)
+                assert fetched.status_code == 200
+                assert fetched.json() == cleared.json()["course"]
+            finally:
+                await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def test_course_update_serializes_versions_and_checks_course_ownership(database_url):
+    usernames = [f"edit{uuid4().hex[:20]}" for _ in range(2)]
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as owner,
+            _account_client(app) as second,
+            _account_client(app) as other,
+        ):
+            try:
+                await _register_account(owner, usernames[0])
+                await _register_account(other, usernames[1])
+                owner_headers = {
+                    "X-CSRF-Token": (await _login_account(owner, usernames[0]))["csrfToken"]
+                }
+                second_headers = {
+                    "X-CSRF-Token": (await _login_account(second, usernames[0]))["csrfToken"]
+                }
+                other_headers = {
+                    "X-CSRF-Token": (await _login_account(other, usernames[1]))["csrfToken"]
+                }
+                created = await owner.post(
+                    "/api/courses",
+                    json={"name": "线性代数", "examAt": None, "idempotencyKey": "race"},
+                    headers=owner_headers,
+                )
+                assert created.status_code == 201, created.text
+                path = f"/api/courses/{created.json()['id']}"
+
+                private = await other.patch(
+                    path, json={"revision": 1, "priority": 5}, headers=other_headers
+                )
+                invalid = await owner.patch(
+                    path, json={"revision": 1, "priority": 5}, headers=other_headers
+                )
+                assert private.status_code == 404
+                assert private.json()["error"]["code"] == "NOT_FOUND"
+                assert invalid.status_code == 403
+                assert invalid.json()["error"]["code"] == "CSRF_INVALID"
+
+                responses = await asyncio.gather(
+                    owner.patch(path, json={"revision": 1, "priority": 4}, headers=owner_headers),
+                    second.patch(path, json={"revision": 1, "priority": 5}, headers=second_headers),
+                )
+                success, conflict = sorted(responses, key=lambda response: response.status_code)
+                assert (success.status_code, conflict.status_code) == (200, 409)
+                assert conflict.json()["error"]["code"] == "VERSION_CONFLICT"
+                assert conflict.json()["error"]["details"] == {
+                    "expectedRevision": 1,
+                    "currentRevision": 2,
+                }
+                expected_priority = 4 if success is responses[0] else 5
+                assert success.json()["course"]["priority"] == expected_priority
+                assert success.json()["inputRevision"] == 3
+                fetched = await owner.get(path)
+                assert fetched.status_code == 200
+                assert fetched.json() == success.json()["course"]
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def test_course_delete_preview_does_not_change_the_course_and_is_owner_only(database_url):
+    usernames = [f"preview{uuid4().hex[:20]}" for _ in range(2)]
+    signing_key = "test-only-shared-course-preview-signing-key"
+    app = create_app(
+        Settings(
+            app_env="production",
+            database_url=database_url,
+            delete_preview_signing_key=SecretStr(signing_key),
+        )
+    )
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as owner,
+            _account_client(app) as other,
+        ):
+            try:
+                user = await _register_account(owner, usernames[0])
+                await _register_account(other, usernames[1])
+                login = await _login_account(owner, usernames[0])
+                await _login_account(other, usernames[1])
+                created = await owner.post(
+                    "/api/courses",
+                    json={"name": "数据结构", "examAt": None, "idempotencyKey": "preview"},
+                    headers={"X-CSRF-Token": login["csrfToken"]},
+                )
+                assert created.status_code == 201, created.text
+                course = created.json()
+                path = f"/api/courses/{course['id']}"
+                preview = await owner.get(f"{path}/delete-preview")
+                assert preview.status_code == 200, preview.text
+                body = preview.json()
+                assert body["resourceId"] == course["id"]
+                assert body["counts"] == {
+                    "materials": 0,
+                    "knowledgePoints": 0,
+                    "assessments": 0,
+                    "submissions": 0,
+                    "affectedTasks": 0,
+                }
+                assert body["affectedTaskKeys"] == []
+                signer = DeletePreviewSigner(signing_key.encode("utf-8"))
+                claims = signer.verify(body["deleteToken"], datetime.now(UTC))
+                assert claims is not None
+                assert (
+                    claims.user_id,
+                    claims.resource_id,
+                    claims.revision,
+                    claims.impact_hash,
+                ) == (user["id"], course["id"], course["revision"], DeleteImpact().fingerprint())
+
+                private = await other.get(f"{path}/delete-preview")
+                missing = await other.get(f"/api/courses/{uuid4()}/delete-preview")
+                assert private.status_code == missing.status_code == 404
+                assert (
+                    private.json()["error"]["code"]
+                    == missing.json()["error"]["code"]
+                    == "NOT_FOUND"
+                )
+                assert (await owner.get(path)).json() == course
+                async with app.state.runtime.engine.connect() as connection:
+                    assert (
+                        await connection.scalar(
+                            text("SELECT input_revision FROM users WHERE id = :id"),
+                            {"id": user["id"]},
+                        )
+                        == 2
+                    )
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def test_course_delete_replays_the_same_result_and_hides_the_deleted_course(database_url):
+    usernames = [f"delete{uuid4().hex[:20]}" for _ in range(2)]
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as owner,
+            _account_client(app) as other,
+        ):
+            try:
+                user = await _register_account(owner, usernames[0])
+                await _register_account(other, usernames[1])
+                owner_login = await _login_account(owner, usernames[0])
+                other_login = await _login_account(other, usernames[1])
+                created = await owner.post(
+                    "/api/courses",
+                    json={"name": "数据结构", "examAt": None, "idempotencyKey": "new_course"},
+                    headers={"X-CSRF-Token": owner_login["csrfToken"]},
+                )
+                assert created.status_code == 201, created.text
+                course = created.json()
+                path = f"/api/courses/{course['id']}"
+                preview = await owner.get(f"{path}/delete-preview")
+                assert preview.status_code == 200
+                headers = {
+                    "X-CSRF-Token": owner_login["csrfToken"],
+                    "X-Delete-Token": preview.json()["deleteToken"],
+                    "Idempotency-Key": "delete_once",
+                }
+                wrong_csrf = {**headers, "X-CSRF-Token": other_login["csrfToken"]}
+                invalid = await owner.delete(path, headers=wrong_csrf)
+                private = await other.delete(path, headers=wrong_csrf)
+                assert invalid.status_code == 403
+                assert invalid.json()["error"]["code"] == "CSRF_INVALID"
+                assert private.status_code == 404
+
+                first, replay = await asyncio.gather(
+                    owner.delete(path, headers=headers), owner.delete(path, headers=headers)
+                )
+                assert first.status_code == replay.status_code == 200
+                assert first.json() == replay.json()
+                assert first.json()["resourceId"] == course["id"]
+                assert first.json()["deleted"] is True
+                assert first.json()["inputRevision"] == 3
+                assert first.json()["counts"] == preview.json()["counts"]
+
+                conflict = await owner.delete(path, headers={**headers, "X-Delete-Token": "other"})
+                assert conflict.status_code == 409
+                assert conflict.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+                new_key = await owner.delete(path, headers={**headers, "Idempotency-Key": "new"})
+                assert new_key.status_code == 404
+                assert (await owner.get(path)).status_code == 404
+                assert (await owner.get(f"{path}/delete-preview")).status_code == 404
+                assert (await owner.get("/api/courses")).json() == {"items": [], "total": 0}
+                async with app.state.runtime.engine.connect() as connection:
+                    assert (
+                        await connection.scalar(
+                            text("SELECT input_revision FROM users WHERE id = :id"),
+                            {"id": user["id"]},
+                        )
+                        == 3
+                    )
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def test_course_delete_requires_an_unexpired_preview_of_the_current_version(database_url):
+    username = f"delete{uuid4().hex[:20]}"
+    signing_key = "test-only-course-delete-integration-signing-key"
+    app = create_app(
+        Settings(
+            app_env="test",
+            database_url=database_url,
+            delete_preview_signing_key=SecretStr(signing_key),
+        )
+    )
+
+    async def exercise():
+        async with app.router.lifespan_context(app), _account_client(app) as client:
+            await _register_account(client, username)
+            try:
+                login = await _login_account(client, username)
+                csrf = {"X-CSRF-Token": login["csrfToken"]}
+                created = await client.post(
+                    "/api/courses",
+                    json={"name": "操作系统", "examAt": None, "idempotencyKey": "new_course"},
+                    headers=csrf,
+                )
+                assert created.status_code == 201, created.text
+                path = f"/api/courses/{created.json()['id']}"
+                preview = await client.get(f"{path}/delete-preview")
+                assert preview.status_code == 200
+                token = preview.json()["deleteToken"]
+                signer = DeletePreviewSigner(signing_key.encode("utf-8"))
+                now = datetime.now(UTC).replace(microsecond=0)
+                claims = signer.verify(token, now)
+                assert claims is not None
+                expired = signer.sign(
+                    claims.model_copy(update={"expires_at": now - timedelta(seconds=1)})
+                )
+                changed_impact = signer.sign(
+                    claims.model_copy(
+                        update={"impact_hash": DeleteImpact(material_ids=("m_01",)).fingerprint()}
+                    )
+                )
+                wrong_course = signer.sign(claims.model_copy(update={"resource_id": str(uuid4())}))
+                headers = {**csrf, "Idempotency-Key": "confirm", "X-Delete-Token": token}
+
+                for invalid_token in (expired, changed_impact, wrong_course, token + "A"):
+                    rejected = await client.delete(
+                        path, headers={**headers, "X-Delete-Token": invalid_token}
+                    )
+                    assert rejected.status_code == 409
+                    assert rejected.json()["error"]["code"] == "DELETE_PREVIEW_STALE"
+
+                changed = await client.patch(
+                    path, json={"revision": 1, "name": "操作系统 II"}, headers=csrf
+                )
+                assert changed.status_code == 200
+                stale = await client.delete(path, headers=headers)
+                assert stale.status_code == 409
+                assert stale.json()["error"]["code"] == "VERSION_CONFLICT"
+                assert (await client.get(path)).json() == changed.json()["course"]
+
+                fresh = await client.get(f"{path}/delete-preview")
+                assert fresh.status_code == 200
+                deleted = await client.delete(
+                    path, headers={**headers, "X-Delete-Token": fresh.json()["deleteToken"]}
+                )
+                assert deleted.status_code == 200
+                assert deleted.json()["inputRevision"] == 3
+            finally:
+                await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def test_course_creation_replays_original_response_and_scopes_keys_to_the_account(database_url):
+    usernames = [f"course{uuid4().hex[:20]}" for _ in range(2)]
+    app = create_app(Settings(app_env="test", database_url=database_url))
+    payload = {"name": "数据结构", "examAt": "2026-12-19T09:00:00+08:00", "idempotencyKey": "same"}
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as first,
+            _account_client(app) as other,
+        ):
+            try:
+                first_user = await _register_account(first, usernames[0])
+                await _register_account(other, usernames[1])
+                first_login = await _login_account(first, usernames[0])
+                other_login = await _login_account(other, usernames[1])
+                first_headers = {"X-CSRF-Token": first_login["csrfToken"]}
+                other_headers = {"X-CSRF-Token": other_login["csrfToken"]}
+
+                created, repeated = await asyncio.gather(
+                    first.post("/api/courses", json=payload, headers=first_headers),
+                    first.post("/api/courses", json=payload, headers=first_headers),
+                )
+                assert created.status_code == repeated.status_code == 201
+                course = created.json()
+                assert repeated.json() == course
+                assert course["examAt"] == "2026-12-19T01:00:00Z"
+
+                async with app.state.runtime.engine.begin() as connection:
+                    await connection.execute(
+                        text("UPDATE courses SET name = '已修改' WHERE id = :id"),
+                        {"id": course["id"]},
+                    )
+                    assert (
+                        await connection.scalar(
+                            text("SELECT input_revision FROM users WHERE id = :id"),
+                            {"id": first_user["id"]},
+                        )
+                        == 2
+                    )
+
+                replay = await first.post("/api/courses", json=payload, headers=first_headers)
+                assert replay.status_code == 201
+                assert replay.json() == course
+                conflict = await first.post(
+                    "/api/courses", json={**payload, "priority": 4}, headers=first_headers
+                )
+                invalid = await first.post("/api/courses", json=payload, headers=other_headers)
+                assert conflict.status_code == 409
+                assert conflict.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+                assert invalid.status_code == 403
+                assert invalid.json()["error"]["code"] == "CSRF_INVALID"
+
+                independent = await other.post("/api/courses", json=payload, headers=other_headers)
+                assert independent.status_code == 201
+                assert independent.json()["id"] != course["id"]
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def test_course_creation_serializes_the_limit_across_sessions(database_url):
+    username = f"limit{uuid4().hex[:20]}"
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as first,
+            _account_client(app) as second,
+        ):
+            user = await _register_account(first, username)
+            try:
+                first_login = await _login_account(first, username)
+                second_login = await _login_account(second, username)
+                first_headers = {"X-CSRF-Token": first_login["csrfToken"]}
+                second_headers = {"X-CSRF-Token": second_login["csrfToken"]}
+                initial = {"name": "课程", "examAt": None, "idempotencyKey": "course-0"}
+                for index in range(9):
+                    created = await first.post(
+                        "/api/courses",
+                        json={**initial, "idempotencyKey": f"course-{index}"},
+                        headers=first_headers,
+                    )
+                    assert created.status_code == 201, created.text
+
+                responses = await asyncio.gather(
+                    first.post(
+                        "/api/courses",
+                        json={**initial, "idempotencyKey": "ten"},
+                        headers=first_headers,
+                    ),
+                    second.post(
+                        "/api/courses",
+                        json={**initial, "idempotencyKey": "eleven"},
+                        headers=second_headers,
+                    ),
+                )
+                success, limited = sorted(responses, key=lambda response: response.status_code)
+                assert (success.status_code, limited.status_code) == (201, 422)
+                assert limited.json()["error"]["code"] == "LIMIT_EXCEEDED"
+                assert limited.json()["error"]["details"] == {"limit": 10, "actual": 11}
+
+                replay = await second.post("/api/courses", json=initial, headers=second_headers)
+                assert replay.status_code == 201
+                async with app.state.runtime.engine.connect() as connection:
+                    assert (
+                        await connection.scalar(
+                            text("SELECT count(*) FROM courses WHERE user_id = :id"),
+                            {"id": user["id"]},
+                        )
+                        == 10
+                    )
+                    assert (
+                        await connection.scalar(
+                            text("SELECT input_revision FROM users WHERE id = :id"),
+                            {"id": user["id"]},
+                        )
+                        == 11
+                    )
+            finally:
+                await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
 
 
 def test_logout_revokes_only_the_current_session(database_url):

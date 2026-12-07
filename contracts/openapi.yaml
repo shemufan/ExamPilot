@@ -356,7 +356,7 @@
       "x-api-id": "API-08"
       "x-requirements": "UC-11"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -365,7 +365,7 @@
       "parameters": []
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回当前用户的课程列表。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -392,11 +392,11 @@
     "post":
       "operationId": "api09"
       "summary": "UC-11/12"
-      "description": "UC-11/12。创建课程；examAt 可 null；priority 默认 3，description 默认空串；考试已过去可保留历史但不可用于未来规划。\nLIMIT_EXCEEDED（10 门）。"
+      "description": "UC-11/12。创建课程；examAt 可 null；priority 默认 3，description 默认空串；考试已过去可保留历史但不可用于未来规划。\nLIMIT_EXCEEDED（10 门）、IDEMPOTENCY_CONFLICT。"
       "x-api-id": "API-09"
       "x-requirements": "UC-11/12"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -410,7 +410,7 @@
           "$ref": "#/components/parameters/CsrfToken"
       "responses":
         "201":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "课程创建成功。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -450,7 +450,7 @@
       "x-api-id": "API-10"
       "x-requirements": "UC-11/12"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -465,7 +465,7 @@
             "$ref": "#/components/schemas/Identifier"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回当前用户的课程详情。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -492,11 +492,11 @@
     "patch":
       "operationId": "api11"
       "summary": "UC-11/12"
-      "description": "UC-11/12。允许 name/description/examAt/priority、includedKnowledgePointIds；范围字段若传入则完整替换该课程的 included 集合，仅可引用本课程有效点；空数组允许明确清空，不能生成空范围计划。返回影响；不会移动任务。\nVERSION_CONFLICT、INVALID_INPUT（他课知识点）。"
+      "description": "UC-11/12。允许 name/description/examAt/priority、includedKnowledgePointIds；范围字段若传入则完整替换该课程的 included 集合，仅可引用本课程有效点；空数组允许明确清空，不能生成空范围计划。返回影响；不会移动任务。\nVERSION_CONFLICT、INVALID_INPUT（他课知识点）。\n当前支持基础信息编辑；提交 includedKnowledgePointIds 暂时返回 SERVICE_UNAVAILABLE，整笔更新不会保存。"
       "x-api-id": "API-11"
       "x-requirements": "UC-11/12"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "partially-implemented"
       "tags":
         - "P0"
       "security":
@@ -516,7 +516,7 @@
           "$ref": "#/components/parameters/CsrfToken"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回更新后的课程和规划输入版本。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -551,11 +551,11 @@
     "delete":
       "operationId": "api54"
       "summary": "UC-11/21"
-      "description": "UC-11/21。清理该课程资料、知识点、测验、掌握及检索；历史/当前关联任务保留必要快照并标 unavailable；不自动创建新版本。\nDELETE_PREVIEW_STALE、VERSION_CONFLICT、INVALID_STATE。"
+      "description": "UC-11/21。清理该课程资料、知识点、测验、掌握及检索；历史/当前关联任务保留必要快照并标 unavailable；不自动创建新版本。\nDELETE_PREVIEW_STALE、VERSION_CONFLICT、INVALID_STATE。\n当前支持课程自身的确认删除与幂等重试；关联数据清理随各模块持久化接入。"
       "x-api-id": "API-54"
       "x-requirements": "UC-11/21"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "partially-implemented"
       "tags":
         - "P0"
       "security":
@@ -579,7 +579,7 @@
           "$ref": "#/components/parameters/IdempotencyKey"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回课程删除结果和更新后的规划输入版本。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -2905,11 +2905,11 @@
     "get":
       "operationId": "api53"
       "summary": "UC-11/21"
-      "description": "UC-11/21。返回当前删除影响。knowledgePoints 统计受影响（可能失效）知识点；assessments/submissions 统计将被删除的记录，不将仅受来源影响的历史测验计作删除。\n无额外业务错误；适用第 2 节通用错误。"
+      "description": "UC-11/21。返回当前删除影响。knowledgePoints 统计受影响（可能失效）知识点；assessments/submissions 统计将被删除的记录，不将仅受来源影响的历史测验计作删除。\n当前支持课程自身的预览和签名凭据；关联数据统计随各模块持久化接入。适用第 2 节通用错误。"
       "x-api-id": "API-53"
       "x-requirements": "UC-11/21"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "partially-implemented"
       "tags":
         - "P0"
       "security":
@@ -2924,7 +2924,7 @@
             "$ref": "#/components/schemas/Identifier"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回课程删除影响和 10 分钟有效的凭据。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
