@@ -7,6 +7,8 @@ from fastapi.security import APIKeyCookie
 
 from app.application.errors import ContractError
 from app.application.services.accounts_courses.account_session import AccountSessionService
+from app.application.services.accounts_courses.availability_read import AvailabilityReadService
+from app.application.services.accounts_courses.availability_write import AvailabilityWriteService
 from app.application.services.accounts_courses.course_creation import CourseCreationService
 from app.application.services.accounts_courses.course_delete import CourseDeleteService
 from app.application.services.accounts_courses.course_delete_preview import (
@@ -62,6 +64,14 @@ def get_login_service(request: Request) -> LoginService:
 
 def get_account_session_service(request: Request) -> AccountSessionService:
     return request.app.state.runtime.account_session
+
+
+def get_availability_read_service(request: Request) -> AvailabilityReadService:
+    return request.app.state.runtime.availability_read
+
+
+def get_availability_write_service(request: Request) -> AvailabilityWriteService:
+    return request.app.state.runtime.availability_write
 
 
 def get_course_creation_service(request: Request) -> CourseCreationService:

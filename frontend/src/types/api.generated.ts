@@ -204,7 +204,7 @@ export interface paths {
     get: operations["api12"];
     /**
      * UC-13
-     * @description UC-13。整量替换。weekday=1（周一）至7；HH:mm，end 可24:00；单段不得跨午夜（拆成两天）；同日时段不重叠；dateOverrides 指定日期的 slots 完整覆盖周模板，空 slots 为当天不可用，可选 dailyLimitMinutes=null（继承默认）；同日期仅一项。最多90个覆盖日，每日最多12段。revision=0 可首次设置。规划起点不得晚于所有所选考试；历史起点可保存，排程自动取当前时间之后。
+     * @description UC-13。整量替换。weekday=1（周一）至7；HH:mm，end 可24:00；单段不得跨午夜（拆成两天）；同日时段不重叠；dateOverrides 指定日期的 slots 完整覆盖周模板，空 slots 为当天不可用，可选 dailyLimitMinutes=null（继承默认）；同日期仅一项。最多90个覆盖日，每日最多12段。revision=0 可首次设置。历史起点可保存，排程自动取当前时间之后；规划起点与所选考试的比较在生成计划时执行（CRV-10）。
      *     VERSION_CONFLICT、INVALID_INPUT（重叠/非法时区/日期）。
      */
     put: operations["api13"];
@@ -2924,7 +2924,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回当前用户的可用学习时间，未配置时返回初始值。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -2962,7 +2962,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回保存后的可用学习时间和规划输入版本。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
