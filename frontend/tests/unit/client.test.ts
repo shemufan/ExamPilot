@@ -64,6 +64,33 @@ describe("API transport", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("sends multipart files with CSRF and lets the browser set the boundary", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ jobs: [] }), { status: 202 }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const form = new FormData();
+    form.set("idempotencyKey", "sample-key");
+    await createApiClient(false).postForm(
+      "/courses/os/materials",
+      form,
+      "test-csrf",
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/courses/os/materials",
+      expect.objectContaining({
+        method: "POST",
+        body: form,
+        credentials: "same-origin",
+      }),
+    );
+    const headers = fetchMock.mock.calls[0][1].headers as Headers;
+    expect(headers.get("X-CSRF-Token")).toBe("test-csrf");
+    expect(headers.has("Content-Type")).toBe(false);
+  });
+
   it("does not pretend that mock database or business APIs exist", async () => {
     await expect(mockRequest("/health/db")).rejects.toBeInstanceOf(ApiError);
     await expect(mockRequest("/courses")).rejects.toMatchObject({
