@@ -1,6 +1,6 @@
 from typing import Protocol
 
-from app.application.schemas.api.generated import Course, CourseCreateRequest
+from app.application.schemas.api.generated import Course, CourseCreateRequest, CoursePatchRequest
 
 
 class CourseCreationRepository(Protocol):
@@ -19,3 +19,13 @@ class CourseListingRepository(Protocol):
 
 class CourseDetailRepository(Protocol):
     async def get_course(self, token_hash: bytes, course_id: str) -> Course | None: ...
+
+
+class CourseUpdateRepository(Protocol):
+    async def update_course(
+        self,
+        token_hash: bytes,
+        csrf_token: str | None,
+        course_id: str,
+        payload: CoursePatchRequest,
+    ) -> tuple[Course, int]: ...

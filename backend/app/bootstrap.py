@@ -6,6 +6,7 @@ from app.application.services.accounts_courses.account_session import AccountSes
 from app.application.services.accounts_courses.course_creation import CourseCreationService
 from app.application.services.accounts_courses.course_detail import CourseDetailService
 from app.application.services.accounts_courses.course_listing import CourseListingService
+from app.application.services.accounts_courses.course_update import CourseUpdateService
 from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.health import HealthService
@@ -34,6 +35,7 @@ class Runtime:
     course_creation: CourseCreationService
     course_detail: CourseDetailService
     course_listing: CourseListingService
+    course_update: CourseUpdateService
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -59,4 +61,5 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
         course_creation=CourseCreationService(courses),
         course_detail=CourseDetailService(courses),
         course_listing=CourseListingService(courses),
+        course_update=CourseUpdateService(courses),
     )

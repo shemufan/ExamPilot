@@ -397,6 +397,149 @@ def test_course_detail_only_returns_active_courses_owned_by_the_session(database
     asyncio.run(exercise())
 
 
+def test_course_update_preserves_omitted_fields_and_versions(database_url):
+    username = f"edit{uuid4().hex[:20]}"
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with app.router.lifespan_context(app), _account_client(app) as client:
+            await _register_account(client, username)
+            try:
+                login = await _login_account(client, username)
+                headers = {"X-CSRF-Token": login["csrfToken"]}
+                created = await client.post(
+                    "/api/courses",
+                    json={
+                        "name": "数据结构",
+                        "description": "期末复习",
+                        "examAt": "2026-12-19T09:00:00+08:00",
+                        "idempotencyKey": "edit",
+                    },
+                    headers=headers,
+                )
+                assert created.status_code == 201, created.text
+                course = created.json()
+                path = f"/api/courses/{course['id']}"
+
+                renamed = await client.patch(
+                    path, json={"revision": 1, "name": " 数据结构 II "}, headers=headers
+                )
+                assert renamed.status_code == 200, renamed.text
+                assert renamed.json()["course"] == {**course, "name": "数据结构 II", "revision": 2}
+                assert renamed.json()["inputRevision"] == 2
+
+                unchanged = await client.patch(
+                    path,
+                    json={"revision": 2, "name": "数据结构 II", "examAt": "2026-12-19T01:00:00Z"},
+                    headers=headers,
+                )
+                assert unchanged.status_code == 200, unchanged.text
+                assert unchanged.json() == renamed.json()
+
+                cleared = await client.patch(
+                    path, json={"revision": 2, "examAt": None, "priority": 4}, headers=headers
+                )
+                assert cleared.status_code == 200, cleared.text
+                assert cleared.json() == {
+                    "course": {
+                        **renamed.json()["course"],
+                        "examAt": None,
+                        "priority": 4,
+                        "revision": 3,
+                    },
+                    "inputRevision": 3,
+                    "planImpact": {"reviewSuggested": False, "affectedTaskKeys": [], "reasons": []},
+                }
+
+                unsupported = await client.patch(
+                    path,
+                    json={
+                        "revision": 3,
+                        "description": "不可保存",
+                        "includedKnowledgePointIds": [],
+                    },
+                    headers=headers,
+                )
+                assert unsupported.status_code == 503
+                assert unsupported.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+                assert unsupported.json()["error"]["details"] == {
+                    "field": "includedKnowledgePointIds"
+                }
+                fetched = await client.get(path)
+                assert fetched.status_code == 200
+                assert fetched.json() == cleared.json()["course"]
+            finally:
+                await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def test_course_update_serializes_versions_and_checks_course_ownership(database_url):
+    usernames = [f"edit{uuid4().hex[:20]}" for _ in range(2)]
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as owner,
+            _account_client(app) as second,
+            _account_client(app) as other,
+        ):
+            try:
+                await _register_account(owner, usernames[0])
+                await _register_account(other, usernames[1])
+                owner_headers = {
+                    "X-CSRF-Token": (await _login_account(owner, usernames[0]))["csrfToken"]
+                }
+                second_headers = {
+                    "X-CSRF-Token": (await _login_account(second, usernames[0]))["csrfToken"]
+                }
+                other_headers = {
+                    "X-CSRF-Token": (await _login_account(other, usernames[1]))["csrfToken"]
+                }
+                created = await owner.post(
+                    "/api/courses",
+                    json={"name": "线性代数", "examAt": None, "idempotencyKey": "race"},
+                    headers=owner_headers,
+                )
+                assert created.status_code == 201, created.text
+                path = f"/api/courses/{created.json()['id']}"
+
+                private = await other.patch(
+                    path, json={"revision": 1, "priority": 5}, headers=other_headers
+                )
+                invalid = await owner.patch(
+                    path, json={"revision": 1, "priority": 5}, headers=other_headers
+                )
+                assert private.status_code == 404
+                assert private.json()["error"]["code"] == "NOT_FOUND"
+                assert invalid.status_code == 403
+                assert invalid.json()["error"]["code"] == "CSRF_INVALID"
+
+                responses = await asyncio.gather(
+                    owner.patch(path, json={"revision": 1, "priority": 4}, headers=owner_headers),
+                    second.patch(path, json={"revision": 1, "priority": 5}, headers=second_headers),
+                )
+                success, conflict = sorted(responses, key=lambda response: response.status_code)
+                assert (success.status_code, conflict.status_code) == (200, 409)
+                assert conflict.json()["error"]["code"] == "VERSION_CONFLICT"
+                assert conflict.json()["error"]["details"] == {
+                    "expectedRevision": 1,
+                    "currentRevision": 2,
+                }
+                expected_priority = 4 if success is responses[0] else 5
+                assert success.json()["course"]["priority"] == expected_priority
+                assert success.json()["inputRevision"] == 3
+                fetched = await owner.get(path)
+                assert fetched.status_code == 200
+                assert fetched.json() == success.json()["course"]
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
 def test_course_creation_replays_original_response_and_scopes_keys_to_the_account(database_url):
     usernames = [f"course{uuid4().hex[:20]}" for _ in range(2)]
     app = create_app(Settings(app_env="test", database_url=database_url))

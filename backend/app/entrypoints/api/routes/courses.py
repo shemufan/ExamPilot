@@ -9,11 +9,14 @@ from app.application.schemas.api.generated import (
     Course,
     CourseCreateRequest,
     CourseList,
+    CourseMutationResponse,
+    CoursePatchRequest,
     ErrorResponse,
 )
 from app.application.services.accounts_courses.course_creation import CourseCreationService
 from app.application.services.accounts_courses.course_detail import CourseDetailService
 from app.application.services.accounts_courses.course_listing import CourseListingService
+from app.application.services.accounts_courses.course_update import CourseUpdateService
 from app.domain.contract_types import Identifier
 from app.entrypoints.api.dependencies import (
     SESSION_WRITE_HEADERS,
@@ -22,6 +25,7 @@ from app.entrypoints.api.dependencies import (
     get_course_creation_service,
     get_course_detail_service,
     get_course_listing_service,
+    get_course_update_service,
     get_csrf_header,
     require_same_origin_json,
 )
@@ -30,16 +34,21 @@ router = APIRouter(prefix="/api", tags=["P0"])
 _EXAM_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)")
 
 
+def _parse_exam_at(value: object) -> object:
+    # FastAPI passes a decoded JSON string to the strict datetime field.
+    if isinstance(value, str):
+        if not _EXAM_TIMESTAMP.fullmatch(value):
+            raise ValueError("Expected a whole-minute RFC 3339 timestamp with a time zone")
+        return datetime.fromisoformat(value)
+    return value
+
+
 class CourseCreateBody(CourseCreateRequest):
-    @field_validator("exam_at", mode="before")
-    @classmethod
-    def parse_exam_at(cls, value: object) -> object:
-        # FastAPI passes a decoded JSON string to the strict datetime field.
-        if isinstance(value, str):
-            if not _EXAM_TIMESTAMP.fullmatch(value):
-                raise ValueError("Expected a whole-minute RFC 3339 timestamp with a time zone")
-            return datetime.fromisoformat(value)
-        return value
+    parse_exam_at = field_validator("exam_at", mode="before")(_parse_exam_at)
+
+
+class CoursePatchBody(CoursePatchRequest):
+    parse_exam_at = field_validator("exam_at", mode="before")(_parse_exam_at)
 
 
 @router.get(
@@ -94,3 +103,24 @@ async def get_course(
     course = await service.get_course(account_session.token_hash, course_id)
     response.headers["Cache-Control"] = "no-store"
     return course
+
+
+@router.patch(
+    "/courses/{courseId}",
+    operation_id="api11",
+    response_model=CourseMutationResponse,
+    dependencies=[Depends(require_same_origin_json)],
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 409, 422, 500, 503)},
+    openapi_extra=SESSION_WRITE_HEADERS,
+)
+async def update_course(
+    course_id: Annotated[Identifier, Path(alias="courseId")],
+    payload: CoursePatchBody,
+    response: Response,
+    account_session: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    csrf_token: Annotated[str | None, Depends(get_csrf_header)],
+    service: Annotated[CourseUpdateService, Depends(get_course_update_service)],
+) -> CourseMutationResponse:
+    result = await service.update(account_session.token_hash, csrf_token, course_id, payload)
+    response.headers["Cache-Control"] = "no-store"
+    return result

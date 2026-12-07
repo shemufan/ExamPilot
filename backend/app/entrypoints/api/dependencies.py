@@ -10,6 +10,7 @@ from app.application.services.accounts_courses.account_session import AccountSes
 from app.application.services.accounts_courses.course_creation import CourseCreationService
 from app.application.services.accounts_courses.course_detail import CourseDetailService
 from app.application.services.accounts_courses.course_listing import CourseListingService
+from app.application.services.accounts_courses.course_update import CourseUpdateService
 from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.health import HealthService
@@ -61,6 +62,10 @@ def get_course_detail_service(request: Request) -> CourseDetailService:
 
 def get_course_listing_service(request: Request) -> CourseListingService:
     return request.app.state.runtime.course_listing
+
+
+def get_course_update_service(request: Request) -> CourseUpdateService:
+    return request.app.state.runtime.course_update
 
 
 def session_cookie_secure(request: Request) -> bool:

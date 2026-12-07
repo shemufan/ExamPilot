@@ -6,7 +6,7 @@ from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.application.errors import ContractError
-from app.application.schemas.api.generated import Course, CourseCreateRequest
+from app.application.schemas.api.generated import Course, CourseCreateRequest, CoursePatchRequest
 from app.infrastructure.db.models.course import CourseRow
 from app.infrastructure.db.models.idempotency import IdempotencyRow
 from app.infrastructure.db.repositories.account_sessions import (
@@ -21,6 +21,16 @@ COURSE_LIMIT = 10
 
 def _active_courses_for_user(user_id: str) -> Select[tuple[CourseRow]]:
     return select(CourseRow).where(CourseRow.user_id == user_id, CourseRow.deleted_at.is_(None))
+
+
+def _active_course_for_user(user_id: str, course_id: str) -> Select[tuple[CourseRow]] | None:
+    try:
+        canonical_id = str(UUID(course_id))
+    except ValueError:
+        return None
+    if canonical_id != course_id:
+        return None
+    return _active_courses_for_user(user_id).where(CourseRow.id == course_id)
 
 
 class PostgresCourseRepository:
@@ -45,22 +55,67 @@ class PostgresCourseRepository:
         try:
             async with self.sessions.begin() as database:
                 current_session, now = await lock_active_session(database, token_hash)
-                try:
-                    canonical_id = str(UUID(course_id))
-                except ValueError:
-                    return None
-                if canonical_id != course_id:
+                query = _active_course_for_user(current_session.user_id, course_id)
+                if query is None:
                     return None
 
-                row = await database.scalar(
-                    _active_courses_for_user(current_session.user_id).where(
-                        CourseRow.id == course_id
-                    )
-                )
+                row = await database.scalar(query)
                 if row is None:
                     return None
                 refresh_idle_expiration(current_session, now)
                 return Course.model_validate(row, from_attributes=True)
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def update_course(
+        self,
+        token_hash: bytes,
+        csrf_token: str | None,
+        course_id: str,
+        payload: CoursePatchRequest,
+    ) -> tuple[Course, int]:
+        fields = payload.model_dump(
+            include={"name", "description", "exam_at", "priority"},
+            exclude_unset=True,
+            by_alias=False,
+        )
+        try:
+            async with self.sessions.begin() as database:
+                user = await lock_account_for_session(database, token_hash)
+                current_session, now = await lock_active_session(database, token_hash)
+                check_csrf(current_session, csrf_token)
+
+                query = _active_course_for_user(user.id, course_id)
+                row = await database.scalar(query.with_for_update()) if query is not None else None
+                if row is None:
+                    raise ContractError("NOT_FOUND", "课程不存在。")
+                if row.revision != payload.revision:
+                    raise ContractError(
+                        "VERSION_CONFLICT",
+                        "课程已更新，请刷新后重试。",
+                        details={
+                            "expectedRevision": payload.revision,
+                            "currentRevision": row.revision,
+                        },
+                    )
+                if "included_knowledge_point_ids" in payload.model_fields_set:
+                    raise ContractError(
+                        "SERVICE_UNAVAILABLE",
+                        "复习范围编辑尚未接入。",
+                        details={"field": "includedKnowledgePointIds"},
+                    )
+
+                changes = {
+                    field: value for field, value in fields.items() if value != getattr(row, field)
+                }
+                for field, value in changes.items():
+                    setattr(row, field, value)
+                if changes:
+                    row.revision += 1
+                if changes.keys() & {"exam_at", "priority"}:
+                    user.input_revision += 1
+                refresh_idle_expiration(current_session, now)
+                return Course.model_validate(row, from_attributes=True), user.input_revision
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 
