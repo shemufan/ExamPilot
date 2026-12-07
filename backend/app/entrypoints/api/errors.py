@@ -5,6 +5,19 @@ from starlette.exceptions import HTTPException
 
 from app.application.errors import ContractError
 
+_CONTRACT_ERROR_STATUS = {
+    "BAD_REQUEST": 400,
+    "INVALID_CREDENTIALS": 401,
+    "UNAUTHENTICATED": 401,
+    "FORBIDDEN": 403,
+    "CSRF_INVALID": 403,
+    "USERNAME_TAKEN": 409,
+    "VERSION_CONFLICT": 409,
+    "INVALID_INPUT": 422,
+    "RATE_LIMITED": 429,
+    "SERVICE_UNAVAILABLE": 503,
+}
+
 
 def error_response(
     request: Request,
@@ -33,14 +46,18 @@ def error_response(
 def install_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(ContractError)
     async def contract_error(request: Request, error: ContractError) -> JSONResponse:
-        return error_response(
+        response = error_response(
             request,
-            503 if error.code == "SERVICE_UNAVAILABLE" else 500,
+            _CONTRACT_ERROR_STATUS.get(error.code, 500),
             error.code,
             error.message,
             error.retryable,
             error.details,
         )
+        retry_after = error.details.get("retryAfterSeconds")
+        if error.code == "RATE_LIMITED" and isinstance(retry_after, int):
+            response.headers["Retry-After"] = str(retry_after)
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def invalid_input(request: Request, error: RequestValidationError) -> JSONResponse:

@@ -2511,7 +2511,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 账号创建成功。 */
       201: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -2546,7 +2546,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 登录成功，会话 Cookie 已设置。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -2580,7 +2580,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 成功，无响应体。 */
+      /** @description 退出成功，会话 Cookie 已清除。 */
       204: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -2608,7 +2608,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回当前登录账号及本会话的 CSRF token。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -2646,7 +2646,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回修改后的账号信息。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -2685,10 +2685,11 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 成功，无响应体。 */
+      /** @description 密码修改成功，全部旧会话已失效。 */
       204: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
+          "Set-Cookie": components["headers"]["SessionCookie"];
           [name: string]: unknown;
         };
         content?: never;

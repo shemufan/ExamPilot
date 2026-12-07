@@ -7,7 +7,7 @@ x-backend: &backend
   env_file:
     - path: .env
       required: false
-  environment:
+  environment: &backend-environment
     DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-exampilot}:${POSTGRES_PASSWORD:-local_dev_only}@db:5432/${POSTGRES_DB:-exampilot}
     PRIVATE_STORAGE_PATH: /data/uploads
     EMBEDDING_MODEL_PATH: /models/multilingual-e5-small
@@ -44,6 +44,13 @@ services:
 
   api:
     <<: *backend
+    environment:
+      <<: *backend-environment
+      FORWARDED_ALLOW_IPS: "${EXAMPILOT_PROXY_NETWORK_PREFIX:-172.29.254}.2"
+    networks:
+      default: {}
+      api-proxy:
+        ipv4_address: "${EXAMPILOT_PROXY_NETWORK_PREFIX:-172.29.254}.3"
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:
@@ -66,11 +73,20 @@ services:
     build:
       context: .
       dockerfile: frontend/Dockerfile
+    networks:
+      api-proxy:
+        ipv4_address: "${EXAMPILOT_PROXY_NETWORK_PREFIX:-172.29.254}.2"
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-5173}:80"
     depends_on:
       api:
         condition: service_healthy
+
+networks:
+  api-proxy:
+    ipam:
+      config:
+        - subnet: "${EXAMPILOT_PROXY_NETWORK_PREFIX:-172.29.254}.0/29"
 
 volumes:
   postgres-data:

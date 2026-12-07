@@ -2,7 +2,7 @@
 "info":
   "title": "ExamPilot REST Contract"
   "version": "2.0.0"
-  "description": "Contract-only baseline v2.0 for the 64 ExamPilot business REST endpoints."
+  "description": "ExamPilot business REST contract v2.0. Implementation status is listed per operation."
 "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema"
 "servers":
   - 
@@ -15,7 +15,7 @@
   - 
     "name": "UI-extension"
 "x-source-document": "docs/development/interface-contracts.md"
-"x-implementation-status": "contract-only"
+"x-implementation-status": "partially-implemented"
 "x-client-response-policy": "Ignore unknown response fields; requests reject unknown fields."
 "x-session-policy":
   "cookie": "ep_session"
@@ -35,7 +35,7 @@
       "x-api-id": "API-01"
       "x-requirements": "UC-06"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security": []
@@ -44,7 +44,7 @@
           "$ref": "#/components/parameters/Origin"
       "responses":
         "201":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "账号创建成功。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -80,7 +80,7 @@
       "x-api-id": "API-02"
       "x-requirements": "UC-07"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security": []
@@ -89,7 +89,7 @@
           "$ref": "#/components/parameters/Origin"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "登录成功，会话 Cookie 已设置。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -127,7 +127,7 @@
       "x-api-id": "API-03"
       "x-requirements": "UC-08"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -141,7 +141,7 @@
           "$ref": "#/components/parameters/CsrfToken"
       "responses":
         "204":
-          "description": "成功，无响应体。"
+          "description": "退出成功，会话 Cookie 已清除。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -171,7 +171,7 @@
       "x-api-id": "API-04"
       "x-requirements": "UC-09"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -180,7 +180,7 @@
       "parameters": []
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回当前登录账号及本会话的 CSRF token。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -211,7 +211,7 @@
       "x-api-id": "API-05"
       "x-requirements": "UC-09"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -225,7 +225,7 @@
           "$ref": "#/components/parameters/CsrfToken"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回修改后的账号信息。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -265,7 +265,7 @@
       "x-api-id": "API-06"
       "x-requirements": "UC-10"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -279,10 +279,12 @@
           "$ref": "#/components/parameters/CsrfToken"
       "responses":
         "204":
-          "description": "成功，无响应体。"
+          "description": "密码修改成功，全部旧会话已失效。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
+            "Set-Cookie":
+              "$ref": "#/components/headers/SessionCookie"
         "400":
           "$ref": "#/components/responses/Error400"
         "401":

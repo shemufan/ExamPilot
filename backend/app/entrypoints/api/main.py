@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from app.bootstrap import build_runtime
 from app.config import Settings
 from app.entrypoints.api.errors import error_response, install_exception_handlers
-from app.entrypoints.api.routes.health import router
+from app.entrypoints.api.routes import health, sessions, users
 from app.infrastructure.db.session import configure_event_loop
 from app.logging import configure_logging
 
@@ -32,7 +32,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="ExamPilot Engineering API",
         version="0.1.0",
-        description="Bootstrap health endpoints only. Business APIs are not implemented.",
+        description="Health probes, account registration and login.",
         lifespan=lifespan,
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
@@ -63,7 +63,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return response
 
-    app.include_router(router)
+    app.include_router(health.router)
+    app.include_router(users.router)
+    app.include_router(sessions.router)
     return app
 
 
