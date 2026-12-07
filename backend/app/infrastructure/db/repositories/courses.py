@@ -1,7 +1,7 @@
 import json
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -19,6 +19,10 @@ from app.infrastructure.db.repositories.account_sessions import (
 COURSE_LIMIT = 10
 
 
+def _active_courses_for_user(user_id: str) -> Select[tuple[CourseRow]]:
+    return select(CourseRow).where(CourseRow.user_id == user_id, CourseRow.deleted_at.is_(None))
+
+
 class PostgresCourseRepository:
     def __init__(self, sessions: async_sessionmaker) -> None:
         self.sessions = sessions
@@ -28,14 +32,35 @@ class PostgresCourseRepository:
             async with self.sessions.begin() as database:
                 current_session, now = await lock_active_session(database, token_hash)
                 rows = await database.scalars(
-                    select(CourseRow)
-                    .where(
-                        CourseRow.user_id == current_session.user_id, CourseRow.deleted_at.is_(None)
+                    _active_courses_for_user(current_session.user_id).order_by(
+                        CourseRow.exam_at.asc().nulls_last(), CourseRow.id.asc()
                     )
-                    .order_by(CourseRow.exam_at.asc().nulls_last(), CourseRow.id.asc())
                 )
                 refresh_idle_expiration(current_session, now)
                 return [Course.model_validate(row, from_attributes=True) for row in rows]
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def get_course(self, token_hash: bytes, course_id: str) -> Course | None:
+        try:
+            async with self.sessions.begin() as database:
+                current_session, now = await lock_active_session(database, token_hash)
+                try:
+                    canonical_id = str(UUID(course_id))
+                except ValueError:
+                    return None
+                if canonical_id != course_id:
+                    return None
+
+                row = await database.scalar(
+                    _active_courses_for_user(current_session.user_id).where(
+                        CourseRow.id == course_id
+                    )
+                )
+                if row is None:
+                    return None
+                refresh_idle_expiration(current_session, now)
+                return Course.model_validate(row, from_attributes=True)
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 

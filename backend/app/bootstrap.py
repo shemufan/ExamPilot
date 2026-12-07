@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.application.services.accounts_courses.account_session import AccountSessionService
 from app.application.services.accounts_courses.course_creation import CourseCreationService
+from app.application.services.accounts_courses.course_detail import CourseDetailService
 from app.application.services.accounts_courses.course_listing import CourseListingService
 from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
@@ -31,6 +32,7 @@ class Runtime:
     login: LoginService
     account_session: AccountSessionService
     course_creation: CourseCreationService
+    course_detail: CourseDetailService
     course_listing: CourseListingService
 
     async def close(self) -> None:
@@ -55,5 +57,6 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
             PostgresAccountSessionRepository(sessions), passwords
         ),
         course_creation=CourseCreationService(courses),
+        course_detail=CourseDetailService(courses),
         course_listing=CourseListingService(courses),
     )

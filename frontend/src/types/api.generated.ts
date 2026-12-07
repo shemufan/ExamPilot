@@ -2812,7 +2812,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回当前用户的课程详情。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];

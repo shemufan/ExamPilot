@@ -15,3 +15,7 @@ class CourseCreationRepository(Protocol):
 
 class CourseListingRepository(Protocol):
     async def list_courses(self, token_hash: bytes) -> list[Course]: ...
+
+
+class CourseDetailRepository(Protocol):
+    async def get_course(self, token_hash: bytes, course_id: str) -> Course | None: ...

@@ -340,6 +340,63 @@ def test_course_listing_returns_only_active_courses_in_exam_order(database_url):
     asyncio.run(exercise())
 
 
+def test_course_detail_only_returns_active_courses_owned_by_the_session(database_url):
+    usernames = [f"detail{uuid4().hex[:20]}" for _ in range(2)]
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as owner,
+            _account_client(app) as other,
+        ):
+            try:
+                await _register_account(owner, usernames[0])
+                await _register_account(other, usernames[1])
+                owner_login = await _login_account(owner, usernames[0])
+                await _login_account(other, usernames[1])
+                created = await owner.post(
+                    "/api/courses",
+                    json={
+                        "name": "数据结构",
+                        "examAt": "2026-12-19T09:00:00+08:00",
+                        "idempotencyKey": "detail",
+                    },
+                    headers={"X-CSRF-Token": owner_login["csrfToken"]},
+                )
+                assert created.status_code == 201, created.text
+                course = created.json()
+                path = f"/api/courses/{course['id']}"
+
+                detail = await owner.get(path)
+                assert detail.status_code == 200
+                assert detail.json() == course
+                private = await other.get(path)
+                missing = await owner.get(f"/api/courses/{uuid4()}")
+                short_id = await owner.get("/api/courses/course_01")
+
+                async with app.state.runtime.engine.begin() as connection:
+                    await connection.execute(
+                        text("UPDATE courses SET deleted_at = clock_timestamp() WHERE id = :id"),
+                        {"id": course["id"]},
+                    )
+                deleted = await owner.get(path)
+
+                responses = (private, missing, short_id, deleted)
+                assert all(response.status_code == 404 for response in responses)
+                errors = [response.json()["error"] for response in responses]
+                for response, error in zip(responses, errors, strict=True):
+                    assert error.pop("requestId") == response.headers["X-Request-Id"]
+                    assert error["code"] == "NOT_FOUND"
+                    assert error["details"] == {}
+                assert all(error == errors[0] for error in errors[1:])
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
 def test_course_creation_replays_original_response_and_scopes_keys_to_the_account(database_url):
     usernames = [f"course{uuid4().hex[:20]}" for _ in range(2)]
     app = create_app(Settings(app_env="test", database_url=database_url))

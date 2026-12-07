@@ -2,7 +2,7 @@ import re
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Path, Response, status
 from pydantic import field_validator
 
 from app.application.schemas.api.generated import (
@@ -12,12 +12,15 @@ from app.application.schemas.api.generated import (
     ErrorResponse,
 )
 from app.application.services.accounts_courses.course_creation import CourseCreationService
+from app.application.services.accounts_courses.course_detail import CourseDetailService
 from app.application.services.accounts_courses.course_listing import CourseListingService
+from app.domain.contract_types import Identifier
 from app.entrypoints.api.dependencies import (
     SESSION_WRITE_HEADERS,
     AccountSessionRequest,
     get_account_session_request,
     get_course_creation_service,
+    get_course_detail_service,
     get_course_listing_service,
     get_csrf_header,
     require_same_origin_json,
@@ -72,5 +75,22 @@ async def create_course(
     service: Annotated[CourseCreationService, Depends(get_course_creation_service)],
 ) -> Course:
     course = await service.create(account_session.token_hash, csrf_token, payload)
+    response.headers["Cache-Control"] = "no-store"
+    return course
+
+
+@router.get(
+    "/courses/{courseId}",
+    operation_id="api10",
+    response_model=Course,
+    responses={code: {"model": ErrorResponse} for code in (401, 403, 404, 422, 500, 503)},
+)
+async def get_course(
+    course_id: Annotated[Identifier, Path(alias="courseId")],
+    response: Response,
+    account_session: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    service: Annotated[CourseDetailService, Depends(get_course_detail_service)],
+) -> Course:
+    course = await service.get_course(account_session.token_hash, course_id)
     response.headers["Cache-Control"] = "no-store"
     return course
