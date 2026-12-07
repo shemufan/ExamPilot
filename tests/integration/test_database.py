@@ -253,6 +253,93 @@ async def _delete_test_account(app, username):
         )
 
 
+def test_course_listing_returns_only_active_courses_in_exam_order(database_url):
+    usernames = [f"list{uuid4().hex[:20]}" for _ in range(2)]
+    app = create_app(Settings(app_env="test", database_url=database_url))
+
+    async def create_course(client, csrf_token, name, exam_at):
+        response = await client.post(
+            "/api/courses",
+            json={"name": name, "examAt": exam_at, "idempotencyKey": name},
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as first,
+            _account_client(app) as other,
+        ):
+            try:
+                await _register_account(first, usernames[0])
+                await _register_account(other, usernames[1])
+                first_csrf = (await _login_account(first, usernames[0]))["csrfToken"]
+                other_csrf = (await _login_account(other, usernames[1]))["csrfToken"]
+
+                empty = await first.get("/api/courses")
+                assert empty.status_code == 200
+                assert empty.json() == {"items": [], "total": 0}
+
+                undated = await create_course(first, first_csrf, "未定时间", None)
+                later = await create_course(
+                    first, first_csrf, "较晚考试", "2026-12-22T09:00:00+08:00"
+                )
+                early = await create_course(
+                    first, first_csrf, "较早考试", "2026-12-19T09:00:00+08:00"
+                )
+                tied = await create_course(
+                    first, first_csrf, "考试同一时间", "2026-12-19T01:00:00Z"
+                )
+                deleted = await create_course(first, first_csrf, "已删除", "2026-12-15T09:00:00Z")
+                other_course = await create_course(other, other_csrf, "其他账号的课程", None)
+
+                token_hash = sha256(first.cookies["ep_session"].encode("ascii")).digest()
+                async with app.state.runtime.engine.begin() as connection:
+                    await connection.execute(
+                        text("UPDATE courses SET deleted_at = clock_timestamp() WHERE id = :id"),
+                        {"id": deleted["id"]},
+                    )
+                    short_expiry = await connection.scalar(
+                        text(
+                            "UPDATE sessions SET idle_expires_at = now() + interval '2 minutes' "
+                            "WHERE token_hash = :hash RETURNING idle_expires_at"
+                        ),
+                        {"hash": token_hash},
+                    )
+
+                listing = await first.get("/api/courses")
+                assert listing.status_code == 200
+                tied_courses = sorted([early, tied], key=lambda course: course["id"])
+                assert listing.json() == {"items": [*tied_courses, later, undated], "total": 4}
+
+                other_listing = await other.get("/api/courses")
+                assert other_listing.status_code == 200
+                assert other_listing.json() == {"items": [other_course], "total": 1}
+                async with app.state.runtime.engine.begin() as connection:
+                    refreshed = await connection.scalar(
+                        text("SELECT idle_expires_at FROM sessions WHERE token_hash = :hash"),
+                        {"hash": token_hash},
+                    )
+                    assert refreshed > short_expiry
+                    await connection.execute(
+                        text(
+                            "UPDATE sessions SET idle_expires_at = now() WHERE token_hash = :hash"
+                        ),
+                        {"hash": token_hash},
+                    )
+
+                expired = await first.get("/api/courses")
+                assert expired.status_code == 401
+                assert expired.json()["error"]["code"] == "UNAUTHENTICATED"
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
 def test_course_creation_replays_original_response_and_scopes_keys_to_the_account(database_url):
     usernames = [f"course{uuid4().hex[:20]}" for _ in range(2)]
     app = create_app(Settings(app_env="test", database_url=database_url))

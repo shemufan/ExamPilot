@@ -19,9 +19,25 @@ from app.infrastructure.db.repositories.account_sessions import (
 COURSE_LIMIT = 10
 
 
-class PostgresCourseCreationRepository:
+class PostgresCourseRepository:
     def __init__(self, sessions: async_sessionmaker) -> None:
         self.sessions = sessions
+
+    async def list_courses(self, token_hash: bytes) -> list[Course]:
+        try:
+            async with self.sessions.begin() as database:
+                current_session, now = await lock_active_session(database, token_hash)
+                rows = await database.scalars(
+                    select(CourseRow)
+                    .where(
+                        CourseRow.user_id == current_session.user_id, CourseRow.deleted_at.is_(None)
+                    )
+                    .order_by(CourseRow.exam_at.asc().nulls_last(), CourseRow.id.asc())
+                )
+                refresh_idle_expiration(current_session, now)
+                return [Course.model_validate(row, from_attributes=True) for row in rows]
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 
     async def create_course(
         self,

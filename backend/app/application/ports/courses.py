@@ -11,3 +11,7 @@ class CourseCreationRepository(Protocol):
         payload: CourseCreateRequest,
         request_hash: bytes,
     ) -> Course: ...
+
+
+class CourseListingRepository(Protocol):
+    async def list_courses(self, token_hash: bytes) -> list[Course]: ...

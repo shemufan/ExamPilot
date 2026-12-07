@@ -5,13 +5,20 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Response, status
 from pydantic import field_validator
 
-from app.application.schemas.api.generated import Course, CourseCreateRequest, ErrorResponse
+from app.application.schemas.api.generated import (
+    Course,
+    CourseCreateRequest,
+    CourseList,
+    ErrorResponse,
+)
 from app.application.services.accounts_courses.course_creation import CourseCreationService
+from app.application.services.accounts_courses.course_listing import CourseListingService
 from app.entrypoints.api.dependencies import (
     SESSION_WRITE_HEADERS,
     AccountSessionRequest,
     get_account_session_request,
     get_course_creation_service,
+    get_course_listing_service,
     get_csrf_header,
     require_same_origin_json,
 )
@@ -30,6 +37,22 @@ class CourseCreateBody(CourseCreateRequest):
                 raise ValueError("Expected a whole-minute RFC 3339 timestamp with a time zone")
             return datetime.fromisoformat(value)
         return value
+
+
+@router.get(
+    "/courses",
+    operation_id="api08",
+    response_model=CourseList,
+    responses={code: {"model": ErrorResponse} for code in (401, 403, 500, 503)},
+)
+async def list_courses(
+    response: Response,
+    account_session: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    service: Annotated[CourseListingService, Depends(get_course_listing_service)],
+) -> CourseList:
+    courses = await service.list_courses(account_session.token_hash)
+    response.headers["Cache-Control"] = "no-store"
+    return courses
 
 
 @router.post(

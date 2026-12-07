@@ -4,12 +4,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.application.services.accounts_courses.account_session import AccountSessionService
 from app.application.services.accounts_courses.course_creation import CourseCreationService
+from app.application.services.accounts_courses.course_listing import CourseListingService
 from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.health import HealthService
 from app.config import Settings
 from app.infrastructure.db.repositories.account_sessions import PostgresAccountSessionRepository
-from app.infrastructure.db.repositories.courses import PostgresCourseCreationRepository
+from app.infrastructure.db.repositories.courses import PostgresCourseRepository
 from app.infrastructure.db.repositories.sessions import PostgresSessionRepository
 from app.infrastructure.db.repositories.users import PostgresUserRepository
 from app.infrastructure.db.session import (
@@ -30,6 +31,7 @@ class Runtime:
     login: LoginService
     account_session: AccountSessionService
     course_creation: CourseCreationService
+    course_listing: CourseListingService
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -40,6 +42,7 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
     engine = create_database_engine(config)
     sessions = create_session_factory(engine)
     users = PostgresUserRepository(sessions)
+    courses = PostgresCourseRepository(sessions)
     passwords = Argon2PasswordHasher()
     return Runtime(
         settings=config,
@@ -51,5 +54,6 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
         account_session=AccountSessionService(
             PostgresAccountSessionRepository(sessions), passwords
         ),
-        course_creation=CourseCreationService(PostgresCourseCreationRepository(sessions)),
+        course_creation=CourseCreationService(courses),
+        course_listing=CourseListingService(courses),
     )
