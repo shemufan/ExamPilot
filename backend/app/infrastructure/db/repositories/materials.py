@@ -17,6 +17,8 @@ from app.application.ports.materials import (
 from app.application.schemas.api.generated import (
     DeleteResponse,
     JobReceipt,
+    KnowledgePoint,
+    KnowledgePointList,
     Material,
     MaterialList,
     MaterialPage,
@@ -32,6 +34,7 @@ from app.infrastructure.db.models.idempotency import IdempotencyRow
 from app.infrastructure.db.models.job import JobRow
 from app.infrastructure.db.models.material import MaterialRow
 from app.infrastructure.db.models.material_result import (
+    KnowledgePointRow,
     KnowledgeSourceRow,
     MaterialCheckpointRow,
     MaterialChunkRow,
@@ -252,6 +255,99 @@ class PostgresMaterials:
                 ]
                 refresh_idle_expiration(session, now)
                 return MaterialList(items=items, total=len(items))
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def list_knowledge_points(
+        self, token_hash: bytes, course_id: str, included: bool | None
+    ) -> KnowledgePointList:
+        try:
+            async with self.sessions.begin() as database:
+                session, now = await lock_active_session(database, token_hash)
+                if not _canonical_uuid(course_id):
+                    raise ContractError("NOT_FOUND", "课程不存在。")
+
+                points_filter = KnowledgePointRow.course_id == CourseRow.id
+                if included is not None:
+                    points_filter = and_(points_filter, KnowledgePointRow.included.is_(included))
+
+                sources = (
+                    select(
+                        KnowledgeSourceRow.knowledge_point_id,
+                        MaterialChunkRow.id.label("chunk_id"),
+                        MaterialChunkRow.material_id,
+                        MaterialChunkRow.page,
+                        MaterialRow.file_name,
+                        and_(
+                            MaterialChunkRow.valid.is_(True),
+                            MaterialRow.status == "ready",
+                            MaterialRow.deleted_at.is_(None),
+                        ).label("valid"),
+                    )
+                    .select_from(KnowledgeSourceRow)
+                    .join(MaterialChunkRow, MaterialChunkRow.id == KnowledgeSourceRow.chunk_id)
+                    .join(MaterialRow, MaterialRow.id == MaterialChunkRow.material_id)
+                    .where(
+                        MaterialRow.course_id == course_id, MaterialRow.user_id == session.user_id
+                    )
+                    .subquery()
+                )
+                rows = (
+                    await database.execute(
+                        select(KnowledgePointRow, sources)
+                        .select_from(CourseRow)
+                        .outerjoin(KnowledgePointRow, points_filter)
+                        .outerjoin(sources, sources.c.knowledge_point_id == KnowledgePointRow.id)
+                        .where(
+                            CourseRow.id == course_id,
+                            CourseRow.user_id == session.user_id,
+                            CourseRow.deleted_at.is_(None),
+                        )
+                        .order_by(
+                            KnowledgePointRow.chapter,
+                            KnowledgePointRow.title,
+                            KnowledgePointRow.id,
+                            sources.c.material_id,
+                            sources.c.page,
+                            sources.c.chunk_id,
+                        )
+                    )
+                ).all()
+                if not rows:
+                    raise ContractError("NOT_FOUND", "课程不存在。")
+
+                points: dict[str, tuple[KnowledgePointRow, list[SourceRef]]] = {}
+                for point, _, chunk_id, material_id, page, file_name, valid in rows:
+                    if point is None:
+                        continue
+                    _, point_sources = points.setdefault(point.id, (point, []))
+                    if chunk_id is not None:
+                        point_sources.append(
+                            SourceRef(
+                                chunk_id=chunk_id,
+                                material_id=material_id,
+                                page=page,
+                                file_name=file_name,
+                                valid=valid,
+                            )
+                        )
+                items = [
+                    KnowledgePoint(
+                        id=point.id,
+                        course_id=point.course_id,
+                        title=point.title,
+                        chapter=point.chapter,
+                        description=point.description,
+                        included=point.included,
+                        origin=point.origin,
+                        revision=point.revision,
+                        sources=point_sources,
+                        eligible_for_assessment=any(source.valid for source in point_sources),
+                    )
+                    for point, point_sources in points.values()
+                ]
+                refresh_idle_expiration(session, now)
+                return KnowledgePointList(items=items, total=len(items))
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 

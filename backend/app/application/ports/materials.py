@@ -8,6 +8,7 @@ from app.application.schemas.api.generated import (
     DeleteCounts,
     DeleteResponse,
     JobReceipt,
+    KnowledgePointList,
     MaterialList,
     MaterialPagesResponse,
     ReprocessRequest,
@@ -96,6 +97,10 @@ class MaterialRepository(Protocol):
     ) -> UploadReceipt: ...
 
     async def list_materials(self, token_hash: bytes, course_id: str) -> MaterialList: ...
+
+    async def list_knowledge_points(
+        self, token_hash: bytes, course_id: str, included: bool | None
+    ) -> KnowledgePointList: ...
 
     async def get_file(self, token_hash: bytes, material_id: str) -> MaterialFile: ...
 

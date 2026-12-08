@@ -1146,7 +1146,7 @@
       "x-api-id": "API-21"
       "x-requirements": "UC-02"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -1167,7 +1167,7 @@
             "type": "boolean"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回本人课程筛选后的知识点、来源信息及总数。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"

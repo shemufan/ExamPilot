@@ -20,6 +20,7 @@ from app.application.schemas.api.generated import (
     DeletePreview,
     DeleteResponse,
     JobReceipt,
+    KnowledgePointList,
     MaterialList,
     MaterialPagesResponse,
     ReprocessRequest,
@@ -84,6 +85,11 @@ class MaterialService:
 
     async def list(self, token_hash: bytes, course_id: str) -> MaterialList:
         return await self.repository.list_materials(token_hash, course_id)
+
+    async def list_knowledge_points(
+        self, token_hash: bytes, course_id: str, included: bool | None
+    ) -> KnowledgePointList:
+        return await self.repository.list_knowledge_points(token_hash, course_id, included)
 
     async def content(self, token_hash: bytes, material_id: str) -> tuple[MaterialFile, Path]:
         file = await self.repository.get_file(token_hash, material_id)

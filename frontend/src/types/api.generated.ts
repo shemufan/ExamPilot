@@ -3285,7 +3285,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回本人课程筛选后的知识点、来源信息及总数。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];

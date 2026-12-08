@@ -18,6 +18,7 @@ from app.application.schemas.api.generated import (
     DeleteResponse,
     ErrorResponse,
     JobReceipt,
+    KnowledgePointList,
     MaterialList,
     MaterialPagesResponse,
     ReprocessRequest,
@@ -206,6 +207,24 @@ async def get_material_pages(
     service: Annotated[MaterialService, Depends(get_material_service)],
 ) -> MaterialPagesResponse:
     result = await service.pages(account.token_hash, material_id, first, last)
+    response.headers["Cache-Control"] = "private, no-store"
+    return result
+
+
+@router.get(
+    "/courses/{courseId}/knowledge-points",
+    operation_id="api21",
+    response_model=KnowledgePointList,
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 422, 429, 500, 503)},
+)
+async def list_course_knowledge_points(
+    course_id: Annotated[Identifier, Path(alias="courseId")],
+    response: Response,
+    account: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    service: Annotated[MaterialService, Depends(get_material_service)],
+    included: Annotated[bool | None, Query()] = None,
+) -> KnowledgePointList:
+    result = await service.list_knowledge_points(account.token_hash, course_id, included)
     response.headers["Cache-Control"] = "private, no-store"
     return result
 

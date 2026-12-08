@@ -1043,6 +1043,8 @@ Job 执行错误独立于 HTTP：`MODEL_TIMEOUT`、`MODEL_UNAVAILABLE`、`MODEL_
 
 **响应 `200`**
 
+按章节、标题和知识点 ID 升序返回。`total` 为筛选后的知识点数量。`included` 表示复习范围，`eligibleForAssessment` 由该知识点是否至少有一条有效来源决定。失效来源保留文件名和物理页码，`valid` 为 `false`。
+
 ```json
 {
   "items": [

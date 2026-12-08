@@ -1180,7 +1180,10 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
 
     class TestModel:
         async def generate_structured(self, ctx, request):
-            chunk = str(uuid5(UUID(ctx.allowed_material_id), f"{ctx.input_revision}:1:0"))
+            chunks = [
+                str(uuid5(UUID(ctx.allowed_material_id), f"{ctx.input_revision}:1:{index}"))
+                for index in range(2)
+            ]
             return ModelResponse(
                 model_id="test-model",
                 output=KnowledgeOutput(
@@ -1191,7 +1194,7 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                             title="Lesson",
                             chapter="Test",
                             description="An example lesson.",
-                            source_chunk_ids=[chunk],
+                            source_chunk_ids=chunks,
                         )
                     ],
                 ),
@@ -1250,6 +1253,11 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                 material_id = receipt["resourceId"]
                 path = f"/api/materials/{material_id}"
                 search_path = f"/api/courses/{course_id}/search"
+                knowledge_path = f"/api/courses/{course_id}/knowledge-points"
+                empty_points = await client.get(knowledge_path)
+                assert empty_points.status_code == 200, empty_points.text
+                assert empty_points.json() == {"items": [], "total": 0}
+                assert (await other.get(knowledge_path)).status_code == 404
                 empty = await client.post(search_path, headers=headers, json={"query": "lesson"})
                 assert empty.status_code == 200, empty.text
                 assert empty.json() == {"items": [], "total": 0}
@@ -1322,6 +1330,44 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                 assert source.status_code == 200, source.text
                 assert source.json() == source_metadata
                 assert source.headers["Cache-Control"] == "private, no-store"
+                generated = await client.get(knowledge_path, params={"included": "true"})
+                assert generated.status_code == 200, generated.text
+                assert generated.headers["Cache-Control"] == "private, no-store"
+                assert generated.json()["total"] == 1
+                (generated_point,) = generated.json()["items"]
+                assert generated_point["origin"] == "generated"
+                assert generated_point["included"] is True
+                assert generated_point["eligibleForAssessment"] is True
+                assert len(generated_point["sources"]) == 2
+                assert source_metadata in generated_point["sources"]
+                assert all(source["valid"] for source in generated_point["sources"])
+
+                manual_id = str(uuid4())
+                async with runtime.engine.begin() as connection:
+                    await connection.execute(
+                        text(
+                            "INSERT INTO knowledge_points "
+                            "(id, course_id, normalized_key, title, chapter, description, "
+                            "revision, origin, included) VALUES "
+                            "(:id, :course, 'gated-test-point', 'Manual', 'Test', '', "
+                            "1, 'manual', false)"
+                        ),
+                        {"id": manual_id, "course": course_id},
+                    )
+                excluded = await client.get(knowledge_path, params={"included": "false"})
+                assert excluded.status_code == 200, excluded.text
+                assert excluded.json()["total"] == 1
+                (excluded_point,) = excluded.json()["items"]
+                assert excluded_point["id"] == manual_id
+                assert excluded_point["origin"] == "manual"
+                assert excluded_point["included"] is False
+                assert excluded_point["sources"] == []
+                assert excluded_point["eligibleForAssessment"] is False
+                unfiltered = await client.get(knowledge_path)
+                assert unfiltered.json() == {"items": [generated_point, excluded_point], "total": 2}
+                invalid_filter = await client.get(knowledge_path, params={"included": "invalid"})
+                assert invalid_filter.status_code == 422
+
                 missing_source = await client.get(f"/api/sources/{uuid4()}")
                 other_source = await other.get(source_path)
                 assert missing_source.status_code == other_source.status_code == 404
@@ -1391,6 +1437,20 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                 assert history.status_code == 200, history.text
                 assert history.json() == {**source_metadata, "valid": False}
                 assert (await other.get(source_path)).status_code == 404
+                historical_points = await client.get(knowledge_path, params={"included": "true"})
+                assert historical_points.status_code == 200, historical_points.text
+                assert historical_points.json() == {
+                    "items": [
+                        {
+                            **generated_point,
+                            "eligibleForAssessment": False,
+                            "sources": [
+                                {**source, "valid": False} for source in generated_point["sources"]
+                            ],
+                        }
+                    ],
+                    "total": 1,
+                }
                 after_delete = await client.post(
                     search_path, headers=headers, json={"query": "lesson"}
                 )
