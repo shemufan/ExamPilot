@@ -9,6 +9,7 @@ from app.bootstrap import build_runtime
 from app.config import Settings
 from app.entrypoints.api.errors import error_response, install_exception_handlers
 from app.entrypoints.api.routes import (
+    assessments,
     availability,
     courses,
     health,
@@ -41,7 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="ExamPilot Engineering API",
         version="0.1.0",
-        description="Health, accounts, courses, availability, model consents, materials and jobs.",
+        description="ExamPilot accounts, courses, materials, assessments and jobs API.",
         lifespan=lifespan,
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
@@ -80,6 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(model_consents.router)
     app.include_router(materials.router)
     app.include_router(jobs.router)
+    app.include_router(assessments.router)
     return app
 
 

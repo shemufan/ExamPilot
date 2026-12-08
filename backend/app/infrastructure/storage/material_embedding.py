@@ -55,6 +55,10 @@ class LocalMaterialEmbedding:
     def vectors(self, passages: list[str]) -> list[list[float]]:
         return self._vectors([f"passage: {text}" for text in passages])
 
+    def token_count(self, text: str) -> int:
+        tokenizer, _ = self._load()
+        return len(tokenizer.encode(text, add_special_tokens=False).ids)
+
     def query_vector(self, query: str) -> list[float]:
         text = " ".join(query.split())
         return self._vectors([f"query: {text}"], truncate=True)[0]

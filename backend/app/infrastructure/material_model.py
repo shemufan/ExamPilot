@@ -11,7 +11,7 @@ import httpx
 from pydantic import ValidationError
 
 from app.application.errors import ContractError
-from app.application.schemas.agent import KnowledgeOutput
+from app.application.schemas.agent import AssessmentOutput, KnowledgeOutput
 from app.application.schemas.internal import JobContext, ModelRequest, ModelResponse, ModelUsage
 from app.config import Settings
 from app.infrastructure.db.repositories.material_jobs import PostgresMaterialJobs
@@ -75,14 +75,18 @@ class MaterialModel:
         return url, settings.llm_model, secret, input_rate, output_rate
 
     async def generate_structured(self, ctx: JobContext, request: ModelRequest) -> ModelResponse:
+        schema_type = {
+            "material_processing": KnowledgeOutput,
+            "assessment_generation": AssessmentOutput,
+        }.get(ctx.kind)
         if (
-            ctx.kind != "material_processing"
-            or request.output_schema_name != "KnowledgeOutput"
+            schema_type is None
+            or request.output_schema_name != schema_type.__name__
             or request.allowed_tools
         ):
-            raise ContractError("INTERNAL_ERROR", "资料处理的模型请求超出配置范围。")
+            raise ContractError("INTERNAL_ERROR", "模型请求超出当前任务的配置范围。")
         endpoint, model_id, secret, input_rate, output_rate = self._configuration()
-        schema = json.dumps(KnowledgeOutput.model_json_schema(), ensure_ascii=False)
+        schema = json.dumps(schema_type.model_json_schema(), ensure_ascii=False)
         body = {
             "model": model_id,
             "messages": [
@@ -170,10 +174,10 @@ class MaterialModel:
                 or message.get("tool_calls")
             ):
                 raise ValueError("Incomplete model output")
-            output = KnowledgeOutput.model_validate_json(message["content"], strict=True)
+            output = schema_type.model_validate_json(message["content"], strict=True)
         except (ValueError, ValidationError, TypeError, KeyError, AttributeError):
             raise ContractError(
-                "MODEL_OUTPUT_INVALID", "模型输出不符合知识点契约。", True
+                "MODEL_OUTPUT_INVALID", "模型输出不符合当前任务契约。", True
             ) from None
         return ModelResponse(
             model_id=model_id, output=output, usage=usage, latency_ms=latency, cost_micros=actual

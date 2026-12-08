@@ -4,7 +4,12 @@ from hashlib import sha256
 import pytest
 from fastapi.testclient import TestClient
 
-from app.application.schemas.api.generated import Course, CoursePatchRequest
+from app.application.schemas.api.generated import (
+    Course,
+    CoursePatchRequest,
+    DiagnosticDecisionRequest,
+    DiagnosticDecisionResponse,
+)
 from app.application.services.accounts_courses.course_update import CourseUpdateService
 from app.config import Settings
 from app.entrypoints.api.dependencies import get_course_update_service
@@ -29,6 +34,21 @@ COURSE = Course(
 class RecordingCourseUpdates:
     def __init__(self) -> None:
         self.requests: list[tuple[bytes, str | None, str, CoursePatchRequest]] = []
+        self.decisions: list[tuple[bytes, str | None, str, DiagnosticDecisionRequest]] = []
+
+    async def update_diagnostic_decision(
+        self,
+        token_hash: bytes,
+        csrf_token: str | None,
+        course_id: str,
+        payload: DiagnosticDecisionRequest,
+    ) -> DiagnosticDecisionResponse:
+        self.decisions.append((token_hash, csrf_token, course_id, payload))
+        return DiagnosticDecisionResponse(
+            course_id=course_id,
+            diagnostic_decision=payload.decision,
+            revision=payload.revision + 1,
+        )
 
     async def update_course(
         self,
@@ -108,3 +128,21 @@ def test_course_update_rejects_cross_origin_requests(course_client):
 
     assert response.status_code == 403
     assert not repository.requests
+
+
+def test_diagnostic_choice_only_accepts_user_decisions(course_client):
+    client, repository = course_client
+    path = f"{COURSE_PATH}/diagnostic-decision"
+    blocked = client.put(path, json={"revision": 1, "decision": "completed"})
+    assert blocked.status_code == 422
+    assert not repository.decisions
+    response = client.put(path, json={"revision": 1, "decision": "deferred"})
+    assert response.status_code == 200
+    assert response.json() == {
+        "courseId": COURSE.id,
+        "diagnosticDecision": "deferred",
+        "revision": 2,
+    }
+    [(token_hash, csrf, course_id, payload)] = repository.decisions
+    assert token_hash == sha256(SESSION_TOKEN.encode("ascii")).digest()
+    assert (csrf, course_id, payload.decision) == (CSRF_TOKEN, COURSE.id, "deferred")

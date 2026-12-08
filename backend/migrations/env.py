@@ -4,6 +4,7 @@ from alembic import context
 
 from app.config import Settings
 from app.infrastructure.db.models import (  # noqa: F401
+    assessment,
     availability,
     course,
     idempotency,

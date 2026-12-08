@@ -16,6 +16,7 @@ from app.application.services.accounts_courses.course_listing import CourseListi
 from app.application.services.accounts_courses.course_update import CourseUpdateService
 from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
+from app.application.services.assessments_mastery.assessments import AssessmentService
 from app.application.services.health import HealthService
 from app.application.services.jobs import JobService
 from app.application.services.materials_knowledge.materials import MaterialService
@@ -23,6 +24,7 @@ from app.application.services.model_consents import ModelConsentService
 from app.config import Settings
 from app.domain.delete_previews import DELETE_PREVIEW_KEY_BYTES, DeletePreviewSigner
 from app.infrastructure.db.repositories.account_sessions import PostgresAccountSessionRepository
+from app.infrastructure.db.repositories.assessments import PostgresAssessments
 from app.infrastructure.db.repositories.availability import PostgresAvailabilityRepository
 from app.infrastructure.db.repositories.courses import PostgresCourseRepository
 from app.infrastructure.db.repositories.jobs import PostgresJobs
@@ -60,6 +62,7 @@ class Runtime:
     model_consents: ModelConsentService
     materials: MaterialService
     jobs: JobService
+    assessments: AssessmentService
     material_repository: PostgresMaterials
 
     async def close(self) -> None:
@@ -108,5 +111,6 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
             LocalMaterialEmbedding(config.embedding_model_path),
         ),
         jobs=JobService(PostgresJobs(sessions)),
+        assessments=AssessmentService(PostgresAssessments(sessions, delete_preview_signer)),
         material_repository=material_repository,
     )
