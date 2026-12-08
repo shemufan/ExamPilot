@@ -1,6 +1,6 @@
 import { computed, ref, watch } from "vue";
 import { mockEnabled } from "../api";
-import { createApiClient } from "../api/client";
+import { ApiError, createApiClient } from "../api/client";
 import type { components } from "../types/api.generated";
 import { setNearestExam, usePreferences } from "./preferences";
 import { browserState } from "./storage";
@@ -72,6 +72,13 @@ const examDays = computed(() => {
 });
 watch(examDays, setNearestExam, { immediate: true, flush: "sync" });
 
+export function clearCourses() {
+  if (mockEnabled) return;
+  courses.value = [];
+  selectedId.value = "";
+  error.value = "";
+}
+
 export function useCourses() {
   const { preferences } = usePreferences();
   const select = (id: string) => {
@@ -84,7 +91,11 @@ export function useCourses() {
     try {
       courses.value = (await client.get<CourseList>("/courses")).items;
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : "无法读取课程。";
+      if (cause instanceof ApiError && cause.status === 401) {
+        clearCourses();
+      } else {
+        error.value = cause instanceof Error ? cause.message : "无法读取课程。";
+      }
     } finally {
       loading.value = false;
     }

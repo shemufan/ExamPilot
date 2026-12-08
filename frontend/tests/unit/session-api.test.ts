@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApiClient } from "../../src/api/client";
+import { useCourses } from "../../src/workspace/courses";
 import {
   changePassword,
   clearSession,
@@ -91,8 +92,21 @@ describe("session and JSON/DELETE transport", () => {
     expect(csrfToken.value).toBe("");
 
     await loginAccount({ username: "student01", password: "NewPassword123!" });
+    const { courses } = useCourses();
+    courses.value = [
+      {
+        id: "c_private",
+        name: "私有课程",
+        description: "",
+        examAt: null,
+        priority: 3,
+        revision: 1,
+        diagnosticDecision: "undecided",
+      },
+    ];
     await logoutAccount();
     expect(user.value).toBeNull();
     expect(csrfToken.value).toBe("");
+    expect(courses.value).toEqual([]);
   });
 });

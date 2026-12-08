@@ -29,7 +29,8 @@ const impactReasons = ref<string[]>([]);
 
 function toIsoMinutes(localValue: string) {
   if (!localValue) return "";
-  return localValue.length === 16 ? `${localValue}:00+08:00` : localValue;
+  if (/(?:Z|[+-]\d{2}:\d{2})$/.test(localValue)) return localValue;
+  return `${localValue.slice(0, 16)}:00+08:00`;
 }
 
 function toLocalInput(iso: string | null) {

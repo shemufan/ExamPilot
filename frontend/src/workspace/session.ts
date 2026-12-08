@@ -2,6 +2,7 @@ import { computed, ref } from "vue";
 import { apiClient, mockEnabled } from "../api";
 import { ApiError } from "../api/errors";
 import type { components } from "../types/api.generated";
+import { clearCourses } from "./courses";
 
 type Schema = components["schemas"];
 
@@ -14,6 +15,7 @@ const checked = ref(false);
 export function clearSession() {
   user.value = null;
   csrfToken.value = "";
+  clearCourses();
 }
 
 export async function loadSession(): Promise<Schema["User"] | null> {

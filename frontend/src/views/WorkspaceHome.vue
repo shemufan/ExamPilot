@@ -13,6 +13,7 @@ const { selected, refresh, loading, error, examDays, sprintSuggested } =
 const overview = ref<Schema["Overview"] | null>(null);
 const overviewLoading = ref(false);
 const overviewError = ref("");
+const overviewUnavailable = ref(false);
 const unauthenticated = ref(false);
 const learningAvailable = computed(() =>
   workspaceRoutes.some((route) => route.path === "/learning"),
@@ -22,12 +23,15 @@ async function loadOverview() {
   if (mockEnabled || overviewLoading.value) return;
   overviewLoading.value = true;
   overviewError.value = "";
+  overviewUnavailable.value = false;
   unauthenticated.value = false;
   try {
     overview.value = await apiClient.get<Schema["Overview"]>("/overview");
   } catch (cause) {
     if (cause instanceof ApiError && cause.status === 401) {
       unauthenticated.value = true;
+    } else if (cause instanceof ApiError && cause.status === 404) {
+      overviewUnavailable.value = true;
     } else {
       overviewError.value =
         cause instanceof Error ? cause.message : "学习总览暂不可用。";
@@ -52,6 +56,9 @@ onMounted(reloadAll);
     <p v-if="loading || overviewLoading" role="status">正在加载学习概览…</p>
     <p v-if="unauthenticated" class="ep-hint" role="status">
       尚未登录账号。<RouterLink to="/auth">前往登录或注册</RouterLink>
+    </p>
+    <p v-if="overviewUnavailable" class="ep-hint" role="status">
+      学习总览聚合接口待后端接通，当前可直接体验账号、课程与可用时间模块。
     </p>
     <p v-if="error || overviewError" class="ep-error" role="alert">
       {{ overviewError || error }}

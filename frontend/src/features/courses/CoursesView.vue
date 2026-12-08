@@ -62,7 +62,8 @@ function formatExamAt(examAt: string | null) {
 
 function toIsoExam(localValue: string): string | null {
   if (!localValue) return null;
-  return localValue.length === 16 ? `${localValue}:00+08:00` : localValue;
+  if (/(?:Z|[+-]\d{2}:\d{2})$/.test(localValue)) return localValue;
+  return `${localValue.slice(0, 16)}:00+08:00`;
 }
 
 function toLocalInput(examAt: string | null) {
@@ -229,7 +230,7 @@ async function executeDelete() {
           <form class="ep-fields" @submit.prevent="saveEdit">
             <h2>编辑课程（r{{ editRevision }}）</h2>
             <label
-              >课程名称<input v-model="editName" maxlength="80" required
+              >课程名称<input v-model="editName" maxlength="120" required
             /></label>
             <label
               >课程说明<textarea
@@ -297,7 +298,7 @@ async function executeDelete() {
       </article>
       <form class="ep-card ep-fields" @submit.prevent="add">
         <h2>{{ mockEnabled ? "添加演示课程" : "创建课程" }}</h2>
-        <label>课程名称<input v-model="name" maxlength="80" required /></label>
+        <label>课程名称<input v-model="name" maxlength="120" required /></label>
         <label v-if="!mockEnabled"
           >课程说明（可选）<textarea
             v-model="description"
