@@ -18,6 +18,7 @@ from app.application.schemas.api.generated import (
     MaterialPagesResponse,
     PlanImpact,
     ReprocessRequest,
+    SourceRef,
     UploadReceipt,
 )
 from app.domain.delete_previews import DeleteImpact, DeletePreviewSigner
@@ -269,6 +270,44 @@ class PostgresMaterials:
                         )
                         for page in range(first, last + 1)
                     ],
+                )
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def get_source(self, token_hash: bytes, chunk_id: str) -> SourceRef:
+        try:
+            async with self.sessions.begin() as database:
+                session, now = await lock_active_session(database, token_hash)
+                if not _canonical_uuid(chunk_id):
+                    raise ContractError("NOT_FOUND", "来源不存在。")
+
+                result = await database.execute(
+                    select(
+                        MaterialChunkRow.material_id,
+                        MaterialRow.file_name,
+                        MaterialChunkRow.page,
+                        MaterialChunkRow.valid,
+                    )
+                    .select_from(MaterialChunkRow)
+                    .join(MaterialRow, MaterialRow.id == MaterialChunkRow.material_id)
+                    .join(CourseRow, CourseRow.id == MaterialRow.course_id)
+                    .where(
+                        MaterialChunkRow.id == chunk_id,
+                        MaterialRow.user_id == session.user_id,
+                        CourseRow.user_id == session.user_id,
+                    )
+                )
+                source = result.one_or_none()
+                if source is None:
+                    raise ContractError("NOT_FOUND", "来源不存在。")
+
+                refresh_idle_expiration(session, now)
+                return SourceRef(
+                    chunk_id=chunk_id,
+                    material_id=source.material_id,
+                    file_name=source.file_name,
+                    page=source.page,
+                    valid=source.valid,
                 )
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None

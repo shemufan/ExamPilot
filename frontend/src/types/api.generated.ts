@@ -3429,7 +3429,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回本人资料片段的来源信息，包括已失效的历史引用。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];

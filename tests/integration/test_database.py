@@ -1301,6 +1301,24 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                     {"page": 2, "text": None, "parsed": False},
                 ]
                 assert pages.json()["totalPages"] == 2
+                chunk_id = str(uuid5(UUID(material_id), f"{ctx.input_revision}:1:0"))
+                source_path = f"/api/sources/{chunk_id}"
+                source_metadata = {
+                    "chunkId": chunk_id,
+                    "materialId": material_id,
+                    "fileName": "讲义.pdf",
+                    "page": 1,
+                    "valid": True,
+                }
+                source = await client.get(source_path)
+                assert source.status_code == 200, source.text
+                assert source.json() == source_metadata
+                assert source.headers["Cache-Control"] == "private, no-store"
+                missing_source = await client.get(f"/api/sources/{uuid4()}")
+                other_source = await other.get(source_path)
+                assert missing_source.status_code == other_source.status_code == 404
+                assert missing_source.json()["error"]["code"] == "NOT_FOUND"
+                assert other_source.json()["error"]["code"] == "NOT_FOUND"
                 preview = await client.get(f"{path}/delete-preview")
                 assert preview.status_code == 200, preview.text
                 assert preview.json()["counts"]["knowledgePoints"] == 1
@@ -1331,6 +1349,10 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                 assert unavailable.status_code == 409
                 assert unavailable.json()["error"]["code"] == "INVALID_STATE"
                 assert (await client.get(f"{path}/pages", params=pages_query)).status_code == 404
+                history = await client.get(source_path)
+                assert history.status_code == 200, history.text
+                assert history.json() == {**source_metadata, "valid": False}
+                assert (await other.get(source_path)).status_code == 404
                 assert (await client.get(f"/api/courses/{course_id}/materials")).json()[
                     "total"
                 ] == 0

@@ -11,6 +11,7 @@ from app.application.schemas.api.generated import (
     MaterialList,
     MaterialPagesResponse,
     ReprocessRequest,
+    SourceRef,
     UploadReceipt,
 )
 from app.domain.delete_previews import DeleteImpact
@@ -90,6 +91,8 @@ class MaterialRepository(Protocol):
     async def get_pages(
         self, token_hash: bytes, material_id: str, first: int, last: int
     ) -> MaterialPagesResponse: ...
+
+    async def get_source(self, token_hash: bytes, chunk_id: str) -> SourceRef: ...
 
     async def reprocess(
         self,

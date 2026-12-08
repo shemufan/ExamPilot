@@ -21,6 +21,7 @@ from app.application.schemas.api.generated import (
     MaterialList,
     MaterialPagesResponse,
     ReprocessRequest,
+    SourceRef,
     UploadReceipt,
 )
 from app.application.services.materials_knowledge.materials import MaterialService
@@ -203,6 +204,23 @@ async def get_material_pages(
     service: Annotated[MaterialService, Depends(get_material_service)],
 ) -> MaterialPagesResponse:
     result = await service.pages(account.token_hash, material_id, first, last)
+    response.headers["Cache-Control"] = "private, no-store"
+    return result
+
+
+@router.get(
+    "/sources/{chunkId}",
+    operation_id="api25",
+    response_model=SourceRef,
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 422, 429, 500, 503)},
+)
+async def get_source(
+    chunk_id: Annotated[Identifier, Path(alias="chunkId")],
+    response: Response,
+    account: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    service: Annotated[MaterialService, Depends(get_material_service)],
+) -> SourceRef:
+    result = await service.source(account.token_hash, chunk_id)
     response.headers["Cache-Control"] = "private, no-store"
     return result
 

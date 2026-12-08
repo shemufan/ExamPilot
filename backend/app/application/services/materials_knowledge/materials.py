@@ -20,6 +20,7 @@ from app.application.schemas.api.generated import (
     MaterialList,
     MaterialPagesResponse,
     ReprocessRequest,
+    SourceRef,
     UploadReceipt,
 )
 from app.domain.delete_previews import DELETE_PREVIEW_TTL, DeletePreviewClaims, DeletePreviewSigner
@@ -85,6 +86,9 @@ class MaterialService:
         if last < first or last - first >= 10:
             raise ContractError("INVALID_INPUT", "页码范围无效，一次最多读取 10 页。")
         return await self.repository.get_pages(token_hash, material_id, first, last)
+
+    async def source(self, token_hash: bytes, chunk_id: str) -> SourceRef:
+        return await self.repository.get_source(token_hash, chunk_id)
 
     async def reprocess(
         self, token_hash: bytes, csrf: str | None, material_id: str, request: ReprocessRequest

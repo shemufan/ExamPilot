@@ -1376,7 +1376,7 @@
       "x-api-id": "API-25"
       "x-requirements": "P0 来源定位"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -1391,7 +1391,7 @@
             "$ref": "#/components/schemas/Identifier"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回本人资料片段的来源信息，包括已失效的历史引用。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
