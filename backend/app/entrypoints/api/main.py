@@ -16,6 +16,7 @@ from app.entrypoints.api.routes import (
     jobs,
     materials,
     model_consents,
+    overview,
     plans,
     sessions,
     users,
@@ -84,6 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(jobs.router)
     app.include_router(assessments.router)
     app.include_router(plans.router)
+    app.include_router(overview.router)
     return app
 
 

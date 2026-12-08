@@ -259,7 +259,7 @@ def new_draft(
     )
 
 
-def _version_summary(row: PlanVersionRow) -> PlanVersionSummary:
+def plan_version_summary(row: PlanVersionRow) -> PlanVersionSummary:
     return PlanVersionSummary(
         id=row.id,
         status=row.status,
@@ -287,7 +287,43 @@ def _progress_view(task: StudyTask, progress: PlanTaskProgressRow | None) -> Stu
     )
 
 
-async def _current_tasks(
+def course_progress(scope: Scope, tasks: list[StudyTask]) -> list[CourseProgress]:
+    tasks_by_course: dict[str, list[StudyTask]] = defaultdict(list)
+    for task in tasks:
+        tasks_by_course[task.course_id].append(task)
+    items = []
+    for course in scope.ordered_courses():
+        course_tasks = tasks_by_course[course.id]
+        points = [point for point in scope.points.values() if point.course_id == course.id]
+        scores = [scope.mastery[point.id] for point in points if point.id in scope.mastery]
+        measured = [score.measured_score for score in scores if score.measured_score is not None]
+        self_assessed = [
+            score.self_assessment for score in scores if score.self_assessment is not None
+        ]
+        done = [task for task in course_tasks if task.status == "completed"]
+        required = sum(task.required for task in course_tasks)
+        required_done = sum(task.required for task in done)
+        items.append(
+            CourseProgress(
+                course_id=course.id,
+                required_task_count=required,
+                completed_required_task_count=required_done,
+                completion_percent=percentage(required_done, required),
+                scheduled_minutes=sum(task.estimated_minutes for task in course_tasks),
+                remaining_minutes=sum(task.remaining_minutes for task in course_tasks),
+                completed_task_minutes=sum(task.estimated_minutes for task in done),
+                measured_knowledge_point_count=len(measured),
+                total_knowledge_point_count=len(points),
+                mean_measured_score=round(mean(measured), 2) if measured else None,
+                self_assessed_knowledge_point_count=len(self_assessed),
+                mean_self_assessment=round(mean(self_assessed), 2) if self_assessed else None,
+                exam_at=course.exam_at,
+            )
+        )
+    return items
+
+
+async def current_plan_tasks(
     database: AsyncSession,
     row: PlanVersionRow,
     progress: dict[str, PlanTaskProgressRow],
@@ -860,7 +896,7 @@ class PostgresPlans:
             user.input_revision += 1
             response = PlanConfirmationResponse(
                 plan=PlanVersion(
-                    **_version_summary(version).model_dump(by_alias=False), tasks=published
+                    **plan_version_summary(version).model_dump(by_alias=False), tasks=published
                 ),
                 input_revision=user.input_revision,
             )
@@ -902,13 +938,13 @@ class PostgresPlans:
         scope = await load_scope(database, row.user_id)
         if row.status == "active":
             progress = await task_progress(database, row.user_id)
-            tasks = await _current_tasks(database, row, progress, scope, now)
+            tasks = await current_plan_tasks(database, row, progress, scope, now)
         else:
             tasks = [
                 task.model_copy(update={"source_refs": _updated_refs(task, scope)})
                 for task in stored_tasks(row)
             ]
-        return PlanVersion(**_version_summary(row).model_dump(by_alias=False), tasks=tasks)
+        return PlanVersion(**plan_version_summary(row).model_dump(by_alias=False), tasks=tasks)
 
     async def current(self, token_hash: bytes) -> CurrentPlanResponse:
         async with self._account(token_hash) as (database, user, now):
@@ -930,7 +966,7 @@ class PostgresPlans:
             total = await database.scalar(
                 select(func.count()).select_from(PlanVersionRow).where(owned)
             )
-            return PlanVersionList(items=[_version_summary(row) for row in rows], total=total)
+            return PlanVersionList(items=[plan_version_summary(row) for row in rows], total=total)
 
     async def get_version(self, token_hash: bytes, version_id: str) -> PlanVersion:
         async with self._account(token_hash) as (database, user, now):
@@ -957,7 +993,7 @@ class PostgresPlans:
                 raise ContractError("VERSION_CONFLICT", "当前计划已更新。")
             progress = await task_progress(database, user.id)
             scope = await load_scope(database, user.id, current.course_ids)
-            tasks = await _current_tasks(database, current, progress, scope, now)
+            tasks = await current_plan_tasks(database, current, progress, scope, now)
             task = next((item for item in tasks if item.task_key == task_key), None)
             if task is None:
                 raise ContractError("NOT_FOUND", "当前计划中不存在该任务。")
@@ -1015,44 +1051,8 @@ class PostgresPlans:
                 raise ContractError("NOT_FOUND", "课程不存在。")
             current = await active_version(database, user.id)
             progress = await task_progress(database, user.id)
-            items = []
-            for course in sorted(
-                scope.courses.values(),
-                key=lambda item: (item.exam_at is None, item.exam_at, item.id),
-            ):
-                tasks = [
-                    _progress_view(task, progress.get(task.task_key))
-                    for task in stored_tasks(current)
-                    if task.course_id == course.id
-                ]
-                points = [point for point in scope.points.values() if point.course_id == course.id]
-                scores = [scope.mastery[point.id] for point in points if point.id in scope.mastery]
-                measured = [
-                    score.measured_score for score in scores if score.measured_score is not None
-                ]
-                self_assessed = [
-                    score.self_assessment for score in scores if score.self_assessment is not None
-                ]
-                done = [task for task in tasks if task.status == "completed"]
-                required = sum(task.required for task in tasks)
-                required_done = sum(task.required for task in done)
-                items.append(
-                    CourseProgress(
-                        course_id=course.id,
-                        required_task_count=required,
-                        completed_required_task_count=required_done,
-                        completion_percent=percentage(required_done, required),
-                        scheduled_minutes=sum(task.estimated_minutes for task in tasks),
-                        remaining_minutes=sum(task.remaining_minutes for task in tasks),
-                        completed_task_minutes=sum(task.estimated_minutes for task in done),
-                        measured_knowledge_point_count=len(measured),
-                        total_knowledge_point_count=len(points),
-                        mean_measured_score=round(mean(measured), 2) if measured else None,
-                        self_assessed_knowledge_point_count=len(self_assessed),
-                        mean_self_assessment=round(mean(self_assessed), 2)
-                        if self_assessed
-                        else None,
-                        exam_at=course.exam_at,
-                    )
-                )
+            tasks = [
+                _progress_view(task, progress.get(task.task_key)) for task in stored_tasks(current)
+            ]
+            items = course_progress(scope, tasks)
             return ProgressResponse(items=items, total=len(items))
