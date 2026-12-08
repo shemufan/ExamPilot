@@ -50,6 +50,11 @@ const opNotice = ref("");
 const newKpTitle = ref("");
 const newKpChapter = ref("未分类");
 const newKpDesc = ref("");
+const knowledgeIncluded = ref(true);
+const editingPoint = ref<Schema["KnowledgePoint"] | null>(null);
+const draftSources = ref<Schema["SourceRef"][]>([]);
+const sourcesChanged = ref(false);
+let pendingKnowledgeCreate: { signature: string; key: string } | null = null;
 
 const searchQuery = ref("");
 const searchHits = ref<Schema["SearchHit"][]>([]);
@@ -87,6 +92,7 @@ watch(
     uploadError.value = "";
     deletePreview.value = null;
     clearSourceSearch();
+    resetKnowledgeForm();
     opNotice.value = "";
     if (fileInput.value) fileInput.value.value = "";
   },
@@ -217,26 +223,91 @@ async function handleConfirmDelete() {
   }
 }
 
-async function addManualKnowledge() {
+function resetKnowledgeForm() {
+  editingPoint.value = null;
+  newKpTitle.value = "";
+  newKpChapter.value = "未分类";
+  newKpDesc.value = "";
+  knowledgeIncluded.value = true;
+  draftSources.value = [];
+  sourcesChanged.value = false;
+  pendingKnowledgeCreate = null;
+}
+
+function startKnowledgeEdit(point: Schema["KnowledgePoint"]) {
+  resetKnowledgeForm();
+  editingPoint.value = point;
+  newKpTitle.value = point.title;
+  newKpChapter.value = point.chapter;
+  newKpDesc.value = point.description;
+  knowledgeIncluded.value = point.included;
+  draftSources.value = [...point.sources];
+}
+
+function addDraftSource(source: Schema["SourceRef"]) {
+  if (
+    !source.valid ||
+    draftSources.value.some((item) => item.chunkId === source.chunkId)
+  )
+    return;
+  draftSources.value.push(source);
+  sourcesChanged.value = true;
+}
+
+function removeDraftSource(chunkId: string) {
+  draftSources.value = draftSources.value.filter(
+    (item) => item.chunkId !== chunkId,
+  );
+  sourcesChanged.value = true;
+}
+
+async function saveKnowledgePoint() {
   const id = selected.value?.id;
   if (!id || mockEnabled || opBusy.value || !newKpTitle.value.trim()) return;
   opBusy.value = true;
   uploadError.value = "";
+  const point = editingPoint.value;
+  const fields = {
+    title: newKpTitle.value.trim(),
+    chapter: newKpChapter.value.trim() || "未分类",
+    description: newKpDesc.value.trim(),
+    included: knowledgeIncluded.value,
+  };
+  const sourceChunkIds = draftSources.value
+    .filter((source) => source.valid)
+    .map((source) => source.chunkId);
   try {
-    const res = await createKnowledgePoint(id, {
-      title: newKpTitle.value.trim(),
-      chapter: newKpChapter.value.trim() || "未分类",
-      description: newKpDesc.value.trim(),
-      included: true,
-      sourceChunkIds: [],
-      idempotencyKey: crypto.randomUUID(),
-    });
-    newKpTitle.value = "";
-    newKpDesc.value = "";
-    opNotice.value = `已新增手动知识点「${res.knowledgePoint.title}」（无来源知识点支持手动复习，不参与自动出题）。`;
+    let saved: Schema["KnowledgePoint"];
+    if (point) {
+      const result = await updateKnowledgePoint(point.id, {
+        ...fields,
+        revision: point.revision,
+        ...(sourcesChanged.value ? { sourceChunkIds } : {}),
+      });
+      saved = result.knowledgePoint;
+    } else {
+      const signature = JSON.stringify({ id, ...fields, sourceChunkIds });
+      if (pendingKnowledgeCreate?.signature !== signature) {
+        pendingKnowledgeCreate = { signature, key: crypto.randomUUID() };
+      }
+      saved = await createKnowledgePoint(id, {
+        ...fields,
+        sourceChunkIds,
+        idempotencyKey: pendingKnowledgeCreate.key,
+      });
+    }
+    if (id !== selected.value?.id) return;
+    resetKnowledgeForm();
+    opNotice.value = `已${point ? "更新" : "新增"}知识点「${saved.title}」。`;
     reload.value++;
   } catch (cause) {
-    uploadError.value = formatError(cause, "新增知识点失败。");
+    if (id === selected.value?.id) {
+      uploadError.value = formatError(cause, "保存知识点失败。");
+      if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT") {
+        resetKnowledgeForm();
+        reload.value++;
+      }
+    }
   } finally {
     opBusy.value = false;
   }
@@ -538,6 +609,14 @@ const statuses = {
             >
               {{ point.included ? "移出范围" : "纳入范围" }}
             </button>
+            <button
+              v-if="!mockEnabled"
+              type="button"
+              :disabled="opBusy"
+              @click="startKnowledgeEdit(point)"
+            >
+              编辑知识点
+            </button>
             <div v-for="source in point.sources" :key="source.chunkId">
               <RouterLink
                 v-if="source.valid"
@@ -554,9 +633,9 @@ const statuses = {
         <form
           v-if="!mockEnabled && selected"
           class="ep-fields"
-          @submit.prevent="addManualKnowledge"
+          @submit.prevent="saveKnowledgePoint"
         >
-          <h3>新增手动知识点</h3>
+          <h3>{{ editingPoint ? "编辑知识点" : "新增手动知识点" }}</h3>
           <label
             >知识点标题<input v-model="newKpTitle" maxlength="120" required
           /></label>
@@ -568,8 +647,33 @@ const statuses = {
               maxlength="2000"
             />
           </label>
+          <label
+            ><input v-model="knowledgeIncluded" type="checkbox" />
+            纳入复习范围</label
+          >
+          <ul v-if="draftSources.length" class="ep-list">
+            <li v-for="source in draftSources" :key="source.chunkId">
+              {{ source.fileName }} · P.{{ source.page
+              }}<span v-if="!source.valid"> · 已失效</span>
+              <button
+                type="button"
+                :disabled="opBusy"
+                @click="removeDraftSource(source.chunkId)"
+              >
+                移除引用
+              </button>
+            </li>
+          </ul>
           <button type="submit" :disabled="opBusy || !newKpTitle.trim()">
-            添加手动知识点
+            {{ editingPoint ? "保存知识点" : "添加手动知识点" }}
+          </button>
+          <button
+            v-if="editingPoint"
+            type="button"
+            :disabled="opBusy"
+            @click="resetKnowledgeForm"
+          >
+            取消编辑
           </button>
         </form>
       </article>
@@ -605,6 +709,17 @@ const statuses = {
             }"
             >{{ hit.source.fileName }} · P.{{ hit.source.page }}</RouterLink
           >
+          <button
+            v-if="hit.source.valid"
+            type="button"
+            :disabled="
+              opBusy ||
+              draftSources.some((source) => source.chunkId === hit.chunkId)
+            "
+            @click="addDraftSource(hit.source)"
+          >
+            引用到{{ editingPoint ? "当前知识点" : "新知识点" }}
+          </button>
         </li>
       </ul>
       <p v-if="searchError" role="alert">{{ searchError }}</p>

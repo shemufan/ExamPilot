@@ -16,10 +16,12 @@ from pydantic import SecretStr
 from sqlalchemy import text
 
 from app.application.errors import ContractError
+from app.application.ports import ToolError
 from app.application.schemas.agent import KnowledgeOutput
 from app.application.schemas.agent.knowledge import KnowledgeCandidate
 from app.application.schemas.internal import ModelResponse, ModelUsage
 from app.application.services.accounts_courses.login import LoginService
+from app.application.tool_gateway.materials import MaterialReadTools
 from app.bootstrap import build_runtime
 from app.config import Settings
 from app.domain.delete_previews import DeleteImpact, DeletePreviewSigner
@@ -1342,18 +1344,41 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                 assert source_metadata in generated_point["sources"]
                 assert all(source["valid"] for source in generated_point["sources"])
 
-                manual_id = str(uuid4())
-                async with runtime.engine.begin() as connection:
-                    await connection.execute(
-                        text(
-                            "INSERT INTO knowledge_points "
-                            "(id, course_id, normalized_key, title, chapter, description, "
-                            "revision, origin, included) VALUES "
-                            "(:id, :course, 'gated-test-point', 'Manual', 'Test', '', "
-                            "1, 'manual', false)"
-                        ),
-                        {"id": manual_id, "course": course_id},
-                    )
+                manual = {
+                    "title": "Manual",
+                    "chapter": "Test",
+                    "included": False,
+                    "idempotencyKey": "manual-point",
+                }
+                created = await client.post(knowledge_path, headers=headers, json=manual)
+                assert created.status_code == 201, created.text
+                manual_id = created.json()["id"]
+                replay = await client.post(knowledge_path, headers=headers, json=manual)
+                assert replay.status_code == 201 and replay.json() == created.json()
+                changed_request = await client.post(
+                    knowledge_path, headers=headers, json={**manual, "title": "Different"}
+                )
+                assert changed_request.status_code == 409
+                assert changed_request.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+                duplicate = await client.post(
+                    knowledge_path,
+                    headers=headers,
+                    json={**manual, "title": "ＭＡＮＵＡＬ", "idempotencyKey": "duplicate-point"},
+                )
+                assert duplicate.status_code == 409
+                assert duplicate.json()["error"]["code"] == "INVALID_STATE"
+                invalid_source = await client.post(
+                    knowledge_path,
+                    headers=headers,
+                    json={
+                        **manual,
+                        "title": "Bad source",
+                        "idempotencyKey": "invalid-source",
+                        "sourceChunkIds": [str(uuid4())],
+                    },
+                )
+                assert invalid_source.status_code == 422
+                assert invalid_source.json()["error"]["code"] == "INVALID_SOURCE"
                 excluded = await client.get(knowledge_path, params={"included": "false"})
                 assert excluded.status_code == 200, excluded.text
                 assert excluded.json()["total"] == 1
@@ -1367,6 +1392,72 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                 assert unfiltered.json() == {"items": [generated_point, excluded_point], "total": 2}
                 invalid_filter = await client.get(knowledge_path, params={"included": "invalid"})
                 assert invalid_filter.status_code == 422
+
+                manual_path = f"/api/knowledge-points/{manual_id}"
+                linked = await client.patch(
+                    manual_path, headers=headers, json={"revision": 1, "sourceChunkIds": [chunk_id]}
+                )
+                assert linked.status_code == 200, linked.text
+                assert linked.json()["knowledgePoint"]["eligibleForAssessment"] is True
+                assert linked.json()["knowledgePoint"]["origin"] == "manual"
+                cleared = await client.patch(
+                    manual_path, headers=headers, json={"revision": 2, "sourceChunkIds": []}
+                )
+                assert cleared.status_code == 200, cleared.text
+                assert cleared.json()["knowledgePoint"]["sources"] == []
+                assert cleared.json()["inputRevision"] == linked.json()["inputRevision"]
+
+                edit_path = f"/api/knowledge-points/{generated_point['id']}"
+                edit = {
+                    "revision": generated_point["revision"],
+                    "title": "Edited lesson",
+                    "sourceChunkIds": [chunk_id],
+                }
+                denied_edit = await other.patch(
+                    edit_path, headers={"X-CSRF-Token": stranger["csrfToken"]}, json=edit
+                )
+                assert denied_edit.status_code == 404
+                invalid_edit = await client.patch(
+                    edit_path, headers=headers, json={**edit, "sourceChunkIds": [str(uuid4())]}
+                )
+                assert invalid_edit.status_code == 422
+                assert invalid_edit.json()["error"]["code"] == "INVALID_SOURCE"
+                saved = await client.patch(edit_path, headers=headers, json=edit)
+                assert saved.status_code == 200, saved.text
+                updated_point = saved.json()["knowledgePoint"]
+                assert updated_point == {
+                    **generated_point,
+                    "title": "Edited lesson",
+                    "sources": [source_metadata],
+                    "revision": 2,
+                }
+                assert saved.json()["planImpact"]["reviewSuggested"] is True
+                no_op = await client.patch(edit_path, headers=headers, json={**edit, "revision": 2})
+                assert no_op.json()["knowledgePoint"] == updated_point
+                assert no_op.json()["inputRevision"] == saved.json()["inputRevision"]
+                stale_edit = await client.patch(edit_path, headers=headers, json=edit)
+                assert stale_edit.status_code == 409
+                assert stale_edit.json()["error"]["code"] == "VERSION_CONFLICT"
+                async with runtime.engine.connect() as connection:
+                    audit = await connection.execute(
+                        text(
+                            "SELECT before, after FROM knowledge_edits "
+                            "WHERE knowledge_point_id = :id"
+                        ),
+                        {"id": generated_point["id"]},
+                    )
+                    before, after = audit.one()
+                    assert before["title"] == generated_point["title"]
+                    assert len(before["source_chunk_ids"]) == 2
+                    assert after["source_chunk_ids"] == [chunk_id]
+                    refs = await connection.execute(
+                        text(
+                            'SELECT "current" FROM knowledge_sources WHERE knowledge_point_id = :id'
+                        ),
+                        {"id": generated_point["id"]},
+                    )
+                    assert sorted(refs.scalars().all()) == [False, True]
+                generated_point = updated_point
 
                 missing_source = await client.get(f"/api/sources/{uuid4()}")
                 other_source = await other.get(source_path)
@@ -1403,6 +1494,36 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                     json={"query": "lesson"},
                 )
                 assert stranger_search.status_code == 404
+
+                with pymupdf.open() as pdf:
+                    pdf.new_page().insert_text((40, 40), "Another lesson for the active tool job")
+                    tool_pdf = pdf.tobytes()
+                tool_upload = await client.post(
+                    f"/api/courses/{course_id}/materials",
+                    headers=headers,
+                    data={"idempotencyKey": "tool-job", "consentId": consent_id},
+                    files={"files": ("工具检索.pdf", tool_pdf, "application/pdf")},
+                )
+                assert tool_upload.status_code == 202, tool_upload.text
+                tool_ctx = await jobs.claim("test-read-tools")
+                assert (
+                    tool_ctx is not None
+                    and tool_ctx.job_id == tool_upload.json()["jobs"][0]["jobId"]
+                )
+                tools = MaterialReadTools(tool_ctx, jobs, TestEmbedding())
+                with pytest.raises(ToolError) as forbidden:
+                    await tools.search_course_chunks(tool_ctx, str(uuid4()), "lesson")
+                assert forbidden.value.code == "FORBIDDEN"
+                with pytest.raises(ToolError) as unknown:
+                    await tools.resolve_source(tool_ctx, chunk_id)
+                assert unknown.value.code == "NOT_FOUND"
+                matches = await tools.search_course_chunks(tool_ctx, course_id, "lesson", top_k=1)
+                assert matches.total == 1
+                (tool_hit,) = matches.items
+                assert tool_hit.text == "Processes run in turn." and tool_hit.score == 1.0
+                evidence = await tools.resolve_source(tool_ctx, tool_hit.chunk_id)
+                assert evidence.valid and evidence.material_id == material_id
+
                 preview = await client.get(f"{path}/delete-preview")
                 assert preview.status_code == 200, preview.text
                 assert preview.json()["counts"]["knowledgePoints"] == 1
@@ -1455,9 +1576,27 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                     search_path, headers=headers, json={"query": "lesson"}
                 )
                 assert after_delete.json() == {"items": [], "total": 0}
-                assert (await client.get(f"/api/courses/{course_id}/materials")).json()[
-                    "total"
-                ] == 0
+                with pytest.raises(ToolError) as invalidated:
+                    await tools.resolve_source(tool_ctx, tool_hit.chunk_id)
+                assert invalidated.value.code == "INVALID_SOURCE"
+                async with runtime.engine.begin() as connection:
+                    await connection.execute(
+                        text("UPDATE jobs SET tool_calls=29 WHERE id=:id"), {"id": tool_ctx.job_id}
+                    )
+                assert (await tools.search_course_chunks(tool_ctx, course_id, "lesson")).total == 0
+                reopened_tools = MaterialReadTools(tool_ctx, jobs, TestEmbedding())
+                with pytest.raises(ToolError) as exhausted:
+                    await reopened_tools.search_course_chunks(tool_ctx, course_id, "lesson")
+                assert exhausted.value.code == "LIMIT_EXCEEDED"
+                revoked = await client.delete(f"/api/model-consents/{consent_id}", headers=headers)
+                assert revoked.status_code == 204, revoked.text
+                with pytest.raises(ToolError) as revoked_tool:
+                    await tools.search_course_chunks(tool_ctx, course_id, "lesson")
+                assert revoked_tool.value.code == "MODEL_CONSENT_REVOKED"
+                remaining = (await client.get(f"/api/courses/{course_id}/materials")).json()[
+                    "items"
+                ]
+                assert [item["id"] for item in remaining] == [tool_ctx.allowed_material_id]
                 assert not (tmp_path / f"{material_id}.pdf").exists()
                 async with runtime.engine.connect() as connection:
                     snapshot = await connection.execute(

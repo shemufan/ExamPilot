@@ -346,8 +346,7 @@ export interface paths {
     put?: never;
     /**
      * UC-02
-     * @description UC-02。人工新增，sourceChunkIds 默认 []；chapter 默认“未分类”，description 默认空；included 默认 true。无有效来源不参与自动出题；手动复习可用。
-     *     INVALID_SOURCE。
+     * @description UC-02。人工新增知识点。来源必须是本人该课程已发布的有效片段。允许无来源的手动复习点。重复的同章同名知识点返回 INVALID_STATE，同幂等键不同内容返回 IDEMPOTENCY_CONFLICT。
      */
     post: operations["api22"];
     delete?: never;
@@ -3325,7 +3324,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回新建的手动知识点，重复提交可重放该结果。 */
       201: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -3366,7 +3365,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回知识点、当前规划输入版本及复核提示。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];

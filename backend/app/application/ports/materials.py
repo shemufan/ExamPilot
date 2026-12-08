@@ -8,6 +8,10 @@ from app.application.schemas.api.generated import (
     DeleteCounts,
     DeleteResponse,
     JobReceipt,
+    KnowledgeCreateRequest,
+    KnowledgeMutationResponse,
+    KnowledgePatchRequest,
+    KnowledgePoint,
     KnowledgePointList,
     MaterialList,
     MaterialPagesResponse,
@@ -101,6 +105,19 @@ class MaterialRepository(Protocol):
     async def list_knowledge_points(
         self, token_hash: bytes, course_id: str, included: bool | None
     ) -> KnowledgePointList: ...
+
+    async def create_knowledge_point(
+        self,
+        token_hash: bytes,
+        csrf: str | None,
+        course_id: str,
+        request: KnowledgeCreateRequest,
+        request_hash: bytes,
+    ) -> KnowledgePoint: ...
+
+    async def update_knowledge_point(
+        self, token_hash: bytes, csrf: str | None, point_id: str, request: KnowledgePatchRequest
+    ) -> KnowledgeMutationResponse: ...
 
     async def get_file(self, token_hash: bytes, material_id: str) -> MaterialFile: ...
 

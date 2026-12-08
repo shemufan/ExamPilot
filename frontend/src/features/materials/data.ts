@@ -213,7 +213,7 @@ export async function createKnowledgePoint(
   payload: Schema["KnowledgeCreateRequest"],
 ) {
   const csrfToken = await ensureCsrfToken();
-  return apiClient.postJson<Schema["KnowledgeMutationResponse"]>(
+  return apiClient.postJson<Schema["KnowledgePoint"]>(
     `/courses/${encodeURIComponent(courseId)}/knowledge-points`,
     payload,
     csrfToken,

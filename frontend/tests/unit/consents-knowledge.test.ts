@@ -68,24 +68,16 @@ describe("consents and material/knowledge P0 operations", () => {
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
-            knowledgePoint: {
-              id: "kp_manual",
-              courseId: "c1",
-              title: "手动补充考点",
-              chapter: "未分类",
-              description: "",
-              included: true,
-              origin: "manual",
-              sources: [],
-              eligibleForAssessment: false,
-              revision: 1,
-            },
-            inputRevision: 2,
-            planImpact: {
-              reviewSuggested: false,
-              affectedTaskKeys: [],
-              reasons: [],
-            },
+            id: "kp_manual",
+            courseId: "c1",
+            title: "手动补充考点",
+            chapter: "未分类",
+            description: "",
+            included: true,
+            origin: "manual",
+            sources: [],
+            eligibleForAssessment: false,
+            revision: 1,
           }),
           { status: 201 },
         ),
@@ -192,7 +184,7 @@ describe("consents and material/knowledge P0 operations", () => {
       sourceChunkIds: [],
       idempotencyKey: "idem_kp1",
     });
-    expect(kp.knowledgePoint.description).toBe("");
+    expect(kp.description).toBe("");
 
     const patched = await updateKnowledgePoint("kp_manual", {
       revision: 1,

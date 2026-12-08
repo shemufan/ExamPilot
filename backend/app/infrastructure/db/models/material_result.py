@@ -75,6 +75,19 @@ class KnowledgeSourceRow(Base):
         primary_key=True,
         index=True,
     )
+    current: Mapped[bool] = mapped_column(server_default=true())
+
+
+class KnowledgeEditRow(Base):
+    __tablename__ = "knowledge_edits"
+
+    knowledge_point_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("knowledge_points.id", ondelete="CASCADE"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(primary_key=True)
+    edited_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    before: Mapped[JsonDetails] = mapped_column(JSONB)
+    after: Mapped[JsonDetails] = mapped_column(JSONB)
 
 
 class MaterialCheckpointRow(Base):

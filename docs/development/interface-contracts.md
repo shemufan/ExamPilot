@@ -1079,6 +1079,8 @@ Job 执行错误独立于 HTTP：`MODEL_TIMEOUT`、`MODEL_UNAVAILABLE`、`MODEL_
 
 **需求：** UC-02。人工新增，sourceChunkIds 默认 []；chapter 默认“未分类”，description 默认空；included 默认 true。无有效来源不参与自动出题；手动复习可用。
 
+来源必须是本人该课程已发布的有效片段。纳入复习范围的新知识点提升 `inputRevision`。服务端按课程、规范化章节和标题判重。同幂等键和同一请求内容重放原 `201`，同幂等键使用不同内容返回 `409 IDEMPOTENCY_CONFLICT`。不同请求新增同章同名知识点返回 `409 INVALID_STATE`，用户可编辑已有知识点。
+
 **请求**
 
 ```json
@@ -1114,6 +1116,8 @@ Job 执行错误独立于 HTTP：`MODEL_TIMEOUT`、`MODEL_UNAVAILABLE`、`MODEL_
 ### API-23 `PATCH /knowledge-points/{id}`
 
 **需求：** UC-02。可改 title/chapter/description/included/sourceChunkIds（整量替换引用）。保留来源历史及 origin；若人工修正自动提取点，origin 仍为 generated，变更审计另存；变更仅影响后续生成，不覆盖原测验/计划。
+
+`sourceChunkIds` 省略时沿用当前来源，传空数组时移除全部当前引用。替换时每个片段必须属于本人该课程，已发布且有效。移除的引用保留历史，编辑审计保存变更前后的字段与来源 ID。重复提交相同字段和当前修订号时返回当前状态。实际变更提升知识点 `revision`，涉及复习范围内知识点的变更同时提升 `inputRevision` 并返回复核提示。章节或标题变更引发同章同名冲突时返回 `409 INVALID_STATE`。
 
 **请求**
 
@@ -3948,6 +3952,8 @@ Python：`async search_course_chunks(ctx: JobContext, course_id: str, query: str
 **Tool 2: resolveSource**
 
 Python：`async resolve_source(ctx: JobContext, chunk_id: str) -> SourceRef`。LLM tool name `resolveSource`；仅本 Job 输入/已返回证据 ID、所属本人课程且有效；不存在/不授权返回 NOT_FOUND，已失效 INVALID_SOURCE；暂存来源由内部 port 校验，不暴露任意待发布片段。返回真实元数据，模型不可改写。
+
+资料 Worker 提供绑定当前 Job 的只读端口。调用次数按 Job 持久化，返回的证据按执行代次登记。当前资料生成流程将本资料暂存片段作为结构化输入，模型主动调用工具由后续模型适配接入。
 
 ```json
 {

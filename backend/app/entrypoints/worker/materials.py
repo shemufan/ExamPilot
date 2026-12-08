@@ -4,23 +4,14 @@ from dataclasses import dataclass
 
 from sqlalchemy.exc import InterfaceError, OperationalError
 
-from app.application.ports import ModelPort, ToolError
+from app.application.ports import ModelPort, ReadTools
 from app.application.schemas.internal import JobContext, MaterialWorkflowRequest
+from app.application.tool_gateway.materials import MaterialReadTools
 from app.application.workflows.dispatcher import run_workflow
 from app.infrastructure.db.repositories.material_jobs import PostgresMaterialJobs
 from app.infrastructure.db.repositories.material_processing import PostgresMaterialProcessing
 
 logger = logging.getLogger(__name__)
-
-
-class _MaterialReadTools:
-    async def search_course_chunks(
-        self, ctx: JobContext, course_id: str, query: str, top_k: int = 5
-    ):
-        raise ToolError("FORBIDDEN", "资料处理仅可使用已绑定的资料片段。")
-
-    async def resolve_source(self, ctx: JobContext, chunk_id: str):
-        raise ToolError("FORBIDDEN", "资料处理仅可使用已绑定的资料片段。")
 
 
 @dataclass(frozen=True)
@@ -29,7 +20,7 @@ class MaterialWorkflowPorts:
     publication: PostgresMaterialProcessing
     checkpoints: PostgresMaterialProcessing
     model: ModelPort
-    tools: _MaterialReadTools = _MaterialReadTools()
+    tools: ReadTools
     scheduler: None = None
 
 
@@ -44,7 +35,9 @@ async def execute_material_job(
         material_id=ctx.allowed_material_id,
         material_revision=ctx.input_revision,
     )
-    ports = MaterialWorkflowPorts(processing, processing, processing, model)
+    ports = MaterialWorkflowPorts(
+        processing, processing, processing, model, MaterialReadTools(ctx, jobs, processing.embedder)
+    )
     invocation = asyncio.create_task(run_workflow(ctx, request, ports))
 
     async def maintain_lease() -> None:

@@ -20,6 +20,10 @@ from app.application.schemas.api.generated import (
     DeletePreview,
     DeleteResponse,
     JobReceipt,
+    KnowledgeCreateRequest,
+    KnowledgeMutationResponse,
+    KnowledgePatchRequest,
+    KnowledgePoint,
     KnowledgePointList,
     MaterialList,
     MaterialPagesResponse,
@@ -90,6 +94,29 @@ class MaterialService:
         self, token_hash: bytes, course_id: str, included: bool | None
     ) -> KnowledgePointList:
         return await self.repository.list_knowledge_points(token_hash, course_id, included)
+
+    async def create_knowledge_point(
+        self, token_hash: bytes, csrf: str | None, course_id: str, request: KnowledgeCreateRequest
+    ) -> KnowledgePoint:
+        for value in (request.title, request.chapter, request.description, request.idempotency_key):
+            if "\x00" in value:
+                raise ContractError("INVALID_INPUT", "知识点字段包含不支持的字符。")
+        body = request.model_dump(mode="json", by_alias=False, exclude={"idempotency_key"})
+        body["source_chunk_ids"] = sorted(request.source_chunk_ids)
+        canonical = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return await self.repository.create_knowledge_point(
+            token_hash, csrf, course_id, request, sha256(canonical.encode("utf-8")).digest()
+        )
+
+    async def update_knowledge_point(
+        self, token_hash: bytes, csrf: str | None, point_id: str, request: KnowledgePatchRequest
+    ) -> KnowledgeMutationResponse:
+        if any(
+            isinstance(value, str) and "\x00" in value
+            for value in (request.title, request.chapter, request.description)
+        ):
+            raise ContractError("INVALID_INPUT", "知识点字段包含不支持的字符。")
+        return await self.repository.update_knowledge_point(token_hash, csrf, point_id, request)
 
     async def content(self, token_hash: bytes, material_id: str) -> tuple[MaterialFile, Path]:
         file = await self.repository.get_file(token_hash, material_id)
