@@ -22,6 +22,7 @@ from app.infrastructure.db.models.course import CourseRow
 from app.infrastructure.db.models.job import JobRow, JobToolEvidenceRow
 from app.infrastructure.db.models.material import MaterialRow
 from app.infrastructure.db.models.material_result import AiSlotRow, MaterialChunkRow
+from app.infrastructure.db.models.plan import PlanJobRow
 from app.infrastructure.db.models.user import UserRow
 from app.infrastructure.db.repositories.assessment_processing import (
     checked_scope,
@@ -31,6 +32,12 @@ from app.infrastructure.db.repositories.materials import (
     published_chunk_query,
     require_material_consent,
 )
+from app.infrastructure.db.repositories.plan_data import (
+    PLAN_BUDGET_MICROS,
+    PLAN_JOB_KINDS,
+    active_version,
+    require_plan_consent,
+)
 
 MATERIAL_BUDGET_MICROS = 1_000_000
 _LEASE = timedelta(seconds=60)
@@ -38,12 +45,14 @@ _ATTEMPT_LIMIT = 3
 _MAX_AUTO_RETRY_DELAY = 30
 
 
-def job_budget(assessment: AssessmentJobRow | None) -> int:
+def job_budget(assessment: AssessmentJobRow | None, kind: str = "material_processing") -> int:
+    if kind in PLAN_JOB_KINDS:
+        return PLAN_BUDGET_MICROS
     return 50_000 * assessment.question_count if assessment is not None else MATERIAL_BUDGET_MICROS
 
 
 def has_retry_capacity(job: JobRow, assessment: AssessmentJobRow | None = None) -> bool:
-    return job.attempt < _ATTEMPT_LIMIT and job.spent_micros < job_budget(assessment)
+    return job.attempt < _ATTEMPT_LIMIT and job.spent_micros < job_budget(assessment, job.kind)
 
 
 def job_cancelled_error(request_id: str) -> JsonDetails:
@@ -124,6 +133,8 @@ class PostgresMaterialJobs:
 
             if job.kind == "assessment_generation":
                 return await self._claim_assessment(database, job, slot, owner)
+            if job.kind in PLAN_JOB_KINDS:
+                return await self._claim_plan(database, job, slot, owner)
 
             material = await database.get(MaterialRow, job.material_id, with_for_update=True)
             if material is None or material.deleted_at is not None or job.cancel_requested:
@@ -213,6 +224,48 @@ class PostgresMaterialJobs:
             select(AiSlotRow).where(AiSlotRow.job_id == job_id).with_for_update()
         )
 
+    async def _claim_plan(
+        self,
+        database: AsyncSession,
+        job: JobRow,
+        slot: AiSlotRow,
+        owner: str,
+    ) -> JobContext | None:
+        detail = await database.get(PlanJobRow, job.id)
+        user = await database.get(UserRow, detail.user_id) if detail else None
+        if job.cancel_requested:
+            job.status = "cancelled"
+            job.error = job_cancelled_error(job.id)
+            _finish_job(job, slot)
+            return None
+        if (
+            user is None
+            or detail.input_revision != user.input_revision
+            or not has_retry_capacity(job)
+        ):
+            job.status = "failed"
+            job.error = {"code": "INPUT_CHANGED", "message": "规划输入已变化或任务已用尽执行额度。"}
+            _finish_job(job, slot)
+            return None
+        now = await database.scalar(select(func.clock_timestamp()))
+        _start_job(job, slot, now, owner)
+        return JobContext(
+            job_id=job.id,
+            user_id=user.id,
+            kind=job.kind,
+            allowed_course_ids=detail.course_ids,
+            allowed_material_id=None,
+            consent_id=job.consent_id,
+            input_revision=detail.input_revision,
+            generation=job.generation,
+            attempt=job.attempt,
+            lease_owner=owner,
+            schema_version="1.0",
+            budget_micros=PLAN_BUDGET_MICROS,
+            spent_micros=job.spent_micros,
+            cancel_requested=False,
+        )
+
     @staticmethod
     def _owns_job(job: JobRow | None, ctx: JobContext, now: datetime) -> bool:
         return (
@@ -285,7 +338,42 @@ class PostgresMaterialJobs:
         await require_assessment_consent(database, ctx.user_id, course.id, job.consent_id, now)
         return job, detail, course
 
+    async def lock_plan_input(
+        self,
+        database: AsyncSession,
+        ctx: JobContext,
+    ) -> tuple[JobRow, PlanJobRow, datetime]:
+        job = await database.get(JobRow, ctx.job_id, with_for_update=True)
+        now = await database.scalar(select(func.clock_timestamp()))
+        if (
+            not self._owns_job(job, ctx, now)
+            or job.kind != ctx.kind
+            or job.kind not in PLAN_JOB_KINDS
+        ):
+            raise ContractError("INPUT_CHANGED", "规划任务租约或执行代次已变化。")
+        if job.cancel_requested:
+            raise ContractError("JOB_CANCELLED", "规划任务已取消。")
+        detail = await database.get(PlanJobRow, job.id)
+        user = await database.get(UserRow, ctx.user_id)
+        if (
+            detail is None
+            or user is None
+            or detail.user_id != ctx.user_id
+            or user.input_revision != ctx.input_revision
+            or detail.input_revision != ctx.input_revision
+            or detail.course_ids != ctx.allowed_course_ids
+            or job.consent_id != ctx.consent_id
+        ):
+            raise ContractError("INPUT_CHANGED", "规划任务的课程、修订或授权已变化。")
+        current = await active_version(database, ctx.user_id)
+        if detail.base_version_id != (current.id if current else None):
+            raise ContractError("INPUT_CHANGED", "规划任务的当前计划版本已变化。")
+        await require_plan_consent(database, ctx.user_id, detail.course_ids, job.consent_id, now)
+        return job, detail, now
+
     async def _tool_scope(self, database: AsyncSession, ctx: JobContext) -> tuple[JobRow, str]:
+        if ctx.kind in PLAN_JOB_KINDS:
+            raise ContractError("FORBIDDEN", "规划授权仅包含规划摘要数据。")
         if ctx.kind == "assessment_generation":
             job, _, course = await self.lock_assessment_input(database, ctx)
             return job, course.id
@@ -299,9 +387,11 @@ class PostgresMaterialJobs:
             if ctx.kind == "assessment_generation":
                 job, detail, course = await self.lock_assessment_input(database, ctx)
                 await checked_scope(database, course, detail)
+            elif ctx.kind in PLAN_JOB_KINDS:
+                job, _, _ = await self.lock_plan_input(database, ctx)
             else:
                 job, _, _ = await self.lock_input(database, ctx)
-            if job.spent_micros + micros > job_budget(detail):
+            if job.spent_micros + micros > job_budget(detail, job.kind):
                 raise ContractError("BUDGET_EXCEEDED", "超过本次任务预算。")
             job.spent_micros += micros
 
@@ -437,7 +527,8 @@ class PostgresMaterialJobs:
             deleted = (
                 course is None or course.deleted_at is not None
                 if job.kind == "assessment_generation"
-                else material is None or material.deleted_at is not None
+                else job.kind == "material_processing"
+                and (material is None or material.deleted_at is not None)
             )
             job.error = error.model_dump(mode="json")
             if outcome.status == "cancelled" or job.cancel_requested or deleted:

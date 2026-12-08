@@ -26,7 +26,8 @@ class JobRow(Base):
         CheckConstraint("tool_calls BETWEEN 0 AND 30", name="ck_jobs_tool_calls"),
         CheckConstraint(
             "(kind = 'material_processing' AND material_id IS NOT NULL "
-            "AND material_revision IS NOT NULL) OR (kind = 'assessment_generation' "
+            "AND material_revision IS NOT NULL) OR "
+            "(kind IN ('assessment_generation', 'plan_generation', 'replan') "
             "AND material_id IS NULL AND material_revision IS NULL)",
             name="ck_jobs_kind_input",
         ),

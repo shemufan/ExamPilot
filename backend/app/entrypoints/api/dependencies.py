@@ -24,6 +24,7 @@ from app.application.services.health import HealthService
 from app.application.services.jobs import JobService
 from app.application.services.materials_knowledge.materials import MaterialService
 from app.application.services.model_consents import ModelConsentService
+from app.application.services.plans_execution.plans import PlanService
 from app.domain.contract_types import IdempotencyKey
 from app.domain.delete_previews import DELETE_PREVIEW_MAX_TOKEN_LENGTH
 from app.domain.sessions import hash_session_token, is_session_token
@@ -116,6 +117,10 @@ def get_job_service(request: Request) -> JobService:
 
 def get_assessment_service(request: Request) -> AssessmentService:
     return request.app.state.runtime.assessments
+
+
+def get_plan_service(request: Request) -> PlanService:
+    return request.app.state.runtime.plans
 
 
 def session_cookie_secure(request: Request) -> bool:

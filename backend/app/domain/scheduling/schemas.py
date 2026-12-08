@@ -1,3 +1,4 @@
+from datetime import UTC
 from datetime import date as CalendarDate
 from graphlib import CycleError, TopologicalSorter
 from typing import Annotated, Literal, Self
@@ -29,7 +30,7 @@ class TimeWindow(StrictDTO):
 
     @model_validator(mode="after")
     def ordered_window(self) -> Self:
-        if self.start_at >= self.end_at:
+        if self.start_at.astimezone(UTC) >= self.end_at.astimezone(UTC):
             raise ValueError("A time window must have start_at < end_at")
         return self
 
@@ -130,19 +131,24 @@ class ScheduleInput(StrictDTO):
                 raise ValueError("Task refers to an unknown course")
             if not set(task.dependency_task_keys) <= known_keys:
                 raise ValueError("Task refers to an unknown dependency")
-            if task.required and any(
-                key in tasks_by_key and tasks_by_key[key].kind == "optional_diagnostic"
-                for key in task.dependency_task_keys
-            ):
-                raise ValueError("Required work cannot depend on an optional diagnostic")
         try:
-            tuple(
+            order = tuple(
                 TopologicalSorter(
                     {task.task_key: task.dependency_task_keys for task in self.tasks}
                 ).static_order()
             )
         except CycleError:
             raise ValueError("DEPENDENCY_CYCLE") from None
+        diagnostic_path: set[str] = set()
+        for key in order:
+            task = tasks_by_key.get(key)
+            if task is None:
+                continue
+            has_optional_diagnostic = bool(diagnostic_path.intersection(task.dependency_task_keys))
+            if task.required and has_optional_diagnostic:
+                raise ValueError("Required work cannot depend on an optional diagnostic")
+            if task.kind == "optional_diagnostic" or has_optional_diagnostic:
+                diagnostic_path.add(key)
         return self
 
 
