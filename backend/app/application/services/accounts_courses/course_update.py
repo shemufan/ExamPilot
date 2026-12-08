@@ -5,6 +5,8 @@ from app.application.ports.courses import CourseUpdateRepository
 from app.application.schemas.api.generated import (
     CourseMutationResponse,
     CoursePatchRequest,
+    DiagnosticDecisionRequest,
+    DiagnosticDecisionResponse,
     PlanImpact,
 )
 
@@ -12,6 +14,17 @@ from app.application.schemas.api.generated import (
 class CourseUpdateService:
     def __init__(self, courses: CourseUpdateRepository) -> None:
         self.courses = courses
+
+    async def update_diagnostic_decision(
+        self,
+        token_hash: bytes,
+        csrf_token: str | None,
+        course_id: str,
+        payload: DiagnosticDecisionRequest,
+    ) -> DiagnosticDecisionResponse:
+        return await self.courses.update_diagnostic_decision(
+            token_hash, csrf_token, course_id, payload
+        )
 
     async def update(
         self, token_hash: bytes, csrf_token: str | None, course_id: str, payload: CoursePatchRequest

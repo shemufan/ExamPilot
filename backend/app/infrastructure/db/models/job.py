@@ -14,7 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.domain.contract_types import JobStatus, JsonDetails
+from app.domain.contract_types import JobKind, JobStatus, JsonDetails
 from app.infrastructure.db.session import Base
 
 
@@ -24,13 +24,20 @@ class JobRow(Base):
         UniqueConstraint("material_id", "material_revision", name="uq_jobs_material_revision"),
         Index("ix_jobs_queue", "status", "available_at", "id"),
         CheckConstraint("tool_calls BETWEEN 0 AND 30", name="ck_jobs_tool_calls"),
+        CheckConstraint(
+            "(kind = 'material_processing' AND material_id IS NOT NULL "
+            "AND material_revision IS NOT NULL) OR (kind = 'assessment_generation' "
+            "AND material_id IS NULL AND material_revision IS NULL)",
+            name="ck_jobs_kind_input",
+        ),
     )
 
     id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
-    material_id: Mapped[str] = mapped_column(
+    kind: Mapped[JobKind] = mapped_column(String(24), server_default="material_processing")
+    material_id: Mapped[str | None] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("materials.id", ondelete="CASCADE")
     )
-    material_revision: Mapped[int]
+    material_revision: Mapped[int | None]
     consent_id: Mapped[str] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("model_consents.id", ondelete="CASCADE")
     )

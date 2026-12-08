@@ -1,7 +1,8 @@
 import json
+from dataclasses import replace
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, delete, func, select, update
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -12,18 +13,29 @@ from app.application.schemas.api.generated import (
     CourseCreateRequest,
     CoursePatchRequest,
     DeleteResponse,
+    DiagnosticDecisionRequest,
+    DiagnosticDecisionResponse,
     PlanImpact,
 )
 from app.domain.delete_previews import DeletePreviewSigner
+from app.infrastructure.db.models.assessment import (
+    AssessmentJobRow,
+    AssessmentRow,
+    MasteryRow,
+    SubmissionRow,
+)
 from app.infrastructure.db.models.course import CourseRow
 from app.infrastructure.db.models.idempotency import IdempotencyRow
+from app.infrastructure.db.models.job import JobRow
 from app.infrastructure.db.models.material import MaterialRow
+from app.infrastructure.db.models.material_result import KnowledgePointRow, MaterialCheckpointRow
 from app.infrastructure.db.repositories.account_sessions import (
     check_csrf,
     lock_account_for_session,
     lock_active_session,
     refresh_idle_expiration,
 )
+from app.infrastructure.db.repositories.material_jobs import job_cancelled_error
 from app.infrastructure.db.repositories.materials import (
     invalidate_materials,
     material_delete_impact,
@@ -51,6 +63,15 @@ def _active_course_for_user(user_id: str, course_id: str) -> Select[tuple[Course
     return query.where(CourseRow.deleted_at.is_(None)) if query is not None else None
 
 
+def _require_course_revision(course: CourseRow, revision: int) -> None:
+    if course.revision != revision:
+        raise ContractError(
+            "VERSION_CONFLICT",
+            "课程已更新，请刷新后重试。",
+            details={"expectedRevision": revision, "currentRevision": course.revision},
+        )
+
+
 async def _delete_snapshot(database: AsyncSession, row: CourseRow) -> CourseDeletePreviewSnapshot:
     ids = (
         await database.scalars(
@@ -62,7 +83,20 @@ async def _delete_snapshot(database: AsyncSession, row: CourseRow) -> CourseDele
         )
     ).all()
     impact = await material_delete_impact(database, ids)
-    return CourseDeletePreviewSnapshot(row.user_id, row.id, row.revision, impact)
+    assessment_ids = tuple(
+        await database.scalars(select(AssessmentRow.id).where(AssessmentRow.course_id == row.id))
+    )
+    submission_ids = tuple(
+        await database.scalars(
+            select(SubmissionRow.id).where(SubmissionRow.assessment_id.in_(assessment_ids))
+        )
+    )
+    return CourseDeletePreviewSnapshot(
+        row.user_id,
+        row.id,
+        row.revision,
+        replace(impact, assessment_ids=assessment_ids, submission_ids=submission_ids),
+    )
 
 
 class PostgresCourseRepository:
@@ -178,6 +212,42 @@ class PostgresCourseRepository:
                         },
                     )
                 await invalidate_materials(database, snapshot.impact.material_ids, now)
+                job_ids = select(AssessmentJobRow.job_id).where(
+                    AssessmentJobRow.course_id == row.id
+                )
+                await database.execute(
+                    update(JobRow)
+                    .where(JobRow.id.in_(job_ids), JobRow.status == "pending")
+                    .values(
+                        cancel_requested=True,
+                        status="cancelled",
+                        error=job_cancelled_error(row.id),
+                    )
+                )
+                await database.execute(
+                    update(JobRow)
+                    .where(JobRow.id.in_(job_ids), JobRow.status == "running")
+                    .values(cancel_requested=True)
+                )
+                await database.execute(
+                    delete(MaterialCheckpointRow).where(MaterialCheckpointRow.job_id.in_(job_ids))
+                )
+                await database.execute(
+                    delete(AssessmentRow).where(AssessmentRow.course_id == row.id)
+                )
+                for assessment_id in snapshot.impact.assessment_ids:
+                    await database.execute(
+                        delete(IdempotencyRow).where(
+                            IdempotencyRow.user_id == user.id,
+                            IdempotencyRow.path.startswith(f"/api/assessments/{assessment_id}/"),
+                        )
+                    )
+                point_ids = select(KnowledgePointRow.id).where(
+                    KnowledgePointRow.course_id == row.id
+                )
+                await database.execute(
+                    delete(MasteryRow).where(MasteryRow.knowledge_point_id.in_(point_ids))
+                )
 
                 row.deleted_at = now
                 row.revision += 1
@@ -208,6 +278,35 @@ class PostgresCourseRepository:
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 
+    async def update_diagnostic_decision(
+        self,
+        token_hash: bytes,
+        csrf_token: str | None,
+        course_id: str,
+        payload: DiagnosticDecisionRequest,
+    ) -> DiagnosticDecisionResponse:
+        try:
+            async with self.sessions.begin() as database:
+                user = await lock_account_for_session(database, token_hash)
+                session, now = await lock_active_session(database, token_hash)
+                check_csrf(session, csrf_token)
+                query = _active_course_for_user(user.id, course_id)
+                row = await database.scalar(query.with_for_update()) if query is not None else None
+                if row is None:
+                    raise ContractError("NOT_FOUND", "课程不存在。")
+                _require_course_revision(row, payload.revision)
+                if row.diagnostic_decision != payload.decision:
+                    row.diagnostic_decision = payload.decision
+                    row.revision += 1
+                refresh_idle_expiration(session, now)
+                return DiagnosticDecisionResponse(
+                    course_id=row.id,
+                    diagnostic_decision=row.diagnostic_decision,
+                    revision=row.revision,
+                )
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
     async def update_course(
         self,
         token_hash: bytes,
@@ -230,15 +329,7 @@ class PostgresCourseRepository:
                 row = await database.scalar(query.with_for_update()) if query is not None else None
                 if row is None:
                     raise ContractError("NOT_FOUND", "课程不存在。")
-                if row.revision != payload.revision:
-                    raise ContractError(
-                        "VERSION_CONFLICT",
-                        "课程已更新，请刷新后重试。",
-                        details={
-                            "expectedRevision": payload.revision,
-                            "currentRevision": row.revision,
-                        },
-                    )
+                _require_course_revision(row, payload.revision)
                 if "included_knowledge_point_ids" in payload.model_fields_set:
                     raise ContractError(
                         "SERVICE_UNAVAILABLE",

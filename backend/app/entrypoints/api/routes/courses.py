@@ -13,6 +13,8 @@ from app.application.schemas.api.generated import (
     CoursePatchRequest,
     DeletePreview,
     DeleteResponse,
+    DiagnosticDecisionRequest,
+    DiagnosticDecisionResponse,
     ErrorResponse,
 )
 from app.application.services.accounts_courses.course_creation import CourseCreationService
@@ -133,6 +135,29 @@ async def update_course(
     service: Annotated[CourseUpdateService, Depends(get_course_update_service)],
 ) -> CourseMutationResponse:
     result = await service.update(account_session.token_hash, csrf_token, course_id, payload)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.put(
+    "/courses/{courseId}/diagnostic-decision",
+    operation_id="api26",
+    response_model=DiagnosticDecisionResponse,
+    dependencies=[Depends(require_same_origin_json)],
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 409, 422, 500, 503)},
+    openapi_extra=SESSION_WRITE_HEADERS,
+)
+async def update_diagnostic_decision(
+    course_id: Annotated[Identifier, Path(alias="courseId")],
+    payload: DiagnosticDecisionRequest,
+    response: Response,
+    account_session: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    csrf_token: Annotated[str | None, Depends(get_csrf_header)],
+    service: Annotated[CourseUpdateService, Depends(get_course_update_service)],
+) -> DiagnosticDecisionResponse:
+    result = await service.update_diagnostic_decision(
+        account_session.token_hash, csrf_token, course_id, payload
+    )
     response.headers["Cache-Control"] = "no-store"
     return result
 

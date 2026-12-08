@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from sqlalchemy.exc import InterfaceError, OperationalError
 
 from app.application.ports import ModelPort, ReadTools
-from app.application.schemas.internal import JobContext, MaterialWorkflowRequest
+from app.application.ports.contracts import WorkflowPorts
+from app.application.schemas.internal import JobContext, MaterialWorkflowRequest, WorkflowRequest
 from app.application.tool_gateway.materials import MaterialReadTools
 from app.application.workflows.dispatcher import run_workflow
 from app.infrastructure.db.repositories.material_jobs import PostgresMaterialJobs
@@ -38,6 +39,15 @@ async def execute_material_job(
     ports = MaterialWorkflowPorts(
         processing, processing, processing, model, MaterialReadTools(ctx, jobs, processing.embedder)
     )
+    await execute_workflow_job(jobs, ctx, request, ports)
+
+
+async def execute_workflow_job(
+    jobs: PostgresMaterialJobs,
+    ctx: JobContext,
+    request: WorkflowRequest,
+    ports: WorkflowPorts,
+) -> None:
     invocation = asyncio.create_task(run_workflow(ctx, request, ports))
 
     async def maintain_lease() -> None:
@@ -55,7 +65,7 @@ async def execute_material_job(
         if result.status != "succeeded":
             await jobs.finish_failed(ctx, result)
     except asyncio.CancelledError:
-        logger.info("material_job_stopped job_id=%s generation=%s", ctx.job_id, ctx.generation)
+        logger.info("job_stopped job_id=%s generation=%s", ctx.job_id, ctx.generation)
         raise
     finally:
         heartbeat.cancel()

@@ -19,6 +19,7 @@ from app.application.services.accounts_courses.course_listing import CourseListi
 from app.application.services.accounts_courses.course_update import CourseUpdateService
 from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
+from app.application.services.assessments_mastery.assessments import AssessmentService
 from app.application.services.health import HealthService
 from app.application.services.jobs import JobService
 from app.application.services.materials_knowledge.materials import MaterialService
@@ -111,6 +112,10 @@ def get_material_service(request: Request) -> MaterialService:
 
 def get_job_service(request: Request) -> JobService:
     return request.app.state.runtime.jobs
+
+
+def get_assessment_service(request: Request) -> AssessmentService:
+    return request.app.state.runtime.assessments
 
 
 def session_cookie_secure(request: Request) -> bool:

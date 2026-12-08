@@ -17,11 +17,16 @@ from app.application.schemas.internal import (
 )
 from app.application.tool_gateway.materials import MATERIAL_TOOL_LIMIT
 from app.domain.contract_types import JsonDetails
+from app.infrastructure.db.models.assessment import AssessmentJobRow
 from app.infrastructure.db.models.course import CourseRow
 from app.infrastructure.db.models.job import JobRow, JobToolEvidenceRow
 from app.infrastructure.db.models.material import MaterialRow
 from app.infrastructure.db.models.material_result import AiSlotRow, MaterialChunkRow
 from app.infrastructure.db.models.user import UserRow
+from app.infrastructure.db.repositories.assessment_processing import (
+    checked_scope,
+    require_assessment_consent,
+)
 from app.infrastructure.db.repositories.materials import (
     published_chunk_query,
     require_material_consent,
@@ -33,8 +38,12 @@ _ATTEMPT_LIMIT = 3
 _MAX_AUTO_RETRY_DELAY = 30
 
 
-def has_retry_capacity(job: JobRow) -> bool:
-    return job.attempt < _ATTEMPT_LIMIT and job.spent_micros < MATERIAL_BUDGET_MICROS
+def job_budget(assessment: AssessmentJobRow | None) -> int:
+    return 50_000 * assessment.question_count if assessment is not None else MATERIAL_BUDGET_MICROS
+
+
+def has_retry_capacity(job: JobRow, assessment: AssessmentJobRow | None = None) -> bool:
+    return job.attempt < _ATTEMPT_LIMIT and job.spent_micros < job_budget(assessment)
 
 
 def job_cancelled_error(request_id: str) -> JsonDetails:
@@ -56,6 +65,20 @@ def _finish_job(job: JobRow, slot: AiSlotRow) -> None:
     job.lease_owner = None
     job.lease_expires_at = None
     _release(slot)
+
+
+def _start_job(job: JobRow, slot: AiSlotRow, now: datetime, owner: str) -> None:
+    if job.attempt:
+        job.generation += 1
+    else:
+        job.generation = max(1, job.generation)
+    job.attempt += 1
+    job.status = "running"
+    job.error = None
+    job.lease_owner = owner
+    job.lease_expires_at = now + _LEASE
+    slot.job_id = job.id
+    slot.lease_expires_at = job.lease_expires_at
 
 
 class PostgresMaterialJobs:
@@ -99,6 +122,9 @@ class PostgresMaterialJobs:
             if job is None:
                 return None
 
+            if job.kind == "assessment_generation":
+                return await self._claim_assessment(database, job, slot, owner)
+
             material = await database.get(MaterialRow, job.material_id, with_for_update=True)
             if material is None or material.deleted_at is not None or job.cancel_requested:
                 job.status = "cancelled"
@@ -120,15 +146,7 @@ class PostgresMaterialJobs:
                 return None
 
             now = await database.scalar(select(func.clock_timestamp()))
-            if job.attempt:
-                job.generation += 1
-            job.attempt += 1
-            job.status = "running"
-            job.error = None
-            job.lease_owner = owner
-            job.lease_expires_at = now + _LEASE
-            slot.job_id = job.id
-            slot.lease_expires_at = job.lease_expires_at
+            _start_job(job, slot, now, owner)
             material.status = "processing"
             return JobContext(
                 job_id=job.id,
@@ -146,6 +164,49 @@ class PostgresMaterialJobs:
                 spent_micros=job.spent_micros,
                 cancel_requested=False,
             )
+
+    async def _claim_assessment(
+        self,
+        database: AsyncSession,
+        job: JobRow,
+        slot: AiSlotRow,
+        owner: str,
+    ) -> JobContext | None:
+        detail = await database.get(AssessmentJobRow, job.id)
+        course = await database.get(CourseRow, detail.course_id) if detail is not None else None
+        if (
+            detail is None
+            or course is None
+            or course.deleted_at is not None
+            or job.cancel_requested
+        ):
+            job.status = "cancelled"
+            job.error = job_cancelled_error(job.id)
+            _finish_job(job, slot)
+            return None
+        if detail.course_revision != course.revision or job.attempt >= _ATTEMPT_LIMIT:
+            job.status = "failed"
+            job.error = {"code": "INPUT_CHANGED", "message": "出题输入已变化或执行次数已用完。"}
+            _finish_job(job, slot)
+            return None
+        now = await database.scalar(select(func.clock_timestamp()))
+        _start_job(job, slot, now, owner)
+        return JobContext(
+            job_id=job.id,
+            user_id=course.user_id,
+            kind="assessment_generation",
+            allowed_course_ids=[course.id],
+            allowed_material_id=None,
+            consent_id=job.consent_id,
+            input_revision=detail.course_revision,
+            generation=job.generation,
+            attempt=job.attempt,
+            lease_owner=owner,
+            schema_version="1.0",
+            budget_micros=job_budget(detail),
+            spent_micros=job.spent_micros,
+            cancel_requested=False,
+        )
 
     async def _slot(self, database: AsyncSession, job_id: str) -> AiSlotRow | None:
         return await database.scalar(
@@ -200,18 +261,54 @@ class PostgresMaterialJobs:
         )
         return job, material, now
 
+    async def lock_assessment_input(
+        self,
+        database: AsyncSession,
+        ctx: JobContext,
+    ) -> tuple[JobRow, AssessmentJobRow, CourseRow]:
+        job = await database.get(JobRow, ctx.job_id, with_for_update=True)
+        now = await database.scalar(select(func.clock_timestamp()))
+        if not self._owns_job(job, ctx, now) or job.kind != "assessment_generation":
+            raise ContractError("INPUT_CHANGED", "出题任务租约或执行代次已变化。")
+        detail = await database.get(AssessmentJobRow, ctx.job_id)
+        course = await database.get(CourseRow, detail.course_id) if detail is not None else None
+        if job.cancel_requested or course is None or course.deleted_at is not None:
+            raise ContractError("JOB_CANCELLED", "出题任务已取消或课程已删除。")
+        if (
+            course.user_id != ctx.user_id
+            or [course.id] != ctx.allowed_course_ids
+            or course.revision != detail.course_revision
+            or ctx.input_revision != course.revision
+            or job.consent_id != ctx.consent_id
+        ):
+            raise ContractError("INPUT_CHANGED", "出题任务的课程、输入或授权已变化。")
+        await require_assessment_consent(database, ctx.user_id, course.id, job.consent_id, now)
+        return job, detail, course
+
+    async def _tool_scope(self, database: AsyncSession, ctx: JobContext) -> tuple[JobRow, str]:
+        if ctx.kind == "assessment_generation":
+            job, _, course = await self.lock_assessment_input(database, ctx)
+            return job, course.id
+        job, material, _ = await self.lock_input(database, ctx)
+        return job, material.course_id
+
     async def reserve(self, ctx: JobContext, micros: int) -> None:
         async with self.sessions.begin() as database:
             await database.get(UserRow, ctx.user_id, with_for_update=True)
-            job, _, _ = await self.lock_input(database, ctx)
-            if job.spent_micros + micros > MATERIAL_BUDGET_MICROS:
-                raise ContractError("BUDGET_EXCEEDED", "超过本次资料处理预算。")
+            detail = None
+            if ctx.kind == "assessment_generation":
+                job, detail, course = await self.lock_assessment_input(database, ctx)
+                await checked_scope(database, course, detail)
+            else:
+                job, _, _ = await self.lock_input(database, ctx)
+            if job.spent_micros + micros > job_budget(detail):
+                raise ContractError("BUDGET_EXCEEDED", "超过本次任务预算。")
             job.spent_micros += micros
 
     async def take_tool_call(self, ctx: JobContext) -> None:
         try:
             async with self.sessions.begin() as database:
-                job, _, _ = await self.lock_input(database, ctx)
+                job, _ = await self._tool_scope(database, ctx)
                 if job.tool_calls >= MATERIAL_TOOL_LIMIT:
                     raise ContractError("LIMIT_EXCEEDED", "本次任务已达到 30 次只读工具调用上限。")
                 job.tool_calls += 1
@@ -223,8 +320,8 @@ class PostgresMaterialJobs:
     ) -> SearchResult:
         try:
             async with self.sessions.begin() as database:
-                _, material, _ = await self.lock_input(database, ctx)
-                if course_id != material.course_id:
+                _, allowed_course_id = await self._tool_scope(database, ctx)
+                if course_id != allowed_course_id:
                     raise ContractError("FORBIDDEN", "课程超出本次任务的授权范围。")
                 score = (1 - MaterialChunkRow.embedding.cosine_distance(vector)).label("score")
                 hits = (
@@ -274,7 +371,7 @@ class PostgresMaterialJobs:
             raise ContractError("NOT_FOUND", "来源不存在。")
         try:
             async with self.sessions.begin() as database:
-                _, material, _ = await self.lock_input(database, ctx)
+                _, course_id = await self._tool_scope(database, ctx)
                 row = (
                     await database.execute(
                         select(
@@ -293,7 +390,7 @@ class PostgresMaterialJobs:
                             JobToolEvidenceRow.generation == ctx.generation,
                             JobToolEvidenceRow.chunk_id == chunk_id,
                             MaterialRow.user_id == ctx.user_id,
-                            MaterialRow.course_id == material.course_id,
+                            MaterialRow.course_id == course_id,
                         )
                     )
                 ).one_or_none()
@@ -327,17 +424,26 @@ class PostgresMaterialJobs:
             now = await database.scalar(select(func.clock_timestamp()))
             if slot is None or not self._owns_job(job, ctx, now):
                 return
-            material = await database.get(MaterialRow, job.material_id, with_for_update=True)
+            material = (
+                await database.get(MaterialRow, job.material_id, with_for_update=True)
+                if job.material_id is not None
+                else None
+            )
             error = outcome.error
+            detail = None
+            if job.kind == "assessment_generation":
+                detail = await database.get(AssessmentJobRow, job.id)
+            course = await database.get(CourseRow, detail.course_id) if detail is not None else None
+            deleted = (
+                course is None or course.deleted_at is not None
+                if job.kind == "assessment_generation"
+                else material is None or material.deleted_at is not None
+            )
             job.error = error.model_dump(mode="json")
-            if (
-                outcome.status == "cancelled"
-                or job.cancel_requested
-                or material.deleted_at is not None
-            ):
+            if outcome.status == "cancelled" or job.cancel_requested or deleted:
                 job.status = "cancelled"
                 job.error = {**job_cancelled_error(job.id), "stage": error.stage}
-            elif error.retryable and has_retry_capacity(job):
+            elif error.retryable and has_retry_capacity(job, detail):
                 delay = max(
                     2 if job.attempt == 1 else 5,
                     error.details.get("retry_after_seconds", 0),
@@ -346,7 +452,11 @@ class PostgresMaterialJobs:
                 job.available_at = now + timedelta(seconds=delay)
             else:
                 job.status = "failed"
-            if material.deleted_at is None and material.revision == job.material_revision:
+            if (
+                material is not None
+                and material.deleted_at is None
+                and material.revision == job.material_revision
+            ):
                 material.status = "pending" if job.status == "pending" else "failed"
             _finish_job(job, slot)
 

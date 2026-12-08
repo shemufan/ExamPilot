@@ -7,6 +7,8 @@ from app.application.schemas.api.generated import (
     CoursePatchRequest,
     DeleteCounts,
     DeleteResponse,
+    DiagnosticDecisionRequest,
+    DiagnosticDecisionResponse,
 )
 from app.domain.delete_previews import DeleteImpact
 
@@ -65,6 +67,14 @@ class CourseDeleteRepository(Protocol):
 
 
 class CourseUpdateRepository(Protocol):
+    async def update_diagnostic_decision(
+        self,
+        token_hash: bytes,
+        csrf_token: str | None,
+        course_id: str,
+        payload: DiagnosticDecisionRequest,
+    ) -> DiagnosticDecisionResponse: ...
+
     async def update_course(
         self,
         token_hash: bytes,
