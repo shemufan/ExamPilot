@@ -17,6 +17,7 @@ from app.application.services.accounts_courses.course_update import CourseUpdate
 from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.health import HealthService
+from app.application.services.jobs import JobService
 from app.application.services.materials_knowledge.materials import MaterialService
 from app.application.services.model_consents import ModelConsentService
 from app.config import Settings
@@ -24,6 +25,7 @@ from app.domain.delete_previews import DELETE_PREVIEW_KEY_BYTES, DeletePreviewSi
 from app.infrastructure.db.repositories.account_sessions import PostgresAccountSessionRepository
 from app.infrastructure.db.repositories.availability import PostgresAvailabilityRepository
 from app.infrastructure.db.repositories.courses import PostgresCourseRepository
+from app.infrastructure.db.repositories.jobs import PostgresJobs
 from app.infrastructure.db.repositories.materials import PostgresMaterials
 from app.infrastructure.db.repositories.model_consents import PostgresModelConsentRepository
 from app.infrastructure.db.repositories.sessions import PostgresSessionRepository
@@ -56,6 +58,7 @@ class Runtime:
     course_update: CourseUpdateService
     model_consents: ModelConsentService
     materials: MaterialService
+    jobs: JobService
     material_repository: PostgresMaterials
 
     async def close(self) -> None:
@@ -98,5 +101,6 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
         course_update=CourseUpdateService(courses),
         model_consents=ModelConsentService(PostgresModelConsentRepository(sessions)),
         materials=MaterialService(material_repository, files, delete_preview_signer),
+        jobs=JobService(PostgresJobs(sessions)),
         material_repository=material_repository,
     )

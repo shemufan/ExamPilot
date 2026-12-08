@@ -1934,7 +1934,7 @@
       "x-api-id": "API-35"
       "x-requirements": "公共 Job"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -1965,7 +1965,7 @@
             "$ref": "#/components/schemas/Identifier"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回本人任务的分页结果和筛选后的总数。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -1997,7 +1997,7 @@
       "x-api-id": "API-36"
       "x-requirements": "公共 Job"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -2012,7 +2012,7 @@
             "$ref": "#/components/schemas/Identifier"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回本人任务的当前状态及对应结果或执行错误。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -2044,7 +2044,7 @@
       "x-api-id": "API-37"
       "x-requirements": "UC-01/03/04/05 支撑"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -2064,7 +2064,7 @@
           "$ref": "#/components/parameters/CsrfToken"
       "responses":
         "202":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "同一任务已重新排队。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -2104,7 +2104,7 @@
       "x-api-id": "API-38"
       "x-requirements": "UC-01/03/04/05 支撑"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -2124,7 +2124,7 @@
           "$ref": "#/components/parameters/CsrfToken"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回取消后的任务状态或带有取消标记的运行中任务。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"

@@ -3800,7 +3800,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回本人任务的分页结果和筛选后的总数。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -3831,7 +3831,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回本人任务的当前状态及对应结果或执行错误。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -3871,7 +3871,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 同一任务已重新排队。 */
       202: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -3912,7 +3912,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回取消后的任务状态或带有取消标记的运行中任务。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];

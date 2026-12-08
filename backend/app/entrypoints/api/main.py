@@ -12,6 +12,7 @@ from app.entrypoints.api.routes import (
     availability,
     courses,
     health,
+    jobs,
     materials,
     model_consents,
     sessions,
@@ -40,7 +41,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="ExamPilot Engineering API",
         version="0.1.0",
-        description="Health probes, accounts, courses, availability, model consents and materials.",
+        description="Health, accounts, courses, availability, model consents, materials and jobs.",
         lifespan=lifespan,
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
@@ -78,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(availability.router)
     app.include_router(model_consents.router)
     app.include_router(materials.router)
+    app.include_router(jobs.router)
     return app
 
 
