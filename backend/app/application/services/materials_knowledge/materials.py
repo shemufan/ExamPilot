@@ -4,11 +4,14 @@ from datetime import UTC
 from hashlib import sha256
 from pathlib import Path
 
+from anyio.to_thread import run_sync
+
 from app.application.errors import ContractError
 from app.application.ports.materials import (
     MAX_UPLOAD_FILES,
     MaterialFile,
     MaterialFileStore,
+    MaterialQueryEmbedding,
     MaterialRepository,
     StagedPdf,
     UploadedPdf,
@@ -20,10 +23,14 @@ from app.application.schemas.api.generated import (
     MaterialList,
     MaterialPagesResponse,
     ReprocessRequest,
+    SearchHit,
+    SearchRequest,
+    SearchResponse,
     SourceRef,
     UploadReceipt,
 )
 from app.domain.delete_previews import DELETE_PREVIEW_TTL, DeletePreviewClaims, DeletePreviewSigner
+from app.domain.material_search import rank_material_chunks
 
 
 class MaterialService:
@@ -32,10 +39,12 @@ class MaterialService:
         repository: MaterialRepository,
         files: MaterialFileStore,
         signer: DeletePreviewSigner | None,
+        query_embedding: MaterialQueryEmbedding,
     ) -> None:
         self.repository = repository
         self.files = files
         self.signer = signer
+        self.query_embedding = query_embedding
 
     async def upload(
         self,
@@ -89,6 +98,43 @@ class MaterialService:
 
     async def source(self, token_hash: bytes, chunk_id: str) -> SourceRef:
         return await self.repository.get_source(token_hash, chunk_id)
+
+    async def search(
+        self, token_hash: bytes, csrf: str | None, course_id: str, request: SearchRequest
+    ) -> SearchResponse:
+        if not await self.repository.has_searchable_chunks(token_hash, csrf, course_id):
+            return SearchResponse(items=[], total=0)
+
+        try:
+            vector = await run_sync(self.query_embedding.query_vector, request.query)
+        except ContractError as error:
+            if error.code != "EMBEDDING_FAILED":
+                raise
+            raise ContractError("SERVICE_UNAVAILABLE", "本地检索模型暂不可用。", True) from None
+
+        chunks = await self.repository.search_chunks(token_hash, csrf, course_id, vector)
+        chunks_by_id = {chunk.source.chunk_id: chunk for chunk in chunks}
+        ranked = await run_sync(
+            rank_material_chunks,
+            request.query,
+            [
+                (chunk_id, chunk.text, chunk.cosine_score)
+                for chunk_id, chunk in chunks_by_id.items()
+            ],
+        )
+        page = ranked[request.offset : request.offset + request.limit]
+        return SearchResponse(
+            items=[
+                SearchHit(
+                    chunk_id=chunk_id,
+                    text=chunks_by_id[chunk_id].text[:2000],
+                    score=score,
+                    source=chunks_by_id[chunk_id].source,
+                )
+                for chunk_id, score in page
+            ],
+            total=len(ranked),
+        )
 
     async def reprocess(
         self, token_hash: bytes, csrf: str | None, material_id: str, request: ReprocessRequest

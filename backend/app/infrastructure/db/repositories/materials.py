@@ -8,7 +8,12 @@ from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.errors import ContractError
-from app.application.ports.materials import MaterialDeleteSnapshot, MaterialFile, StagedPdf
+from app.application.ports.materials import (
+    MaterialDeleteSnapshot,
+    MaterialFile,
+    MaterialSearchChunk,
+    StagedPdf,
+)
 from app.application.schemas.api.generated import (
     DeleteResponse,
     JobReceipt,
@@ -64,6 +69,32 @@ async def _active_course(database: AsyncSession, user_id: str, course_id: str) -
         if existing is not None:
             return
     raise ContractError("NOT_FOUND", "课程不存在。")
+
+
+def _searchable_chunks(user_id: str, course_id: str):
+    return (
+        select(
+            MaterialChunkRow.id,
+            MaterialChunkRow.material_id,
+            MaterialRow.file_name,
+            MaterialChunkRow.page,
+            MaterialChunkRow.text,
+        )
+        .select_from(MaterialChunkRow)
+        .join(MaterialRow, MaterialRow.id == MaterialChunkRow.material_id)
+        .join(CourseRow, CourseRow.id == MaterialRow.course_id)
+        .where(
+            CourseRow.id == course_id,
+            CourseRow.user_id == user_id,
+            CourseRow.deleted_at.is_(None),
+            MaterialRow.user_id == user_id,
+            MaterialRow.deleted_at.is_(None),
+            MaterialRow.status == "ready",
+            MaterialChunkRow.valid.is_(True),
+            MaterialChunkRow.text.is_not(None),
+            MaterialChunkRow.text != "",
+        )
+    )
 
 
 async def require_material_consent(
@@ -309,6 +340,53 @@ class PostgresMaterials:
                     page=source.page,
                     valid=source.valid,
                 )
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def has_searchable_chunks(
+        self, token_hash: bytes, csrf_token: str | None, course_id: str
+    ) -> bool:
+        try:
+            async with self.sessions.begin() as database:
+                session, now = await lock_active_session(database, token_hash)
+                check_csrf(session, csrf_token)
+                await _active_course(database, session.user_id, course_id)
+                query = _searchable_chunks(session.user_id, course_id)
+                has_chunks = await database.scalar(select(query.exists()))
+                refresh_idle_expiration(session, now)
+                return bool(has_chunks)
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def search_chunks(
+        self, token_hash: bytes, csrf_token: str | None, course_id: str, vector: list[float]
+    ) -> list[MaterialSearchChunk]:
+        try:
+            async with self.sessions.begin() as database:
+                session, now = await lock_active_session(database, token_hash)
+                check_csrf(session, csrf_token)
+                await _active_course(database, session.user_id, course_id)
+                cosine_score = (1 - MaterialChunkRow.embedding.cosine_distance(vector)).label(
+                    "cosine_score"
+                )
+                rows = await database.execute(
+                    _searchable_chunks(session.user_id, course_id).add_columns(cosine_score)
+                )
+                refresh_idle_expiration(session, now)
+                return [
+                    MaterialSearchChunk(
+                        source=SourceRef(
+                            chunk_id=row.id,
+                            material_id=row.material_id,
+                            file_name=row.file_name,
+                            page=row.page,
+                            valid=True,
+                        ),
+                        text=row.text,
+                        cosine_score=row.cosine_score,
+                    )
+                    for row in rows
+                ]
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 

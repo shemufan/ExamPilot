@@ -1314,11 +1314,11 @@
     "post":
       "operationId": "api24"
       "summary": "P0 SC-01/04 来源定位"
-      "description": "P0 SC-01/04 来源定位。本地 RAG 检索，不调用外部模型，不需模型授权；仅本人该课程 ready 且发布片段；query 1–1000、topK 默认5（1–10）。\n无额外业务错误；适用第 2 节通用错误。"
+      "description": "P0 SC-01/04 来源定位。对本人课程已发布且有效的片段进行本地 BM25 和 E5 向量混合检索。返回去重排序后的分页结果，最多可浏览 30 条。"
       "x-api-id": "API-24"
       "x-requirements": "P0 SC-01/04 来源定位"
       "x-priority": "P0"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P0"
       "security":
@@ -1338,7 +1338,7 @@
           "$ref": "#/components/parameters/CsrfToken"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回当前页资料片段及可浏览的命中数。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -5045,11 +5045,17 @@
       "properties":
         "query":
           "$ref": "#/components/schemas/QuestionText"
-        "topK":
+        "limit":
           "type": "integer"
           "minimum": 1
           "maximum": 10
           "default": 5
+          "description": "每页最多返回的片段数。"
+        "offset":
+          "type": "integer"
+          "minimum": 0
+          "default": 0
+          "description": "当前页在排序后的结果中的起始位置。"
       "required":
         - "query"
       "additionalProperties": false
@@ -5065,8 +5071,9 @@
           "maxLength": 2000
         "score":
           "type": "number"
-          "minimum": -1
+          "minimum": 0
           "maximum": 1
+          "description": "归一化的 RRF 融合分数。"
         "source":
           "$ref": "#/components/schemas/SourceRef"
       "required":
@@ -5084,9 +5091,12 @@
           "items":
             "$ref": "#/components/schemas/SearchHit"
           "minItems": 0
+          "maxItems": 10
         "total":
           "type": "integer"
           "minimum": 0
+          "maximum": 30
+          "description": "应用可浏览上限后、分页前的命中数。"
       "required":
         - "items"
         - "total"

@@ -87,6 +87,12 @@ API-13 保存全局可用时间。API-40 生成计划时才提供本次所选课
 
 新任务的数据库执行次数从 0 开始，等 Worker 首次领取后递增。API 在首次领取前用 `attempt=1` 表示即将执行的第 1 次，以符合现有 Job 响应模型。
 
+## CRV-12 API-24 课程资料检索分页
+
+[API-24](interface-contracts.md#api-24-post-coursescourseidsearch) 为资料页定义 `query`、`limit`、`offset`。`total` 表示可浏览的片段数，上限 30，`score` 为归一化融合分数。模型取证使用 §7.2 `searchCourseChunks` 的 `top_k`。
+
+决议已评审确认。OpenAPI、Python/TypeScript API 类型和资料页请求按该分页契约同步。验收覆盖首屏、末页、空页、30 条上限、双路去重以及跨账号和失效来源隔离。
+
 ## 已从完整示例确认的字段澄清
 
 - API-32第1557行明确isCorrect=null：QuestionResult保留必填boolean|null；valid题返回boolean，pending_review/invalid返回null。

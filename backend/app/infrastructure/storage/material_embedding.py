@@ -53,25 +53,33 @@ class LocalMaterialEmbedding:
         return passages
 
     def vectors(self, passages: list[str]) -> list[list[float]]:
+        return self._vectors([f"passage: {text}" for text in passages])
+
+    def query_vector(self, query: str) -> list[float]:
+        text = " ".join(query.split())
+        return self._vectors([f"query: {text}"], truncate=True)[0]
+
+    def _vectors(self, texts: list[str], *, truncate: bool = False) -> list[list[float]]:
         tokenizer, session = self._load()
         pad_id = tokenizer.token_to_id("[PAD]")
         if pad_id is None:
             raise ContractError("EMBEDDING_FAILED", "本地 E5 分词器缺少填充标记。")
         result = []
-        for start in range(0, len(passages), 16):
-            batch = tokenizer.encode_batch(
-                [f"passage: {text}" for text in passages[start : start + 16]]
-            )
-            width = max(len(item.ids) for item in batch)
+        for start in range(0, len(texts), 16):
+            batch = [item.ids for item in tokenizer.encode_batch(texts[start : start + 16])]
+            if truncate:
+                # Keep the E5 end-of-sequence token on long queries.
+                batch = [ids[:511] + ids[-1:] if len(ids) > 512 else ids for ids in batch]
+            width = max(map(len, batch))
             if width > 512:
                 raise ContractError("EMBEDDING_FAILED", "资料片段超过本地 E5 输入长度。")
             masks = np.asarray(
-                [[1] * len(item.ids) + [0] * (width - len(item.ids)) for item in batch],
+                [[1] * len(ids) + [0] * (width - len(ids)) for ids in batch],
                 dtype=np.int64,
             )
             input_values = {
                 "input_ids": np.asarray(
-                    [item.ids + [pad_id] * (width - len(item.ids)) for item in batch],
+                    [ids + [pad_id] * (width - len(ids)) for ids in batch],
                     dtype=np.int64,
                 ),
                 "attention_mask": masks,

@@ -53,7 +53,22 @@ const newKpDesc = ref("");
 
 const searchQuery = ref("");
 const searchHits = ref<Schema["SearchHit"][]>([]);
+const searchTotal = ref<number | null>(null);
+const nextSearchOffset = ref(0);
 const searching = ref(false);
+const searchError = ref("");
+let searchRequestId = 0;
+
+function clearSourceSearch() {
+  searchRequestId++;
+  searchHits.value = [];
+  searchTotal.value = null;
+  nextSearchOffset.value = 0;
+  searching.value = false;
+  searchError.value = "";
+}
+
+watch(searchQuery, clearSourceSearch, { flush: "sync" });
 
 function formatError(cause: unknown, fallback: string) {
   if (cause instanceof ApiError) return `${cause.code} · ${cause.message}`;
@@ -71,7 +86,7 @@ watch(
     failedJob.value = null;
     uploadError.value = "";
     deletePreview.value = null;
-    searchHits.value = [];
+    clearSourceSearch();
     opNotice.value = "";
     if (fileInput.value) fileInput.value.value = "";
   },
@@ -247,18 +262,29 @@ async function toggleIncluded(point: Schema["KnowledgePoint"]) {
   }
 }
 
-async function runSourceSearch() {
+async function runSourceSearch(offset = 0) {
   const id = selected.value?.id;
-  if (!id || mockEnabled || searching.value || !searchQuery.value.trim())
-    return;
+  const query = searchQuery.value.trim();
+  if (!id || mockEnabled || searching.value || !query) return;
+  if (offset === 0) clearSourceSearch();
+  const requestId = ++searchRequestId;
   searching.value = true;
-  uploadError.value = "";
+  searchError.value = "";
   try {
-    searchHits.value = await searchCourseSources(id, searchQuery.value.trim());
+    const page = await searchCourseSources(id, query, offset);
+    if (requestId !== searchRequestId) return;
+    const loaded = new Set(searchHits.value.map((hit) => hit.chunkId));
+    searchHits.value.push(
+      ...page.items.filter((hit) => !loaded.has(hit.chunkId)),
+    );
+    nextSearchOffset.value = offset + page.items.length;
+    searchTotal.value = page.total;
   } catch (cause) {
-    uploadError.value = formatError(cause, "课程来源检索暂不可用。");
+    if (requestId === searchRequestId) {
+      searchError.value = formatError(cause, "课程来源检索暂不可用。");
+    }
   } finally {
-    searching.value = false;
+    if (requestId === searchRequestId) searching.value = false;
   }
 }
 
@@ -551,7 +577,7 @@ const statuses = {
 
     <article v-if="!mockEnabled && selected" class="ep-card ep-fields">
       <h2>课程来源定位检索（P0）</h2>
-      <form class="ep-actions" @submit.prevent="runSourceSearch">
+      <form class="ep-actions" @submit.prevent="runSourceSearch()">
         <input
           v-model="searchQuery"
           class="ep-control"
@@ -581,6 +607,20 @@ const statuses = {
           >
         </li>
       </ul>
+      <p v-if="searchError" role="alert">{{ searchError }}</p>
+      <p v-else-if="searchTotal === 0" role="status">未找到相关来源。</p>
+      <div
+        v-if="searchTotal !== null && nextSearchOffset < searchTotal"
+        class="ep-actions"
+      >
+        <button
+          type="button"
+          :disabled="searching"
+          @click="runSourceSearch(nextSearchOffset)"
+        >
+          加载更多
+        </button>
+      </div>
     </article>
 
     <div

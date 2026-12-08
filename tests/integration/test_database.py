@@ -1170,10 +1170,13 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
         def passages(self, page_text):
             if self.fail:
                 raise ContractError("EMBEDDING_FAILED", "测试中的向量化失败。")
-            return [page_text]
+            return [page_text, "Processes run in turn."]
 
         def vectors(self, passages):
-            return [[1.0] + [0.0] * 383 for _ in passages]
+            return [[1.0, 0.0] + [0.0] * 382, [0.0, 1.0] + [0.0] * 382]
+
+        def query_vector(self, query):
+            return [0.0, 1.0] + [0.0] * 382
 
     class TestModel:
         async def generate_structured(self, ctx, request):
@@ -1246,12 +1249,17 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                 (receipt,) = upload.json()["jobs"]
                 material_id = receipt["resourceId"]
                 path = f"/api/materials/{material_id}"
+                search_path = f"/api/courses/{course_id}/search"
+                empty = await client.post(search_path, headers=headers, json={"query": "lesson"})
+                assert empty.status_code == 200, empty.text
+                assert empty.json() == {"items": [], "total": 0}
                 pages_query = {"fromPage": 1, "toPage": 2}
                 assert (await other.get(f"{path}/content")).status_code == 404
                 assert (await other.get(f"{path}/pages", params=pages_query)).status_code == 404
                 assert (await other.get(f"{path}/delete-preview")).status_code == 404
 
                 runtime = app.state.runtime
+                runtime.materials.query_embedding = TestEmbedding()
                 jobs = PostgresMaterialJobs(runtime.sessions)
                 ctx = await jobs.claim("test-worker-1")
                 assert ctx is not None and ctx.job_id == receipt["jobId"]
@@ -1319,6 +1327,36 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                 assert missing_source.status_code == other_source.status_code == 404
                 assert missing_source.json()["error"]["code"] == "NOT_FOUND"
                 assert other_source.json()["error"]["code"] == "NOT_FOUND"
+                first = await client.post(
+                    search_path, headers=headers, json={"query": "lesson", "limit": 1}
+                )
+                last = await client.post(
+                    search_path, headers=headers, json={"query": "lesson", "limit": 1, "offset": 1}
+                )
+                assert first.status_code == last.status_code == 200, (first.text, last.text)
+                assert first.json()["total"] == last.json()["total"] == 2
+                (first_hit,) = first.json()["items"]
+                (last_hit,) = last.json()["items"]
+                assert {first_hit["text"], last_hit["text"]} == {
+                    "A lesson with readable text",
+                    "Processes run in turn.",
+                }
+                assert first_hit["chunkId"] < last_hit["chunkId"]
+                assert first_hit["score"] == last_hit["score"] == 0.5
+                beyond = await client.post(
+                    search_path, headers=headers, json={"query": "lesson", "offset": 2}
+                )
+                assert beyond.json() == {"items": [], "total": 2}
+                legacy = await client.post(
+                    search_path, headers=headers, json={"query": "lesson", "topK": 1}
+                )
+                assert legacy.status_code == 422
+                stranger_search = await other.post(
+                    search_path,
+                    headers={"X-CSRF-Token": stranger["csrfToken"]},
+                    json={"query": "lesson"},
+                )
+                assert stranger_search.status_code == 404
                 preview = await client.get(f"{path}/delete-preview")
                 assert preview.status_code == 200, preview.text
                 assert preview.json()["counts"]["knowledgePoints"] == 1
@@ -1353,6 +1391,10 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                 assert history.status_code == 200, history.text
                 assert history.json() == {**source_metadata, "valid": False}
                 assert (await other.get(source_path)).status_code == 404
+                after_delete = await client.post(
+                    search_path, headers=headers, json={"query": "lesson"}
+                )
+                assert after_delete.json() == {"items": [], "total": 0}
                 assert (await client.get(f"/api/courses/{course_id}/materials")).json()[
                     "total"
                 ] == 0
@@ -1365,7 +1407,7 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                         ),
                         {"id": material_id},
                     )
-                    assert snapshot.one() == (False, None, True)
+                    assert snapshot.all() == [(False, None, True)] * 2
             finally:
                 for username in usernames:
                     await _delete_test_account(app, username)

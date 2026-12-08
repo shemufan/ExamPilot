@@ -5,6 +5,7 @@ import { findActiveConsent } from "../consents/data";
 
 type Schema = components["schemas"];
 const MAX_PAGES_PER_REQUEST = 10;
+const SOURCE_SEARCH_PAGE_SIZE = 5;
 const fileNames: Record<string, string> = {
   os: "操作系统示例讲义.pdf",
   cn: "计算机网络示例讲义.pdf",
@@ -234,17 +235,19 @@ export async function updateKnowledgePoint(
 export async function searchCourseSources(
   courseId: string,
   query: string,
-  topK = 5,
+  offset = 0,
 ) {
   const csrfToken = await ensureCsrfToken();
-  const payload: Schema["SearchRequest"] = { query, topK };
-  return (
-    await apiClient.postJson<Schema["SearchResponse"]>(
-      `/courses/${encodeURIComponent(courseId)}/search`,
-      payload,
-      csrfToken,
-    )
-  ).items;
+  const payload: Schema["SearchRequest"] = {
+    query,
+    limit: SOURCE_SEARCH_PAGE_SIZE,
+    offset,
+  };
+  return apiClient.postJson<Schema["SearchResponse"]>(
+    `/courses/${encodeURIComponent(courseId)}/search`,
+    payload,
+    csrfToken,
+  );
 }
 
 export async function uploadDocuments(

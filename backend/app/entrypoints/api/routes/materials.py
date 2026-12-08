@@ -21,6 +21,8 @@ from app.application.schemas.api.generated import (
     MaterialList,
     MaterialPagesResponse,
     ReprocessRequest,
+    SearchRequest,
+    SearchResponse,
     SourceRef,
     UploadReceipt,
 )
@@ -204,6 +206,27 @@ async def get_material_pages(
     service: Annotated[MaterialService, Depends(get_material_service)],
 ) -> MaterialPagesResponse:
     result = await service.pages(account.token_hash, material_id, first, last)
+    response.headers["Cache-Control"] = "private, no-store"
+    return result
+
+
+@router.post(
+    "/courses/{courseId}/search",
+    operation_id="api24",
+    response_model=SearchResponse,
+    dependencies=[Depends(require_same_origin_json)],
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 422, 429, 500, 503)},
+    openapi_extra=SESSION_WRITE_HEADERS,
+)
+async def search_course_sources(
+    course_id: Annotated[Identifier, Path(alias="courseId")],
+    payload: SearchRequest,
+    response: Response,
+    account: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    csrf: Annotated[str | None, Depends(get_csrf_header)],
+    service: Annotated[MaterialService, Depends(get_material_service)],
+) -> SearchResponse:
+    result = await service.search(account.token_hash, csrf, course_id, payload)
     response.headers["Cache-Control"] = "private, no-store"
     return result
 

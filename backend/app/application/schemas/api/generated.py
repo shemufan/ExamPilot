@@ -537,7 +537,8 @@ class ScheduleConflict(ApiResponse):
 
 class SearchRequest(ApiRequest):
     query: QuestionText = Field(default=..., alias="query")
-    top_k: Annotated[int, Field(ge=1, le=10)] = Field(default=5, alias="topK")
+    limit: Annotated[int, Field(ge=1, le=10)] = Field(default=5, alias="limit")
+    offset: Annotated[int, Field(ge=0)] = Field(default=0, alias="offset")
 
 
 class SelfAssessmentRequest(ApiRequest):
@@ -967,7 +968,7 @@ class ReplanSucceededJob(ApiResponse):
 class SearchHit(ApiResponse):
     chunk_id: Identifier = Field(default=..., alias="chunkId")
     text: Annotated[str, Field(min_length=1, max_length=2000)] = Field(default=..., alias="text")
-    score: Annotated[float, Field(ge=-1, le=1)] = Field(default=..., alias="score")
+    score: Annotated[float, Field(ge=0, le=1)] = Field(default=..., alias="score")
     source: SourceRef = Field(default=..., alias="source")
 
 
@@ -1160,8 +1161,10 @@ class PlanVersion(ApiResponse):
 
 
 class SearchResponse(ApiResponse):
-    items: Annotated[list[SearchHit], Field(min_length=0)] = Field(default=..., alias="items")
-    total: Annotated[int, Field(ge=0)] = Field(default=..., alias="total")
+    items: Annotated[list[SearchHit], Field(min_length=0, max_length=10)] = Field(
+        default=..., alias="items"
+    )
+    total: Annotated[int, Field(ge=0, le=30)] = Field(default=..., alias="total")
 
 
 class TaskProgressResponse(ApiResponse):

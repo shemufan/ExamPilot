@@ -388,8 +388,7 @@ export interface paths {
     put?: never;
     /**
      * P0 SC-01/04 来源定位
-     * @description P0 SC-01/04 来源定位。本地 RAG 检索，不调用外部模型，不需模型授权；仅本人该课程 ready 且发布片段；query 1–1000、topK 默认5（1–10）。
-     *     无额外业务错误；适用第 2 节通用错误。
+     * @description P0 SC-01/04 来源定位。对本人课程已发布且有效的片段进行本地 BM25 和 E5 向量混合检索。返回去重排序后的分页结果，最多可浏览 30 条。
      */
     post: operations["api24"];
     delete?: never;
@@ -1594,12 +1593,21 @@ export interface components {
     };
     SearchRequest: {
       query: components["schemas"]["QuestionText"];
-      /** @default 5 */
-      topK: number;
+      /**
+       * @description 每页最多返回的片段数。
+       * @default 5
+       */
+      limit: number;
+      /**
+       * @description 当前页在排序后的结果中的起始位置。
+       * @default 0
+       */
+      offset: number;
     };
     SearchHit: {
       chunkId: components["schemas"]["Identifier"];
       text: string;
+      /** @description 归一化的 RRF 融合分数。 */
       score: number;
       source: components["schemas"]["SourceRef"];
     } & {
@@ -1607,6 +1615,7 @@ export interface components {
     };
     SearchResponse: {
       items: components["schemas"]["SearchHit"][];
+      /** @description 应用可浏览上限后、分页前的命中数。 */
       total: number;
     } & {
       [key: string]: unknown;
@@ -3398,7 +3407,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回当前页资料片段及可浏览的命中数。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];

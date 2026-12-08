@@ -45,6 +45,17 @@ class MaterialFile:
 
 
 @dataclass(frozen=True)
+class MaterialSearchChunk:
+    source: SourceRef
+    text: str
+    cosine_score: float | None
+
+
+class MaterialQueryEmbedding(Protocol):
+    def query_vector(self, query: str) -> list[float]: ...
+
+
+@dataclass(frozen=True)
 class MaterialDeleteSnapshot:
     user_id: str
     material_id: str
@@ -93,6 +104,14 @@ class MaterialRepository(Protocol):
     ) -> MaterialPagesResponse: ...
 
     async def get_source(self, token_hash: bytes, chunk_id: str) -> SourceRef: ...
+
+    async def has_searchable_chunks(
+        self, token_hash: bytes, csrf_token: str | None, course_id: str
+    ) -> bool: ...
+
+    async def search_chunks(
+        self, token_hash: bytes, csrf_token: str | None, course_id: str, vector: list[float]
+    ) -> list[MaterialSearchChunk]: ...
 
     async def reprocess(
         self,
