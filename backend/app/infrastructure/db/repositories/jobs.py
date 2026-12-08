@@ -267,6 +267,17 @@ def _to_job(row: JobDetailRow, now: datetime) -> Job:
     )
 
 
+def _ordered_details(query: Select) -> Select:
+    return _select_details(query).order_by(JobRow.created_at.desc(), JobRow.id)
+
+
+async def active_jobs(database: AsyncSession, user_id: str, now: datetime) -> list[Job]:
+    rows = await database.execute(
+        _ordered_details(_owned_jobs(user_id).where(JobRow.status.in_(("pending", "running"))))
+    )
+    return [_to_job(row, now) for row in rows]
+
+
 class PostgresJobs:
     def __init__(self, sessions: async_sessionmaker) -> None:
         self.sessions = sessions
@@ -303,8 +314,7 @@ class PostgresJobs:
                 matches = filtered.with_only_columns(JobRow.id).subquery()
                 total = await database.scalar(select(func.count()).select_from(matches))
                 page = await database.execute(
-                    _select_details(filtered)
-                    .order_by(JobRow.created_at.desc(), JobRow.id)
+                    _ordered_details(filtered)
                     .offset(min(query.offset, 2**63 - 1))
                     .limit(query.limit)
                 )

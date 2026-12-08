@@ -109,6 +109,11 @@ class Scope:
     sources: dict[str, list[SourceRef]]
     mastery: dict[str, MasteryRow]
 
+    def ordered_courses(self) -> list[CourseRow]:
+        return sorted(
+            self.courses.values(), key=lambda row: (row.exam_at is None, row.exam_at, row.id)
+        )
+
     def source_refs(self, point_ids: list[str]) -> list[SourceRef]:
         refs = {ref.chunk_id: ref for point in point_ids for ref in self.sources.get(point, ())}
         return [refs[key] for key in sorted(refs)]

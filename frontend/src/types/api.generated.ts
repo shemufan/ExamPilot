@@ -2723,7 +2723,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回登录用户的工作台概览。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
