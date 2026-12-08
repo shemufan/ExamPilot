@@ -974,6 +974,153 @@ def test_course_delete_requires_an_unexpired_preview_of_the_current_version(data
     asyncio.run(exercise())
 
 
+def test_model_consent_lifecycle_is_transactional_and_scoped_to_the_account(database_url):
+    usernames = [f"consent{uuid4().hex[:20]}" for _ in range(2)]
+    app = create_app(Settings(app_env="test", database_url=database_url))
+    consents_path = "/api/model-consents"
+
+    async def create_course(client, headers):
+        response = await client.post(
+            "/api/courses",
+            json={"name": "测试课程", "examAt": None, "idempotencyKey": "course"},
+            headers=headers,
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as owner,
+            _account_client(app) as owner_retry,
+            _account_client(app) as other,
+        ):
+            try:
+                for client, username in zip((owner, other), usernames, strict=True):
+                    await _register_account(client, username)
+                owner_login = await _login_account(owner, usernames[0])
+                retry_login = await _login_account(owner_retry, usernames[0])
+                other_login = await _login_account(other, usernames[1])
+                owner_headers = {"X-CSRF-Token": owner_login["csrfToken"]}
+                retry_headers = {"X-CSRF-Token": retry_login["csrfToken"]}
+                other_headers = {"X-CSRF-Token": other_login["csrfToken"]}
+                owner_course = await create_course(owner, owner_headers)
+                other_course = await create_course(other, other_headers)
+                payload = {
+                    "purpose": "material_processing",
+                    "courseIds": [owner_course],
+                    "dataCategories": ["course_text", "source_metadata"],
+                    "idempotencyKey": "same-key",
+                }
+
+                created, replayed = await asyncio.gather(
+                    owner.post(consents_path, json=payload, headers=owner_headers),
+                    owner_retry.post(consents_path, json=payload, headers=retry_headers),
+                )
+                assert created.status_code == replayed.status_code == 201, created.text
+                assert created.json() == replayed.json()
+                active = created.json()
+                conflict = await owner.post(
+                    consents_path, json={**payload, "expiresInSeconds": 60}, headers=owner_headers
+                )
+                assert conflict.status_code == 409
+                assert conflict.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+
+                for inaccessible_course in (owner_course, str(uuid4()), "course_missing"):
+                    rejected = await other.post(
+                        consents_path,
+                        json={**payload, "courseIds": [inaccessible_course]},
+                        headers=other_headers,
+                    )
+                    assert rejected.status_code == 404
+                    assert rejected.json()["error"]["code"] == "NOT_FOUND"
+                independent = await other.post(
+                    consents_path,
+                    json={**payload, "courseIds": [other_course]},
+                    headers=other_headers,
+                )
+                assert independent.status_code == 201, independent.text
+                other_listing = await other.get(consents_path)
+                assert other_listing.json() == {"items": [independent.json()], "total": 1}
+
+                expiring = await owner.post(
+                    consents_path,
+                    json={**payload, "idempotencyKey": "expire"},
+                    headers=owner_headers,
+                )
+                revoking = await owner.post(
+                    consents_path,
+                    json={**payload, "idempotencyKey": "revoke"},
+                    headers=owner_headers,
+                )
+                assert expiring.status_code == revoking.status_code == 201
+                expired, revoked = expiring.json(), revoking.json()
+                revoke_path = f"{consents_path}/{revoked['id']}"
+                missing_csrf = await owner.delete(revoke_path)
+                assert missing_csrf.status_code == 403
+                assert missing_csrf.json()["error"]["code"] == "CSRF_INVALID"
+                assert (await other.delete(revoke_path, headers=other_headers)).status_code == 404
+                revoked_response = await owner.delete(revoke_path, headers=owner_headers)
+                assert revoked_response.status_code == 204
+                assert revoked_response.content == b""
+
+                engine = app.state.runtime.engine
+                async with engine.begin() as connection:
+                    await connection.execute(
+                        text(
+                            "UPDATE model_consents SET "
+                            "created_at = date_trunc('second', now()) - interval '3 days', "
+                            "expires_at = date_trunc('second', now()) - interval '2 days' "
+                            "WHERE id = :id"
+                        ),
+                        {"id": expired["id"]},
+                    )
+                    first_revoked_at = await connection.scalar(
+                        text(
+                            "UPDATE model_consents SET "
+                            "created_at = date_trunc('second', now()) - interval '2 days', "
+                            "expires_at = date_trunc('second', now()) - interval '1 day', "
+                            "revoked_at = date_trunc('second', now()) - interval '1 day' "
+                            "WHERE id = :id AND revoked_at IS NOT NULL RETURNING revoked_at"
+                        ),
+                        {"id": revoked["id"]},
+                    )
+                assert first_revoked_at is not None
+                assert (
+                    await owner_retry.delete(revoke_path, headers=retry_headers)
+                ).status_code == 204
+                async with engine.connect() as connection:
+                    assert (
+                        await connection.scalar(
+                            text("SELECT revoked_at FROM model_consents WHERE id = :id"),
+                            {"id": revoked["id"]},
+                        )
+                        == first_revoked_at
+                    )
+
+                for expected_status, consent in [
+                    ("active", active),
+                    ("expired", expired),
+                    ("revoked", revoked),
+                ]:
+                    filtered = await owner.get(consents_path, params={"status": expected_status})
+                    assert filtered.status_code == 200, filtered.text
+                    assert filtered.json()["total"] == 1
+                    assert [(item["id"], item["status"]) for item in filtered.json()["items"]] == [
+                        (consent["id"], expected_status)
+                    ]
+                page = await owner.get(consents_path, params={"limit": 1, "offset": 1})
+                assert page.json()["total"] == 3
+                assert [item["id"] for item in page.json()["items"]] == [revoked["id"]]
+                empty_page = await owner.get(consents_path, params={"offset": 10**20})
+                assert empty_page.json() == {"items": [], "total": 3}
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
 def test_course_creation_replays_original_response_and_scopes_keys_to_the_account(database_url):
     usernames = [f"course{uuid4().hex[:20]}" for _ in range(2)]
     app = create_app(Settings(app_env="test", database_url=database_url))
