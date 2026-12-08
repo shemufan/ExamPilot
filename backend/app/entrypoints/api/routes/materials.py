@@ -18,9 +18,17 @@ from app.application.schemas.api.generated import (
     DeleteResponse,
     ErrorResponse,
     JobReceipt,
+    KnowledgeCreateRequest,
+    KnowledgeMutationResponse,
+    KnowledgePatchRequest,
+    KnowledgePoint,
+    KnowledgePointList,
     MaterialList,
     MaterialPagesResponse,
     ReprocessRequest,
+    SearchRequest,
+    SearchResponse,
+    SourceRef,
     UploadReceipt,
 )
 from app.application.services.materials_knowledge.materials import MaterialService
@@ -203,6 +211,109 @@ async def get_material_pages(
     service: Annotated[MaterialService, Depends(get_material_service)],
 ) -> MaterialPagesResponse:
     result = await service.pages(account.token_hash, material_id, first, last)
+    response.headers["Cache-Control"] = "private, no-store"
+    return result
+
+
+@router.get(
+    "/courses/{courseId}/knowledge-points",
+    operation_id="api21",
+    response_model=KnowledgePointList,
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 422, 429, 500, 503)},
+)
+async def list_course_knowledge_points(
+    course_id: Annotated[Identifier, Path(alias="courseId")],
+    response: Response,
+    account: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    service: Annotated[MaterialService, Depends(get_material_service)],
+    included: Annotated[bool | None, Query()] = None,
+) -> KnowledgePointList:
+    result = await service.list_knowledge_points(account.token_hash, course_id, included)
+    response.headers["Cache-Control"] = "private, no-store"
+    return result
+
+
+@router.post(
+    "/courses/{courseId}/knowledge-points",
+    operation_id="api22",
+    status_code=201,
+    response_model=KnowledgePoint,
+    dependencies=[Depends(require_same_origin_json)],
+    responses={
+        code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 409, 422, 429, 500, 503)
+    },
+    openapi_extra=SESSION_WRITE_HEADERS,
+)
+async def create_knowledge_point(
+    course_id: Annotated[Identifier, Path(alias="courseId")],
+    payload: KnowledgeCreateRequest,
+    response: Response,
+    account: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    csrf: Annotated[str | None, Depends(get_csrf_header)],
+    service: Annotated[MaterialService, Depends(get_material_service)],
+) -> KnowledgePoint:
+    result = await service.create_knowledge_point(account.token_hash, csrf, course_id, payload)
+    response.headers["Cache-Control"] = "private, no-store"
+    return result
+
+
+@router.patch(
+    "/knowledge-points/{id}",
+    operation_id="api23",
+    response_model=KnowledgeMutationResponse,
+    dependencies=[Depends(require_same_origin_json)],
+    responses={
+        code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 409, 422, 429, 500, 503)
+    },
+    openapi_extra=SESSION_WRITE_HEADERS,
+)
+async def update_knowledge_point(
+    point_id: Annotated[Identifier, Path(alias="id")],
+    payload: KnowledgePatchRequest,
+    response: Response,
+    account: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    csrf: Annotated[str | None, Depends(get_csrf_header)],
+    service: Annotated[MaterialService, Depends(get_material_service)],
+) -> KnowledgeMutationResponse:
+    result = await service.update_knowledge_point(account.token_hash, csrf, point_id, payload)
+    response.headers["Cache-Control"] = "private, no-store"
+    return result
+
+
+@router.post(
+    "/courses/{courseId}/search",
+    operation_id="api24",
+    response_model=SearchResponse,
+    dependencies=[Depends(require_same_origin_json)],
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 422, 429, 500, 503)},
+    openapi_extra=SESSION_WRITE_HEADERS,
+)
+async def search_course_sources(
+    course_id: Annotated[Identifier, Path(alias="courseId")],
+    payload: SearchRequest,
+    response: Response,
+    account: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    csrf: Annotated[str | None, Depends(get_csrf_header)],
+    service: Annotated[MaterialService, Depends(get_material_service)],
+) -> SearchResponse:
+    result = await service.search(account.token_hash, csrf, course_id, payload)
+    response.headers["Cache-Control"] = "private, no-store"
+    return result
+
+
+@router.get(
+    "/sources/{chunkId}",
+    operation_id="api25",
+    response_model=SourceRef,
+    responses={code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 422, 429, 500, 503)},
+)
+async def get_source(
+    chunk_id: Annotated[Identifier, Path(alias="chunkId")],
+    response: Response,
+    account: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    service: Annotated[MaterialService, Depends(get_material_service)],
+) -> SourceRef:
+    result = await service.source(account.token_hash, chunk_id)
     response.headers["Cache-Control"] = "private, no-store"
     return result
 

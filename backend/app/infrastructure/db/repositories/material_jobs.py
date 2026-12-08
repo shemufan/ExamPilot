@@ -1,17 +1,31 @@
 from datetime import datetime, timedelta
+from uuid import UUID
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.errors import ContractError
-from app.application.schemas.internal import JobContext, WorkflowCancelled, WorkflowFailed
+from app.application.schemas.agent.common import SourceRef
+from app.application.schemas.internal import (
+    JobContext,
+    SearchChunk,
+    SearchResult,
+    WorkflowCancelled,
+    WorkflowFailed,
+)
+from app.application.tool_gateway.materials import MATERIAL_TOOL_LIMIT
 from app.domain.contract_types import JsonDetails
 from app.infrastructure.db.models.course import CourseRow
-from app.infrastructure.db.models.job import JobRow
+from app.infrastructure.db.models.job import JobRow, JobToolEvidenceRow
 from app.infrastructure.db.models.material import MaterialRow
-from app.infrastructure.db.models.material_result import AiSlotRow
+from app.infrastructure.db.models.material_result import AiSlotRow, MaterialChunkRow
 from app.infrastructure.db.models.user import UserRow
-from app.infrastructure.db.repositories.materials import require_material_consent
+from app.infrastructure.db.repositories.materials import (
+    published_chunk_query,
+    require_material_consent,
+)
 
 MATERIAL_BUDGET_MICROS = 1_000_000
 _LEASE = timedelta(seconds=60)
@@ -193,6 +207,109 @@ class PostgresMaterialJobs:
             if job.spent_micros + micros > MATERIAL_BUDGET_MICROS:
                 raise ContractError("BUDGET_EXCEEDED", "超过本次资料处理预算。")
             job.spent_micros += micros
+
+    async def take_tool_call(self, ctx: JobContext) -> None:
+        try:
+            async with self.sessions.begin() as database:
+                job, _, _ = await self.lock_input(database, ctx)
+                if job.tool_calls >= MATERIAL_TOOL_LIMIT:
+                    raise ContractError("LIMIT_EXCEEDED", "本次任务已达到 30 次只读工具调用上限。")
+                job.tool_calls += 1
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "任务存储暂不可用。", True) from None
+
+    async def search_published_chunks(
+        self, ctx: JobContext, course_id: str, vector: list[float], top_k: int
+    ) -> SearchResult:
+        try:
+            async with self.sessions.begin() as database:
+                _, material, _ = await self.lock_input(database, ctx)
+                if course_id != material.course_id:
+                    raise ContractError("FORBIDDEN", "课程超出本次任务的授权范围。")
+                score = (1 - MaterialChunkRow.embedding.cosine_distance(vector)).label("score")
+                hits = (
+                    await database.execute(
+                        published_chunk_query(ctx.user_id, course_id)
+                        .add_columns(score)
+                        .where(score.between(0.65, 1.000001))
+                        .order_by(score.desc(), MaterialChunkRow.id)
+                        .limit(top_k)
+                    )
+                ).all()
+                if hits:
+                    await database.execute(
+                        insert(JobToolEvidenceRow)
+                        .values(
+                            [
+                                {
+                                    "job_id": ctx.job_id,
+                                    "generation": ctx.generation,
+                                    "chunk_id": row.id,
+                                }
+                                for row in hits
+                            ]
+                        )
+                        .on_conflict_do_nothing()
+                    )
+                items = [
+                    SearchChunk(
+                        chunk_id=row.id,
+                        material_id=row.material_id,
+                        page=row.page,
+                        text=row.text,
+                        score=min(1.0, row.score),
+                    )
+                    for row in hits
+                ]
+                return SearchResult(items=items, total=len(items))
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "资料检索暂不可用。", True) from None
+
+    async def resolve_job_evidence(self, ctx: JobContext, chunk_id: str) -> SourceRef:
+        try:
+            canonical = str(UUID(chunk_id)) == chunk_id
+        except ValueError:
+            canonical = False
+        if not canonical:
+            raise ContractError("NOT_FOUND", "来源不存在。")
+        try:
+            async with self.sessions.begin() as database:
+                _, material, _ = await self.lock_input(database, ctx)
+                row = (
+                    await database.execute(
+                        select(
+                            MaterialChunkRow.material_id,
+                            MaterialChunkRow.page,
+                            MaterialChunkRow.valid,
+                            MaterialRow.file_name,
+                            MaterialRow.status,
+                            MaterialRow.deleted_at,
+                        )
+                        .select_from(JobToolEvidenceRow)
+                        .join(MaterialChunkRow, MaterialChunkRow.id == JobToolEvidenceRow.chunk_id)
+                        .join(MaterialRow, MaterialRow.id == MaterialChunkRow.material_id)
+                        .where(
+                            JobToolEvidenceRow.job_id == ctx.job_id,
+                            JobToolEvidenceRow.generation == ctx.generation,
+                            JobToolEvidenceRow.chunk_id == chunk_id,
+                            MaterialRow.user_id == ctx.user_id,
+                            MaterialRow.course_id == material.course_id,
+                        )
+                    )
+                ).one_or_none()
+                if row is None:
+                    raise ContractError("NOT_FOUND", "来源不存在。")
+                if not row.valid or row.status != "ready" or row.deleted_at is not None:
+                    raise ContractError("INVALID_SOURCE", "本次任务的来源已失效。")
+                return SourceRef(
+                    chunk_id=chunk_id,
+                    material_id=row.material_id,
+                    file_name=row.file_name,
+                    page=row.page,
+                    valid=True,
+                )
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "来源查询暂不可用。", True) from None
 
     async def settle(self, ctx: JobContext, reserved: int, actual: int) -> None:
         async with self.sessions.begin() as database:

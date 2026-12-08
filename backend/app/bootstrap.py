@@ -36,6 +36,7 @@ from app.infrastructure.db.session import (
     create_session_factory,
 )
 from app.infrastructure.passwords import Argon2PasswordHasher
+from app.infrastructure.storage.material_embedding import LocalMaterialEmbedding
 from app.infrastructure.storage.material_files import PrivateMaterialFiles
 
 
@@ -100,7 +101,12 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
         course_listing=CourseListingService(courses),
         course_update=CourseUpdateService(courses),
         model_consents=ModelConsentService(PostgresModelConsentRepository(sessions)),
-        materials=MaterialService(material_repository, files, delete_preview_signer),
+        materials=MaterialService(
+            material_repository,
+            files,
+            delete_preview_signer,
+            LocalMaterialEmbedding(config.embedding_model_path),
+        ),
         jobs=JobService(PostgresJobs(sessions)),
         material_repository=material_repository,
     )

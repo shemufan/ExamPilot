@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { listPages } from "../../src/features/materials/data";
+import {
+  listPages,
+  searchCourseSources,
+} from "../../src/features/materials/data";
+
+vi.mock("../../src/workspace/session", () => ({
+  ensureCsrfToken: async () => "test-csrf",
+}));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -60,5 +67,27 @@ describe("material pages contract", () => {
       "/api/materials/mat_02/pages?fromPage=1&toPage=1",
     );
     expect(result).toHaveLength(1);
+  });
+});
+
+describe("material search contract", () => {
+  it("sends the page offset and returns the browsable total", async () => {
+    const page = { items: [], total: 6 };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(page)));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await searchCourseSources("course_01", "SJF", 5)).toEqual(page);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/courses/course_01/search",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ query: "SJF", limit: 5, offset: 5 }),
+      }),
+    );
+    expect(
+      new Headers(fetchMock.mock.calls[0][1].headers).get("X-CSRF-Token"),
+    ).toBe("test-csrf");
   });
 });

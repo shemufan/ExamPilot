@@ -1,9 +1,6 @@
 import asyncio
-import json
-import unicodedata
 from collections.abc import Callable
 from datetime import UTC
-from hashlib import sha256
 from typing import Protocol
 from uuid import UUID, uuid5
 
@@ -14,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.errors import ContractError
+from app.application.ports.materials import MaterialQueryEmbedding
 from app.application.schemas.agent import KnowledgeInput, KnowledgeOutput
 from app.application.schemas.agent.common import EvidenceChunk
 from app.application.schemas.internal import (
@@ -28,6 +26,7 @@ from app.application.schemas.internal import (
 )
 from app.application.workflows.capabilities import StagePayload
 from app.domain.contract_types import JobStage
+from app.domain.knowledge import knowledge_key
 from app.infrastructure.db.models.material_result import (
     KnowledgePointRow,
     KnowledgeSourceRow,
@@ -46,7 +45,7 @@ _PAYLOAD_TYPES = {
 }
 
 
-class PassageEmbedding(Protocol):
+class PassageEmbedding(MaterialQueryEmbedding, Protocol):
     def passages(self, page_text: str) -> list[str]: ...
     def vectors(self, passages: list[str]) -> list[list[float]]: ...
 
@@ -58,14 +57,6 @@ async def _run_local[T](operation: Callable[..., T], *args) -> T:
     except asyncio.CancelledError:
         await asyncio.gather(task, return_exceptions=True)
         raise
-
-
-def _knowledge_key(title: str, chapter: str) -> str:
-    fields = [
-        " ".join(unicodedata.normalize("NFKC", value).casefold().split())
-        for value in (title, chapter)
-    ]
-    return sha256(json.dumps(fields, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 class PostgresMaterialProcessing:
@@ -185,7 +176,7 @@ class PostgresMaterialProcessing:
                 )
                 if not title or not chapter or not description:
                     raise ContractError("MODEL_OUTPUT_INVALID", "知识点缺少可保存的内容。")
-                key = _knowledge_key(title, chapter)
+                key = knowledge_key(title, chapter)
                 if key not in points:
                     points[key] = NormalizedPoint(
                         knowledge_point_id=str(uuid5(UUID(batch.course_id), key)),
@@ -346,7 +337,7 @@ class PostgresMaterialProcessing:
                 new_point = insert(KnowledgePointRow).values(
                     id=point.knowledge_point_id,
                     course_id=material.course_id,
-                    normalized_key=_knowledge_key(point.title, point.chapter),
+                    normalized_key=knowledge_key(point.title, point.chapter),
                     title=point.title,
                     chapter=point.chapter,
                     description=point.description,

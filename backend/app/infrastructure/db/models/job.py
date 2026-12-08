@@ -1,6 +1,16 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, UniqueConstraint, Uuid, false, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    UniqueConstraint,
+    Uuid,
+    false,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -13,6 +23,7 @@ class JobRow(Base):
     __table_args__ = (
         UniqueConstraint("material_id", "material_revision", name="uq_jobs_material_revision"),
         Index("ix_jobs_queue", "status", "available_at", "id"),
+        CheckConstraint("tool_calls BETWEEN 0 AND 30", name="ck_jobs_tool_calls"),
     )
 
     id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
@@ -36,3 +47,14 @@ class JobRow(Base):
     error: Mapped[JsonDetails | None] = mapped_column(JSONB(none_as_null=True))
     cancel_requested: Mapped[bool] = mapped_column(server_default=false())
     spent_micros: Mapped[int] = mapped_column(server_default="0")
+    tool_calls: Mapped[int] = mapped_column(server_default="0")
+
+
+class JobToolEvidenceRow(Base):
+    __tablename__ = "job_tool_evidence"
+
+    job_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True
+    )
+    generation: Mapped[int] = mapped_column(primary_key=True)
+    chunk_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)

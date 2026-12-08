@@ -8,9 +8,15 @@ from app.application.schemas.api.generated import (
     DeleteCounts,
     DeleteResponse,
     JobReceipt,
+    KnowledgeCreateRequest,
+    KnowledgeMutationResponse,
+    KnowledgePatchRequest,
+    KnowledgePoint,
+    KnowledgePointList,
     MaterialList,
     MaterialPagesResponse,
     ReprocessRequest,
+    SourceRef,
     UploadReceipt,
 )
 from app.domain.delete_previews import DeleteImpact
@@ -41,6 +47,17 @@ class MaterialFile:
     material_id: str
     file_name: str
     size_bytes: int
+
+
+@dataclass(frozen=True)
+class MaterialSearchChunk:
+    source: SourceRef
+    text: str
+    cosine_score: float | None
+
+
+class MaterialQueryEmbedding(Protocol):
+    def query_vector(self, query: str) -> list[float]: ...
 
 
 @dataclass(frozen=True)
@@ -85,11 +102,38 @@ class MaterialRepository(Protocol):
 
     async def list_materials(self, token_hash: bytes, course_id: str) -> MaterialList: ...
 
+    async def list_knowledge_points(
+        self, token_hash: bytes, course_id: str, included: bool | None
+    ) -> KnowledgePointList: ...
+
+    async def create_knowledge_point(
+        self,
+        token_hash: bytes,
+        csrf: str | None,
+        course_id: str,
+        request: KnowledgeCreateRequest,
+        request_hash: bytes,
+    ) -> KnowledgePoint: ...
+
+    async def update_knowledge_point(
+        self, token_hash: bytes, csrf: str | None, point_id: str, request: KnowledgePatchRequest
+    ) -> KnowledgeMutationResponse: ...
+
     async def get_file(self, token_hash: bytes, material_id: str) -> MaterialFile: ...
 
     async def get_pages(
         self, token_hash: bytes, material_id: str, first: int, last: int
     ) -> MaterialPagesResponse: ...
+
+    async def get_source(self, token_hash: bytes, chunk_id: str) -> SourceRef: ...
+
+    async def has_searchable_chunks(
+        self, token_hash: bytes, csrf_token: str | None, course_id: str
+    ) -> bool: ...
+
+    async def search_chunks(
+        self, token_hash: bytes, csrf_token: str | None, course_id: str, vector: list[float]
+    ) -> list[MaterialSearchChunk]: ...
 
     async def reprocess(
         self,

@@ -1043,6 +1043,8 @@ Job 执行错误独立于 HTTP：`MODEL_TIMEOUT`、`MODEL_UNAVAILABLE`、`MODEL_
 
 **响应 `200`**
 
+按章节、标题和知识点 ID 升序返回。`total` 为筛选后的知识点数量。`included` 表示复习范围，`eligibleForAssessment` 由该知识点是否至少有一条有效来源决定。失效来源保留文件名和物理页码，`valid` 为 `false`。
+
 ```json
 {
   "items": [
@@ -1076,6 +1078,8 @@ Job 执行错误独立于 HTTP：`MODEL_TIMEOUT`、`MODEL_UNAVAILABLE`、`MODEL_
 ### API-22 `POST /courses/{courseId}/knowledge-points`
 
 **需求：** UC-02。人工新增，sourceChunkIds 默认 []；chapter 默认“未分类”，description 默认空；included 默认 true。无有效来源不参与自动出题；手动复习可用。
+
+来源必须是本人该课程已发布的有效片段。纳入复习范围的新知识点提升 `inputRevision`。服务端按课程、规范化章节和标题判重。同幂等键和同一请求内容重放原 `201`，同幂等键使用不同内容返回 `409 IDEMPOTENCY_CONFLICT`。不同请求新增同章同名知识点返回 `409 INVALID_STATE`，用户可编辑已有知识点。
 
 **请求**
 
@@ -1112,6 +1116,8 @@ Job 执行错误独立于 HTTP：`MODEL_TIMEOUT`、`MODEL_UNAVAILABLE`、`MODEL_
 ### API-23 `PATCH /knowledge-points/{id}`
 
 **需求：** UC-02。可改 title/chapter/description/included/sourceChunkIds（整量替换引用）。保留来源历史及 origin；若人工修正自动提取点，origin 仍为 generated，变更审计另存；变更仅影响后续生成，不覆盖原测验/计划。
+
+`sourceChunkIds` 省略时沿用当前来源，传空数组时移除全部当前引用。替换时每个片段必须属于本人该课程，已发布且有效。移除的引用保留历史，编辑审计保存变更前后的字段与来源 ID。重复提交相同字段和当前修订号时返回当前状态。实际变更提升知识点 `revision`，涉及复习范围内知识点的变更同时提升 `inputRevision` 并返回复核提示。章节或标题变更引发同章同名冲突时返回 `409 INVALID_STATE`。
 
 **请求**
 
@@ -1167,18 +1173,28 @@ Job 执行错误独立于 HTTP：`MODEL_TIMEOUT`、`MODEL_UNAVAILABLE`、`MODEL_
 
 ### API-24 `POST /courses/{courseId}/search`
 
-**需求：** P0 SC-01/04 来源定位。本地 RAG 检索，不调用外部模型，不需模型授权；仅本人该课程 ready 且发布片段；query 1–1000、topK 默认5（1–10）。
+P0 SC-01/04 来源定位。服务端验证会话、CSRF 和课程归属，仅检索本人课程中已发布、有效且资料状态为 `ready` 的片段。检索使用本地 BM25 和 E5 向量。
+
+BM25 按课程计算词频和文档频率。连续中文按相邻双字切分，字母、数字和编号按词匹配。
 
 **请求**
+
+- `query` 必填，去除首尾空白后长 1–1000 字符。
+- `limit` 可选，每页条数，默认 5，取值为 1–10 的整数。
+- `offset` 可选，当前页在结果列表中的起始位置，默认 0，取值为非负整数。
 
 ```json
 {
   "query": "时间片轮转",
-  "topK": 5
+  "limit": 5,
+  "offset": 0
 }
 ```
 
 **响应 `200`**
+
+- 两路各取最多 30 个候选，按 `chunkId` 去重，经等权 RRF（`k = 60`）融合后按 `score` 降序、`chunkId` 升序排列，再取最多 30 条作为可浏览范围。`score` 是 0–1 的归一化融合分数，两路均排第 1 的片段得 1 分。向量路候选使用 §5.1 的余弦相似度门槛。
+- `total` 为应用 30 条上限后、分页前的命中数。`items` 从 `offset` 开始取最多 `limit` 条。结果不足时返回实际条数。无命中时 `items` 为 `[]`，`total` 为 `0`。`offset` 达到或超过 `total` 时返回空页。
 
 ```json
 {
@@ -1186,7 +1202,7 @@ Job 执行错误独立于 HTTP：`MODEL_TIMEOUT`、`MODEL_UNAVAILABLE`、`MODEL_
     {
       "chunkId": "chunk_01",
       "text": "轮转调度使用时间片。",
-      "score": 0.83,
+      "score": 1.0,
       "source": {
         "chunkId": "chunk_01",
         "materialId": "mat_01",
@@ -1200,7 +1216,11 @@ Job 执行错误独立于 HTTP：`MODEL_TIMEOUT`、`MODEL_UNAVAILABLE`、`MODEL_
 }
 ```
 
-**特有失败：** 无额外业务错误；适用第 2 节通用错误。
+**资料页交互**
+
+学生输入关键词后点击「检索来源」。页面代码发起首屏请求，并在下一页的 `offset` 小于 `total` 时显示「加载更多」。下一页的 `offset` 等于本页起始位置加本页返回条数。页面按片段 ID 去重后追加结果。更换关键词或课程后，从 `offset=0` 开始。资料在两次请求之间变更时，排序和 `total` 可能变化。
+
+参数、权限和其他错误适用第 2 节。
 
 ### API-25 `GET /sources/{chunkId}`
 
@@ -3402,7 +3422,7 @@ Design §7 的显示主题、学习模式、字号、阅读重点与个人笔记
 ### 5.1 PDF、来源、评分
 
 - 解析以 PyMuPDF 逐页提取文本，按原 PDF 物理页号1起；空白或不可提取页记录 unparsedPages；至少一页有效文本才允许继续。不把扫描页 OCR 作为 P0。资料批量上传每份单独 Job；总容量在登记事务加锁验证。重复同一上传幂等键不重复写入；相同 SHA-256 的不同用户文件必须隔离，首版同一课程未删除的相同文件返回 409 INVALID_STATE（已有文件可查询）。
-- E5 检索基线：`intfloat/multilingual-e5-small`，384维向量、归一化；本地 tokenizer 切片每段最多 384 tokens（含前缀后的总长度须 ≤512），重叠64 tokens，不跨 PDF 页。文本空白规范化，保留页号和 chunk 序号；query 使用 `query: ` 前缀、文档 `passage: `，cosine 相似度 `1 - cosine_distance`，排序 score DESC/chunk_id ASC；按用户、课程、资料 ready、chunk published/valid 过滤后做精确检索，默认 top_k=5、上限10。初始相似度门槛 0.65（不是事实正确性保证）；不足时返回少量或空数组。对知识点引用必须确认为本次输入或本次工具返回的合法片段 ID。模型不能提供或修改真实文件名/页码；服务端根据 ID 回填。解析及检索配置作为默认可复现实验基线，QA 可做对照，不擅自修改共享默认值。
+- E5 检索使用 `intfloat/multilingual-e5-small` 的 384 维归一化向量。文本空白规范化后，本地 tokenizer 在单个 PDF 页内切出最多 384 tokens 的片段，重叠 64 tokens，保留 PDF 物理页号和片段序号。查询使用 `query: ` 前缀，文档使用 `passage: ` 前缀，模型输入最多 512 tokens。服务端按用户、课程、资料 ready 和片段已发布且有效过滤，通过 `1 - cosine_distance` 计算相似度，按相似度降序、片段 ID 升序排序，初始相似度门槛为 0.65。用户资料页按 API-24 融合排序和分页，模型取证条数见 §7.2。知识点引用必须来自本次合法输入或工具返回的片段 ID，服务端据此回填真实文件名和页码。QA 以本节作为解析和向量检索的对照配置。
 - 知识点生成按单资料归并，规范化标题+章节去重；同课程同规范化标题/章节自动合并来源，已人工修正的标题/范围不被后台覆盖（保留独立稳定 ID，归并仅追加有效来源）；结构及来源检查通过才发布。来源失效保留历史记录，仅有效来源可供新出题；已提交测验历史保留。未交卷试卷若引用资料已失效，交卷前复核题目，受影响题标 invalid，仍可提交所有答案、仅有效题计分，若无有效题返回无有效评分。原题快照保留，前端不得显示已删除资料正文。
 - 所有测验为4选1，选项 A/B/C/D，恰好一个参考答案；每题一个主要知识点，题干去重（规范化 trim+空白折叠+casefold）。所有有效题等权，得分 = round(100×正确数/有效数,2)，十进制 HALF_UP；有效题数0时 score=null、correctCount=0。每知识点按该次有效题统计；最近有效测验按 submittedAt DESC,submissionId ASC 取第一条。反馈使题 pending_review 并重算所属测验；删除答卷时回退更早有效指标；原始答题事实不被改写，除用户明确删除。自评独立存储，清除自评自动回退 measurement 或 unknown；规划依据自评优先。任务完成不修改 mastery。重复交卷同键回放原成功，GET results 及不同键同答卷返回当前重算结果。
 - 课程/范围/时间/测验变化仅提示影响；旧计划有效状态计算：已完成记录保留，不再参与新排程；课程被删或必要资料全部失效 → unavailable；未完成任务越界、冲突、依赖变化、时间过去且未完成 → needs_adjustment（overdue 独立），其余 valid；重规划由用户发起。手动无来源知识点的任务允许 sourceRefs=[]，不会仅因无引用被标 unavailable；自动任务依赖来源全部失效则必须提示补充或用户明确移除。
@@ -3932,6 +3952,8 @@ Python：`async search_course_chunks(ctx: JobContext, course_id: str, query: str
 **Tool 2: resolveSource**
 
 Python：`async resolve_source(ctx: JobContext, chunk_id: str) -> SourceRef`。LLM tool name `resolveSource`；仅本 Job 输入/已返回证据 ID、所属本人课程且有效；不存在/不授权返回 NOT_FOUND，已失效 INVALID_SOURCE；暂存来源由内部 port 校验，不暴露任意待发布片段。返回真实元数据，模型不可改写。
+
+资料 Worker 提供绑定当前 Job 的只读端口。调用次数按 Job 持久化，返回的证据按执行代次登记。当前资料生成流程将本资料暂存片段作为结构化输入，模型主动调用工具由后续模型适配接入。
 
 ```json
 {

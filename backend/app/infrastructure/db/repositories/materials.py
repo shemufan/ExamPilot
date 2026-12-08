@@ -4,28 +4,43 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, case, delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.errors import ContractError
-from app.application.ports.materials import MaterialDeleteSnapshot, MaterialFile, StagedPdf
+from app.application.ports.materials import (
+    MaterialDeleteSnapshot,
+    MaterialFile,
+    MaterialSearchChunk,
+    StagedPdf,
+)
 from app.application.schemas.api.generated import (
     DeleteResponse,
     JobReceipt,
+    KnowledgeCreateRequest,
+    KnowledgeMutationResponse,
+    KnowledgePatchRequest,
+    KnowledgePoint,
+    KnowledgePointList,
     Material,
     MaterialList,
     MaterialPage,
     MaterialPagesResponse,
     PlanImpact,
     ReprocessRequest,
+    SourceRef,
     UploadReceipt,
 )
 from app.domain.delete_previews import DeleteImpact, DeletePreviewSigner
+from app.domain.knowledge import knowledge_key
 from app.infrastructure.db.models.course import CourseRow
 from app.infrastructure.db.models.idempotency import IdempotencyRow
 from app.infrastructure.db.models.job import JobRow
 from app.infrastructure.db.models.material import MaterialRow
 from app.infrastructure.db.models.material_result import (
+    KnowledgeEditRow,
+    KnowledgePointRow,
     KnowledgeSourceRow,
     MaterialCheckpointRow,
     MaterialChunkRow,
@@ -63,6 +78,32 @@ async def _active_course(database: AsyncSession, user_id: str, course_id: str) -
         if existing is not None:
             return
     raise ContractError("NOT_FOUND", "课程不存在。")
+
+
+def published_chunk_query(user_id: str, course_id: str):
+    return (
+        select(
+            MaterialChunkRow.id,
+            MaterialChunkRow.material_id,
+            MaterialRow.file_name,
+            MaterialChunkRow.page,
+            MaterialChunkRow.text,
+        )
+        .select_from(MaterialChunkRow)
+        .join(MaterialRow, MaterialRow.id == MaterialChunkRow.material_id)
+        .join(CourseRow, CourseRow.id == MaterialRow.course_id)
+        .where(
+            CourseRow.id == course_id,
+            CourseRow.user_id == user_id,
+            CourseRow.deleted_at.is_(None),
+            MaterialRow.user_id == user_id,
+            MaterialRow.deleted_at.is_(None),
+            MaterialRow.status == "ready",
+            MaterialChunkRow.valid.is_(True),
+            MaterialChunkRow.text.is_not(None),
+            MaterialChunkRow.text != "",
+        )
+    )
 
 
 async def require_material_consent(
@@ -127,9 +168,107 @@ async def material_delete_impact(database: AsyncSession, ids: Sequence[str]) -> 
         select(KnowledgeSourceRow.knowledge_point_id)
         .distinct()
         .join(MaterialChunkRow, MaterialChunkRow.id == KnowledgeSourceRow.chunk_id)
-        .where(MaterialChunkRow.material_id.in_(ids), MaterialChunkRow.valid.is_(True))
+        .where(
+            MaterialChunkRow.material_id.in_(ids),
+            MaterialChunkRow.valid.is_(True),
+            KnowledgeSourceRow.current.is_(True),
+        )
     )
     return DeleteImpact(material_ids=tuple(sorted(ids)), knowledge_point_ids=tuple(sorted(points)))
+
+
+def _knowledge_response(point: KnowledgePointRow, sources: list[SourceRef]) -> KnowledgePoint:
+    return KnowledgePoint(
+        id=point.id,
+        course_id=point.course_id,
+        title=point.title,
+        chapter=point.chapter,
+        description=point.description,
+        included=point.included,
+        origin=point.origin,
+        revision=point.revision,
+        sources=sources,
+        eligible_for_assessment=any(source.valid for source in sources),
+    )
+
+
+async def _unique_knowledge_key(
+    database: AsyncSession, course_id: str, key: str, point_id: str | None = None
+) -> None:
+    current = await database.scalar(
+        select(KnowledgePointRow.id).where(
+            KnowledgePointRow.course_id == course_id,
+            KnowledgePointRow.normalized_key == key,
+        )
+    )
+    if current is not None and current != point_id:
+        raise ContractError("INVALID_STATE", "该课程的同一章节已有同名知识点，请编辑已有知识点。")
+
+
+async def _knowledge_sources(
+    database: AsyncSession,
+    user_id: str,
+    course_id: str,
+    *,
+    point_id: str | None = None,
+    chunk_ids: Sequence[str] = (),
+) -> list[SourceRef]:
+    valid = and_(
+        MaterialChunkRow.valid.is_(True),
+        MaterialRow.status == "ready",
+        MaterialRow.deleted_at.is_(None),
+    )
+    query = (
+        select(
+            MaterialChunkRow.id,
+            MaterialChunkRow.material_id,
+            MaterialRow.file_name,
+            MaterialChunkRow.page,
+            valid,
+        )
+        .select_from(MaterialChunkRow)
+        .join(MaterialRow, MaterialRow.id == MaterialChunkRow.material_id)
+        .where(MaterialRow.course_id == course_id, MaterialRow.user_id == user_id)
+        .order_by(MaterialChunkRow.material_id, MaterialChunkRow.page, MaterialChunkRow.id)
+    )
+    if point_id is not None:
+        query = query.join(KnowledgeSourceRow, KnowledgeSourceRow.chunk_id == MaterialChunkRow.id)
+        query = query.where(
+            KnowledgeSourceRow.knowledge_point_id == point_id, KnowledgeSourceRow.current.is_(True)
+        )
+    else:
+        if not chunk_ids:
+            return []
+        if not all(_canonical_uuid(chunk_id) for chunk_id in chunk_ids):
+            raise ContractError("INVALID_SOURCE", "只能引用本课程已发布的有效片段。")
+        query = query.where(MaterialChunkRow.id.in_(chunk_ids), valid)
+    rows = (await database.execute(query)).all()
+    if point_id is None and len(rows) != len(chunk_ids):
+        raise ContractError("INVALID_SOURCE", "只能引用本课程已发布的有效片段。")
+    return [
+        SourceRef(
+            chunk_id=chunk, material_id=material, file_name=file_name, page=page, valid=is_valid
+        )
+        for chunk, material, file_name, page, is_valid in rows
+    ]
+
+
+async def _add_knowledge_sources(
+    database: AsyncSession, point_id: str, chunk_ids: set[str]
+) -> None:
+    if chunk_ids:
+        await database.execute(
+            insert(KnowledgeSourceRow)
+            .values(
+                [
+                    {"knowledge_point_id": point_id, "chunk_id": chunk_id}
+                    for chunk_id in sorted(chunk_ids)
+                ]
+            )
+            .on_conflict_do_update(
+                index_elements=["knowledge_point_id", "chunk_id"], set_={"current": True}
+            )
+        )
 
 
 async def invalidate_materials(database: AsyncSession, ids: Sequence[str], now: datetime) -> None:
@@ -223,6 +362,249 @@ class PostgresMaterials:
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 
+    async def list_knowledge_points(
+        self, token_hash: bytes, course_id: str, included: bool | None
+    ) -> KnowledgePointList:
+        try:
+            async with self.sessions.begin() as database:
+                session, now = await lock_active_session(database, token_hash)
+                if not _canonical_uuid(course_id):
+                    raise ContractError("NOT_FOUND", "课程不存在。")
+
+                points_filter = KnowledgePointRow.course_id == CourseRow.id
+                if included is not None:
+                    points_filter = and_(points_filter, KnowledgePointRow.included.is_(included))
+
+                sources = (
+                    select(
+                        KnowledgeSourceRow.knowledge_point_id,
+                        MaterialChunkRow.id.label("chunk_id"),
+                        MaterialChunkRow.material_id,
+                        MaterialChunkRow.page,
+                        MaterialRow.file_name,
+                        and_(
+                            MaterialChunkRow.valid.is_(True),
+                            MaterialRow.status == "ready",
+                            MaterialRow.deleted_at.is_(None),
+                        ).label("valid"),
+                    )
+                    .select_from(KnowledgeSourceRow)
+                    .join(MaterialChunkRow, MaterialChunkRow.id == KnowledgeSourceRow.chunk_id)
+                    .join(MaterialRow, MaterialRow.id == MaterialChunkRow.material_id)
+                    .where(
+                        MaterialRow.course_id == course_id,
+                        MaterialRow.user_id == session.user_id,
+                        KnowledgeSourceRow.current.is_(True),
+                    )
+                    .subquery()
+                )
+                rows = (
+                    await database.execute(
+                        select(KnowledgePointRow, sources)
+                        .select_from(CourseRow)
+                        .outerjoin(KnowledgePointRow, points_filter)
+                        .outerjoin(sources, sources.c.knowledge_point_id == KnowledgePointRow.id)
+                        .where(
+                            CourseRow.id == course_id,
+                            CourseRow.user_id == session.user_id,
+                            CourseRow.deleted_at.is_(None),
+                        )
+                        .order_by(
+                            KnowledgePointRow.chapter,
+                            KnowledgePointRow.title,
+                            KnowledgePointRow.id,
+                            sources.c.material_id,
+                            sources.c.page,
+                            sources.c.chunk_id,
+                        )
+                    )
+                ).all()
+                if not rows:
+                    raise ContractError("NOT_FOUND", "课程不存在。")
+
+                points: dict[str, tuple[KnowledgePointRow, list[SourceRef]]] = {}
+                for point, _, chunk_id, material_id, page, file_name, valid in rows:
+                    if point is None:
+                        continue
+                    _, point_sources = points.setdefault(point.id, (point, []))
+                    if chunk_id is not None:
+                        point_sources.append(
+                            SourceRef(
+                                chunk_id=chunk_id,
+                                material_id=material_id,
+                                page=page,
+                                file_name=file_name,
+                                valid=valid,
+                            )
+                        )
+                items = [
+                    _knowledge_response(point, point_sources)
+                    for point, point_sources in points.values()
+                ]
+                refresh_idle_expiration(session, now)
+                return KnowledgePointList(items=items, total=len(items))
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def create_knowledge_point(
+        self,
+        token_hash: bytes,
+        csrf: str | None,
+        course_id: str,
+        request: KnowledgeCreateRequest,
+        request_hash: bytes,
+    ) -> KnowledgePoint:
+        try:
+            async with self.sessions.begin() as database:
+                user = await lock_account_for_session(database, token_hash)
+                session, now = await lock_active_session(database, token_hash)
+                check_csrf(session, csrf)
+                await _active_course(database, user.id, course_id)
+                path = f"/api/courses/{course_id}/knowledge-points"
+                previous = await database.get(
+                    IdempotencyRow, (user.id, "POST", path, request.idempotency_key)
+                )
+                refresh_idle_expiration(session, now)
+                if previous is not None:
+                    if previous.request_hash != request_hash:
+                        raise ContractError(
+                            "IDEMPOTENCY_CONFLICT", "该幂等键已用于其他知识点请求。"
+                        )
+                    return KnowledgePoint.model_validate(previous.response_body)
+
+                key = knowledge_key(request.title, request.chapter)
+                await _unique_knowledge_key(database, course_id, key)
+                sources = await _knowledge_sources(
+                    database, user.id, course_id, chunk_ids=request.source_chunk_ids
+                )
+                point = KnowledgePointRow(
+                    id=str(uuid4()),
+                    course_id=course_id,
+                    normalized_key=key,
+                    title=request.title,
+                    chapter=request.chapter,
+                    description=request.description,
+                    included=request.included,
+                    origin="manual",
+                    revision=1,
+                )
+                database.add(point)
+                await database.flush()
+                await _add_knowledge_sources(database, point.id, set(request.source_chunk_ids))
+                if point.included:
+                    user.input_revision += 1
+                result = _knowledge_response(point, sources)
+                database.add(
+                    IdempotencyRow(
+                        user_id=user.id,
+                        method="POST",
+                        path=path,
+                        key=request.idempotency_key,
+                        request_hash=request_hash,
+                        status_code=201,
+                        response_body=result.model_dump(mode="json"),
+                    )
+                )
+                return result
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def update_knowledge_point(
+        self, token_hash: bytes, csrf: str | None, point_id: str, request: KnowledgePatchRequest
+    ) -> KnowledgeMutationResponse:
+        try:
+            async with self.sessions.begin() as database:
+                user = await lock_account_for_session(database, token_hash)
+                session, now = await lock_active_session(database, token_hash)
+                check_csrf(session, csrf)
+                point = None
+                if _canonical_uuid(point_id):
+                    point = await database.scalar(
+                        select(KnowledgePointRow)
+                        .join(CourseRow, CourseRow.id == KnowledgePointRow.course_id)
+                        .where(
+                            KnowledgePointRow.id == point_id,
+                            CourseRow.user_id == user.id,
+                            CourseRow.deleted_at.is_(None),
+                        )
+                    )
+                if point is None:
+                    raise ContractError("NOT_FOUND", "知识点不存在。")
+                if point.revision != request.revision:
+                    raise ContractError(
+                        "VERSION_CONFLICT",
+                        "知识点已更新，请刷新后重试。",
+                        details={
+                            "expectedRevision": request.revision,
+                            "currentRevision": point.revision,
+                        },
+                    )
+
+                sources = await _knowledge_sources(
+                    database, user.id, point.course_id, point_id=point_id
+                )
+                old_ids = {source.chunk_id for source in sources}
+                before = {
+                    "title": point.title,
+                    "chapter": point.chapter,
+                    "description": point.description,
+                    "included": point.included,
+                    "source_chunk_ids": sorted(old_ids),
+                }
+                changes = request.model_dump(mode="json", by_alias=False, exclude={"revision"})
+                if "source_chunk_ids" in changes:
+                    sources = await _knowledge_sources(
+                        database, user.id, point.course_id, chunk_ids=changes["source_chunk_ids"]
+                    )
+                    changes["source_chunk_ids"].sort()
+                after = before | changes
+                review = before != after and (before["included"] or after["included"])
+                if before != after:
+                    key = knowledge_key(after["title"], after["chapter"])
+                    await _unique_knowledge_key(database, point.course_id, key, point.id)
+                    point.title = after["title"]
+                    point.chapter = after["chapter"]
+                    point.description = after["description"]
+                    point.included = after["included"]
+                    point.normalized_key = key
+                    point.revision += 1
+                    if review:
+                        user.input_revision += 1
+                    new_ids = set(after["source_chunk_ids"])
+                    removed = old_ids - new_ids
+                    if removed:
+                        await database.execute(
+                            update(KnowledgeSourceRow)
+                            .where(
+                                KnowledgeSourceRow.knowledge_point_id == point.id,
+                                KnowledgeSourceRow.chunk_id.in_(removed),
+                            )
+                            .values(current=False)
+                        )
+                    await _add_knowledge_sources(database, point.id, new_ids - old_ids)
+                    database.add(
+                        KnowledgeEditRow(
+                            knowledge_point_id=point.id,
+                            revision=point.revision,
+                            edited_at=now,
+                            before=before,
+                            after=after,
+                        )
+                    )
+
+                refresh_idle_expiration(session, now)
+                return KnowledgeMutationResponse(
+                    knowledge_point=_knowledge_response(point, sources),
+                    input_revision=user.input_revision,
+                    plan_impact=PlanImpact(
+                        review_suggested=review,
+                        affected_task_keys=[],
+                        reasons=["PLANNING_INPUT_CHANGED"] if review else [],
+                    ),
+                )
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
     async def get_file(self, token_hash: bytes, material_id: str) -> MaterialFile:
         try:
             async with self.sessions.begin() as database:
@@ -270,6 +652,91 @@ class PostgresMaterials:
                         for page in range(first, last + 1)
                     ],
                 )
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def get_source(self, token_hash: bytes, chunk_id: str) -> SourceRef:
+        try:
+            async with self.sessions.begin() as database:
+                session, now = await lock_active_session(database, token_hash)
+                if not _canonical_uuid(chunk_id):
+                    raise ContractError("NOT_FOUND", "来源不存在。")
+
+                result = await database.execute(
+                    select(
+                        MaterialChunkRow.material_id,
+                        MaterialRow.file_name,
+                        MaterialChunkRow.page,
+                        MaterialChunkRow.valid,
+                    )
+                    .select_from(MaterialChunkRow)
+                    .join(MaterialRow, MaterialRow.id == MaterialChunkRow.material_id)
+                    .join(CourseRow, CourseRow.id == MaterialRow.course_id)
+                    .where(
+                        MaterialChunkRow.id == chunk_id,
+                        MaterialRow.user_id == session.user_id,
+                        CourseRow.user_id == session.user_id,
+                    )
+                )
+                source = result.one_or_none()
+                if source is None:
+                    raise ContractError("NOT_FOUND", "来源不存在。")
+
+                refresh_idle_expiration(session, now)
+                return SourceRef(
+                    chunk_id=chunk_id,
+                    material_id=source.material_id,
+                    file_name=source.file_name,
+                    page=source.page,
+                    valid=source.valid,
+                )
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def has_searchable_chunks(
+        self, token_hash: bytes, csrf_token: str | None, course_id: str
+    ) -> bool:
+        try:
+            async with self.sessions.begin() as database:
+                session, now = await lock_active_session(database, token_hash)
+                check_csrf(session, csrf_token)
+                await _active_course(database, session.user_id, course_id)
+                query = published_chunk_query(session.user_id, course_id)
+                has_chunks = await database.scalar(select(query.exists()))
+                refresh_idle_expiration(session, now)
+                return bool(has_chunks)
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def search_chunks(
+        self, token_hash: bytes, csrf_token: str | None, course_id: str, vector: list[float]
+    ) -> list[MaterialSearchChunk]:
+        try:
+            async with self.sessions.begin() as database:
+                session, now = await lock_active_session(database, token_hash)
+                check_csrf(session, csrf_token)
+                await _active_course(database, session.user_id, course_id)
+                cosine_score = (1 - MaterialChunkRow.embedding.cosine_distance(vector)).label(
+                    "cosine_score"
+                )
+                rows = await database.execute(
+                    published_chunk_query(session.user_id, course_id).add_columns(cosine_score)
+                )
+                refresh_idle_expiration(session, now)
+                return [
+                    MaterialSearchChunk(
+                        source=SourceRef(
+                            chunk_id=row.id,
+                            material_id=row.material_id,
+                            file_name=row.file_name,
+                            page=row.page,
+                            valid=True,
+                        ),
+                        text=row.text,
+                        cosine_score=row.cosine_score,
+                    )
+                    for row in rows
+                ]
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 
