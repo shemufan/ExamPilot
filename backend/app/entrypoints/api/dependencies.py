@@ -20,6 +20,7 @@ from app.application.services.accounts_courses.course_update import CourseUpdate
 from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.health import HealthService
+from app.application.services.model_consents import ModelConsentService
 from app.domain.contract_types import IdempotencyKey
 from app.domain.delete_previews import DELETE_PREVIEW_MAX_TOKEN_LENGTH
 from app.domain.sessions import hash_session_token, is_session_token
@@ -96,6 +97,10 @@ def get_course_listing_service(request: Request) -> CourseListingService:
 
 def get_course_update_service(request: Request) -> CourseUpdateService:
     return request.app.state.runtime.course_update
+
+
+def get_model_consent_service(request: Request) -> ModelConsentService:
+    return request.app.state.runtime.model_consents
 
 
 def session_cookie_secure(request: Request) -> bool:

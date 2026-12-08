@@ -3,7 +3,13 @@ import asyncio
 from alembic import context
 
 from app.config import Settings
-from app.infrastructure.db.models import availability, course, idempotency, session  # noqa: F401
+from app.infrastructure.db.models import (  # noqa: F401
+    availability,
+    course,
+    idempotency,
+    model_consent,
+    session,
+)
 from app.infrastructure.db.session import Base, configure_event_loop, create_database_engine
 
 target_metadata = Base.metadata

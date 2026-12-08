@@ -17,11 +17,13 @@ from app.application.services.accounts_courses.course_update import CourseUpdate
 from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.health import HealthService
+from app.application.services.model_consents import ModelConsentService
 from app.config import Settings
 from app.domain.delete_previews import DELETE_PREVIEW_KEY_BYTES, DeletePreviewSigner
 from app.infrastructure.db.repositories.account_sessions import PostgresAccountSessionRepository
 from app.infrastructure.db.repositories.availability import PostgresAvailabilityRepository
 from app.infrastructure.db.repositories.courses import PostgresCourseRepository
+from app.infrastructure.db.repositories.model_consents import PostgresModelConsentRepository
 from app.infrastructure.db.repositories.sessions import PostgresSessionRepository
 from app.infrastructure.db.repositories.users import PostgresUserRepository
 from app.infrastructure.db.session import (
@@ -49,6 +51,7 @@ class Runtime:
     course_detail: CourseDetailService
     course_listing: CourseListingService
     course_update: CourseUpdateService
+    model_consents: ModelConsentService
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -86,4 +89,5 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
         course_detail=CourseDetailService(courses),
         course_listing=CourseListingService(courses),
         course_update=CourseUpdateService(courses),
+        model_consents=ModelConsentService(PostgresModelConsentRepository(sessions)),
     )

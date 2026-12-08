@@ -2996,7 +2996,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回本人授权的分页结果和筛选后的总数。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -3034,7 +3034,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 创建模型授权并返回授权记录。相同幂等请求返回原结果。 */
       201: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -3071,7 +3071,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 成功，无响应体。 */
+      /** @description 授权已撤销或此前已撤销，无响应体。 */
       204: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
