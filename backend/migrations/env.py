@@ -7,6 +7,9 @@ from app.infrastructure.db.models import (  # noqa: F401
     availability,
     course,
     idempotency,
+    job,
+    material,
+    material_result,
     model_consent,
     session,
 )

@@ -3,7 +3,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.exc import InterfaceError, OperationalError
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.errors import ContractError
 from app.application.ports.courses import CourseDeletePreviewSnapshot
@@ -14,14 +14,19 @@ from app.application.schemas.api.generated import (
     DeleteResponse,
     PlanImpact,
 )
-from app.domain.delete_previews import DeleteImpact, DeletePreviewSigner
+from app.domain.delete_previews import DeletePreviewSigner
 from app.infrastructure.db.models.course import CourseRow
 from app.infrastructure.db.models.idempotency import IdempotencyRow
+from app.infrastructure.db.models.material import MaterialRow
 from app.infrastructure.db.repositories.account_sessions import (
     check_csrf,
     lock_account_for_session,
     lock_active_session,
     refresh_idle_expiration,
+)
+from app.infrastructure.db.repositories.materials import (
+    invalidate_materials,
+    material_delete_impact,
 )
 
 COURSE_LIMIT = 10
@@ -46,9 +51,18 @@ def _active_course_for_user(user_id: str, course_id: str) -> Select[tuple[Course
     return query.where(CourseRow.deleted_at.is_(None)) if query is not None else None
 
 
-def _delete_snapshot(row: CourseRow) -> CourseDeletePreviewSnapshot:
-    # Linked materials, assessments and plan tasks do not have persistence yet.
-    return CourseDeletePreviewSnapshot(row.user_id, row.id, row.revision, DeleteImpact())
+async def _delete_snapshot(database: AsyncSession, row: CourseRow) -> CourseDeletePreviewSnapshot:
+    ids = (
+        await database.scalars(
+            select(MaterialRow.id).where(
+                MaterialRow.course_id == row.id,
+                MaterialRow.user_id == row.user_id,
+                MaterialRow.deleted_at.is_(None),
+            )
+        )
+    ).all()
+    impact = await material_delete_impact(database, ids)
+    return CourseDeletePreviewSnapshot(row.user_id, row.id, row.revision, impact)
 
 
 class PostgresCourseRepository:
@@ -79,8 +93,18 @@ class PostgresCourseRepository:
     async def get_delete_preview(
         self, token_hash: bytes, course_id: str
     ) -> CourseDeletePreviewSnapshot | None:
-        row = await self._read_course(token_hash, course_id)
-        return _delete_snapshot(row) if row is not None else None
+        try:
+            async with self.sessions.begin() as database:
+                user = await lock_account_for_session(database, token_hash)
+                session, now = await lock_active_session(database, token_hash)
+                query = _active_course_for_user(user.id, course_id)
+                row = await database.scalar(query) if query is not None else None
+                if row is None:
+                    return None
+                refresh_idle_expiration(session, now)
+                return await _delete_snapshot(database, row)
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 
     async def _read_course(self, token_hash: bytes, course_id: str) -> CourseRow | None:
         try:
@@ -136,7 +160,7 @@ class PostgresCourseRepository:
 
                 now = (await database.execute(select(func.clock_timestamp()))).scalar_one()
                 claims = self.delete_preview_signer.verify(delete_token, now)
-                snapshot = _delete_snapshot(row)
+                snapshot = await _delete_snapshot(database, row)
                 if (
                     claims is None
                     or (claims.user_id, claims.resource_type, claims.resource_id)
@@ -153,8 +177,7 @@ class PostgresCourseRepository:
                             "currentRevision": row.revision,
                         },
                     )
-                if snapshot.impact != DeleteImpact():
-                    raise ContractError("INVALID_STATE", "该课程的关联数据尚无法清理。")
+                await invalidate_materials(database, snapshot.impact.material_ids, now)
 
                 row.deleted_at = now
                 row.revision += 1

@@ -1,0 +1,140 @@
+import json
+from collections.abc import Sequence
+from datetime import UTC
+from hashlib import sha256
+from pathlib import Path
+
+from app.application.errors import ContractError
+from app.application.ports.materials import (
+    MAX_UPLOAD_FILES,
+    MaterialFile,
+    MaterialFileStore,
+    MaterialRepository,
+    StagedPdf,
+    UploadedPdf,
+)
+from app.application.schemas.api.generated import (
+    DeletePreview,
+    DeleteResponse,
+    JobReceipt,
+    MaterialList,
+    MaterialPagesResponse,
+    ReprocessRequest,
+    UploadReceipt,
+)
+from app.domain.delete_previews import DELETE_PREVIEW_TTL, DeletePreviewClaims, DeletePreviewSigner
+
+
+class MaterialService:
+    def __init__(
+        self,
+        repository: MaterialRepository,
+        files: MaterialFileStore,
+        signer: DeletePreviewSigner | None,
+    ) -> None:
+        self.repository = repository
+        self.files = files
+        self.signer = signer
+
+    async def upload(
+        self,
+        token_hash: bytes,
+        csrf_token: str | None,
+        course_id: str,
+        consent_id: str,
+        idempotency_key: str,
+        uploads: Sequence[UploadedPdf],
+    ) -> UploadReceipt:
+        if not 1 <= len(uploads) <= MAX_UPLOAD_FILES:
+            raise ContractError("LIMIT_EXCEEDED", "每次上传须包含 1 至 5 份 PDF。")
+        if "\x00" in idempotency_key:
+            raise ContractError("INVALID_INPUT", "幂等键包含不支持的字符。")
+        await self.repository.authorize_upload(token_hash, csrf_token, course_id)
+        staged: list[StagedPdf] = []
+        try:
+            for upload in uploads:
+                staged.append(await self.files.stage(upload))
+            canonical = json.dumps(
+                {"consentId": consent_id, "files": [(f.file_name, f.sha256.hex()) for f in staged]},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            return await self.repository.register_upload(
+                token_hash,
+                csrf_token,
+                course_id,
+                consent_id,
+                idempotency_key,
+                sha256(canonical.encode("utf-8")).digest(),
+                staged,
+            )
+        finally:
+            for file in staged:
+                await self.files.discard_staged(file.id)
+
+    async def list(self, token_hash: bytes, course_id: str) -> MaterialList:
+        return await self.repository.list_materials(token_hash, course_id)
+
+    async def content(self, token_hash: bytes, material_id: str) -> tuple[MaterialFile, Path]:
+        file = await self.repository.get_file(token_hash, material_id)
+        return file, self.files.path(file.material_id)
+
+    async def pages(
+        self, token_hash: bytes, material_id: str, first: int, last: int
+    ) -> MaterialPagesResponse:
+        if last < first or last - first >= 10:
+            raise ContractError("INVALID_INPUT", "页码范围无效，一次最多读取 10 页。")
+        return await self.repository.get_pages(token_hash, material_id, first, last)
+
+    async def reprocess(
+        self, token_hash: bytes, csrf: str | None, material_id: str, request: ReprocessRequest
+    ) -> JobReceipt:
+        if "\x00" in request.idempotency_key:
+            raise ContractError("INVALID_INPUT", "幂等键包含不支持的字符。")
+        body = request.model_dump_json(exclude={"idempotency_key"})
+        return await self.repository.reprocess(
+            token_hash, csrf, material_id, request, sha256(body.encode("utf-8")).digest()
+        )
+
+    async def preview_delete(self, token_hash: bytes, material_id: str) -> DeletePreview:
+        snapshot = await self.repository.delete_snapshot(token_hash, material_id)
+        if self.signer is None:
+            raise ContractError("SERVICE_UNAVAILABLE", "资料删除预览尚未配置。")
+        expires = snapshot.now.astimezone(UTC).replace(microsecond=0) + DELETE_PREVIEW_TTL
+        claims = DeletePreviewClaims(
+            user_id=snapshot.user_id,
+            resource_type="material",
+            resource_id=snapshot.material_id,
+            revision=snapshot.revision,
+            impact_hash=snapshot.impact.fingerprint(),
+            expires_at=expires,
+        )
+        warnings = ["关联知识点的部分来源可能失效。"] if snapshot.impact.knowledge_point_ids else []
+        return DeletePreview(
+            resource_type="material",
+            resource_id=material_id,
+            delete_token=self.signer.sign(claims),
+            expires_at=expires,
+            counts=snapshot.counts(),
+            affected_task_keys=list(snapshot.impact.affected_task_keys),
+            warnings=warnings,
+        )
+
+    async def confirm_delete(
+        self,
+        token_hash: bytes,
+        csrf: str | None,
+        material_id: str,
+        delete_token: str,
+        idempotency_key: str,
+    ) -> DeleteResponse:
+        if "\x00" in idempotency_key:
+            raise ContractError("INVALID_INPUT", "幂等键包含不支持的字符。")
+        return await self.repository.delete_material(
+            token_hash,
+            csrf,
+            material_id,
+            delete_token,
+            idempotency_key,
+            sha256(delete_token.encode("utf-8")).digest(),
+        )

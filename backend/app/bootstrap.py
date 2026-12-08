@@ -17,12 +17,14 @@ from app.application.services.accounts_courses.course_update import CourseUpdate
 from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.health import HealthService
+from app.application.services.materials_knowledge.materials import MaterialService
 from app.application.services.model_consents import ModelConsentService
 from app.config import Settings
 from app.domain.delete_previews import DELETE_PREVIEW_KEY_BYTES, DeletePreviewSigner
 from app.infrastructure.db.repositories.account_sessions import PostgresAccountSessionRepository
 from app.infrastructure.db.repositories.availability import PostgresAvailabilityRepository
 from app.infrastructure.db.repositories.courses import PostgresCourseRepository
+from app.infrastructure.db.repositories.materials import PostgresMaterials
 from app.infrastructure.db.repositories.model_consents import PostgresModelConsentRepository
 from app.infrastructure.db.repositories.sessions import PostgresSessionRepository
 from app.infrastructure.db.repositories.users import PostgresUserRepository
@@ -32,6 +34,7 @@ from app.infrastructure.db.session import (
     create_session_factory,
 )
 from app.infrastructure.passwords import Argon2PasswordHasher
+from app.infrastructure.storage.material_files import PrivateMaterialFiles
 
 
 @dataclass
@@ -52,6 +55,8 @@ class Runtime:
     course_listing: CourseListingService
     course_update: CourseUpdateService
     model_consents: ModelConsentService
+    materials: MaterialService
+    material_repository: PostgresMaterials
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -71,6 +76,8 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
     )
     courses = PostgresCourseRepository(sessions, delete_preview_signer)
     availability = PostgresAvailabilityRepository(sessions)
+    files = PrivateMaterialFiles(config.private_storage_path)
+    material_repository = PostgresMaterials(sessions, files, delete_preview_signer)
     return Runtime(
         settings=config,
         engine=engine,
@@ -90,4 +97,6 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
         course_listing=CourseListingService(courses),
         course_update=CourseUpdateService(courses),
         model_consents=ModelConsentService(PostgresModelConsentRepository(sessions)),
+        materials=MaterialService(material_repository, files, delete_preview_signer),
+        material_repository=material_repository,
     )

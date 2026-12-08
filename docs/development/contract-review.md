@@ -26,7 +26,7 @@
 影响：能定义416的状态、JSON错误结构和Content-Range，但不能推定一个新业务error.code。
 处理：OpenAPI明确声明416及统一ErrorResponse，并用x-contract-review标记本条；未发明RANGE_NOT_SATISFIABLE等新枚举。
 最小修正建议：后端、前端、QA确认416使用现有哪个code，或通过正式变更新增专用code并同步枚举/测试。
-状态：结构与类型生成不阻塞；416分支的最终错误码约定仍未冻结，PDF真实接口实现前必须确认。
+决议：API-19 的不可满足字节范围返回 HTTP 416，JSON 复用 `INVALID_INPUT`，并携带 `Content-Range: bytes */<文件长度>`。请求头格式无效时返回 HTTP 400 `BAD_REQUEST`。这项约定已同步到 OpenAPI 和接口测试。
 
 ## CRV-04：描述空串是专门定义的例外
 

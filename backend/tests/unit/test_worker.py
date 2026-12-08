@@ -22,4 +22,4 @@ def test_independent_worker_entrypoint():
         timeout=15,
     )
     assert result.returncode == 0, result.stderr
-    assert "bootstrap_no_jobs" in result.stderr
+    assert "queue=postgresql mode=material_processing" in result.stderr

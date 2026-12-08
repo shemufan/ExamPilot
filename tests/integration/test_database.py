@@ -4,9 +4,10 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4, uuid5
 
 import httpx
+import pymupdf
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -14,13 +15,20 @@ from argon2 import PasswordHasher
 from pydantic import SecretStr
 from sqlalchemy import text
 
+from app.application.errors import ContractError
+from app.application.schemas.agent import KnowledgeOutput
+from app.application.schemas.agent.knowledge import KnowledgeCandidate
+from app.application.schemas.internal import ModelResponse, ModelUsage
 from app.application.services.accounts_courses.login import LoginService
 from app.bootstrap import build_runtime
 from app.config import Settings
 from app.domain.delete_previews import DeleteImpact, DeletePreviewSigner
 from app.entrypoints.api.dependencies import get_login_service
 from app.entrypoints.api.main import create_app
+from app.entrypoints.worker.materials import execute_material_job
 from app.infrastructure.db.models.availability import AvailabilityRow
+from app.infrastructure.db.repositories.material_jobs import PostgresMaterialJobs
+from app.infrastructure.db.repositories.material_processing import PostgresMaterialProcessing
 from app.infrastructure.db.session import configure_event_loop
 
 pytestmark = pytest.mark.integration
@@ -970,6 +978,375 @@ def test_course_delete_requires_an_unexpired_preview_of_the_current_version(data
                 assert deleted.json()["inputRevision"] == 3
             finally:
                 await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def _material_pdf(text_value):
+    with pymupdf.open() as document:
+        document.new_page().insert_text((40, 40), text_value)
+        return document.tobytes()
+
+
+def test_material_upload_is_atomic_and_idempotent(database_url, tmp_path, monkeypatch):
+    username = f"material{uuid4().hex[:20]}"
+    app = create_app(
+        Settings(app_env="test", database_url=database_url, private_storage_path=tmp_path)
+    )
+    first = ("files", ("one.pdf", _material_pdf("first lesson"), "application/pdf"))
+    second = ("files", ("two.pdf", _material_pdf("second lesson"), "application/pdf"))
+
+    async def exercise():
+        async with app.router.lifespan_context(app), _account_client(app) as client:
+            try:
+                await _register_account(client, username)
+                session = await _login_account(client, username)
+                headers = {"X-CSRF-Token": session["csrfToken"]}
+                course = await client.post(
+                    "/api/courses",
+                    headers=headers,
+                    json={"name": "测试课程", "examAt": None, "idempotencyKey": "course"},
+                )
+                assert course.status_code == 201, course.text
+                course_id = course.json()["id"]
+                consent = await client.post(
+                    "/api/model-consents",
+                    headers=headers,
+                    json={
+                        "purpose": "material_processing",
+                        "courseIds": [course_id],
+                        "dataCategories": ["course_text", "source_metadata"],
+                        "idempotencyKey": "consent",
+                    },
+                )
+                assert consent.status_code == 201, consent.text
+                path = f"/api/courses/{course_id}/materials"
+                fields = {"consentId": consent.json()["id"], "idempotencyKey": "upload"}
+                invalid = await client.post(
+                    path,
+                    headers=headers,
+                    data=fields,
+                    files=[first, ("files", ("bad.pdf", b"bad pdf", "application/pdf"))],
+                )
+                assert invalid.status_code == 400, invalid.text
+                assert invalid.json()["error"]["code"] == "INVALID_PDF"
+                assert not list(tmp_path.rglob("*.pdf")) and not list(tmp_path.rglob("*.part"))
+
+                storage = app.state.runtime.material_repository.files
+                promote = storage.promote
+                promoted = []
+
+                async def fail_second_promotion(material_id):
+                    if promoted:
+                        raise ContractError("SERVICE_UNAVAILABLE", "测试中的存储写入失败。")
+                    await promote(material_id)
+                    promoted.append(material_id)
+
+                with monkeypatch.context() as patched:
+                    patched.setattr(storage, "promote", fail_second_promotion)
+                    storage_error = await client.post(
+                        path, headers=headers, data=fields, files=[first, second]
+                    )
+                assert storage_error.status_code == 503 and len(promoted) == 1
+                assert not list(tmp_path.rglob("*.pdf")) and not list(tmp_path.rglob("*.part"))
+                assert (await client.get(path)).json() == {"items": [], "total": 0}
+
+                submitted, repeated = await asyncio.gather(
+                    *(
+                        client.post(path, headers=headers, data=fields, files=[first, second])
+                        for _ in range(2)
+                    )
+                )
+                assert submitted.status_code == repeated.status_code == 202, submitted.text
+                assert submitted.json() == repeated.json()
+                receipts = submitted.json()["jobs"]
+                assert len(receipts) == 2 and all(job["status"] == "pending" for job in receipts)
+                assert {file.stem for file in tmp_path.glob("*.pdf")} == {
+                    job["resourceId"] for job in receipts
+                }
+                listing = await client.get(path)
+                assert listing.status_code == 200, listing.text
+                assert listing.json()["total"] == 2
+                assert {item["jobId"] for item in listing.json()["items"]} == {
+                    job["jobId"] for job in receipts
+                }
+                material_path = f"/api/materials/{receipts[0]['resourceId']}"
+                original = await client.get(f"{material_path}/content")
+                assert original.status_code == 200 and original.content == first[1][1]
+                assert original.headers["content-type"] == "application/pdf"
+                assert original.headers["cache-control"] == "private, no-store"
+                part = await client.get(f"{material_path}/content", headers={"Range": "bytes=0-7"})
+                assert part.status_code == 206 and part.content == original.content[:8]
+                assert part.headers["Content-Range"] == f"bytes 0-7/{len(original.content)}"
+                outside = await client.get(
+                    f"{material_path}/content", headers={"Range": "bytes=999999-"}
+                )
+                assert outside.status_code == 416
+                assert outside.headers["Content-Range"] == f"bytes */{len(original.content)}"
+                assert outside.json()["error"]["code"] == "INVALID_INPUT"
+                pending = await client.get(
+                    f"{material_path}/pages", params={"fromPage": 1, "toPage": 1}
+                )
+                assert pending.status_code == 409
+                async with app.state.runtime.engine.connect() as connection:
+                    assert (
+                        await connection.scalar(
+                            text(
+                                "SELECT count(*) FROM jobs JOIN materials "
+                                "ON materials.id = jobs.material_id "
+                                "WHERE course_id = :course AND jobs.status = 'pending'"
+                            ),
+                            {"course": course_id},
+                        )
+                        == 2
+                    )
+
+                conflict = await client.post(
+                    path, headers=headers, data=fields, files=[second, first]
+                )
+                assert conflict.status_code == 409
+                assert conflict.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+                duplicate = await client.post(
+                    path, headers=headers, data={**fields, "idempotencyKey": "new"}, files=[first]
+                )
+                assert duplicate.status_code == 409
+                assert duplicate.json()["error"]["code"] == "INVALID_STATE"
+
+                extra = await client.post(
+                    path,
+                    headers=headers,
+                    data={**fields, "idempotencyKey": "more"},
+                    files=[
+                        (
+                            "files",
+                            (
+                                f"lesson-{index}.pdf",
+                                _material_pdf(f"lesson {index}"),
+                                "application/pdf",
+                            ),
+                        )
+                        for index in (3, 4)
+                    ],
+                )
+                assert extra.status_code == 202, extra.text
+                queue = PostgresMaterialJobs(app.state.runtime.sessions)
+                claims = await asyncio.gather(
+                    *(queue.claim(f"worker-{index}") for index in range(4))
+                )
+                running = [claim for claim in claims if claim is not None]
+                assert len(running) == 3
+                first_lease = running[0]
+                async with app.state.runtime.engine.begin() as connection:
+                    for table in ("jobs", "ai_slots"):
+                        key = "id" if table == "jobs" else "job_id"
+                        await connection.execute(
+                            text(
+                                f"UPDATE {table} SET lease_expires_at = "
+                                "now() - interval '1 second' "
+                                f"WHERE {key} = :job"
+                            ),
+                            {"job": first_lease.job_id},
+                        )
+                reclaimed = await queue.claim("takeover-worker")
+                assert reclaimed is not None and reclaimed.job_id == first_lease.job_id
+                assert reclaimed.generation == first_lease.generation + 1
+                assert await queue.heartbeat(first_lease) is False
+            finally:
+                await _delete_test_account(app, username)
+
+    asyncio.run(exercise())
+
+
+def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path):
+    usernames = [f"material{uuid4().hex[:20]}" for _ in range(2)]
+    app = create_app(
+        Settings(app_env="test", database_url=database_url, private_storage_path=tmp_path)
+    )
+
+    class TestEmbedding:
+        def __init__(self, *, fail=False):
+            self.fail = fail
+
+        def passages(self, page_text):
+            if self.fail:
+                raise ContractError("EMBEDDING_FAILED", "测试中的向量化失败。")
+            return [page_text]
+
+        def vectors(self, passages):
+            return [[1.0] + [0.0] * 383 for _ in passages]
+
+    class TestModel:
+        async def generate_structured(self, ctx, request):
+            chunk = str(uuid5(UUID(ctx.allowed_material_id), f"{ctx.input_revision}:1:0"))
+            return ModelResponse(
+                model_id="test-model",
+                output=KnowledgeOutput(
+                    schema_version="1.0",
+                    knowledge_points=[
+                        KnowledgeCandidate(
+                            local_key="one",
+                            title="Lesson",
+                            chapter="Test",
+                            description="An example lesson.",
+                            source_chunk_ids=[chunk],
+                        )
+                    ],
+                ),
+                usage=ModelUsage(input_tokens=5, output_tokens=5),
+                latency_ms=1,
+                cost_micros=0,
+            )
+
+    async def exercise():
+        async with (
+            app.router.lifespan_context(app),
+            _account_client(app) as client,
+            _account_client(app) as other,
+        ):
+            try:
+                for account, username in zip((client, other), usernames, strict=True):
+                    await _register_account(account, username)
+                login = await _login_account(client, usernames[0])
+                stranger = await _login_account(other, usernames[1])
+                headers = {"X-CSRF-Token": login["csrfToken"]}
+                course = await client.post(
+                    "/api/courses",
+                    headers=headers,
+                    json={
+                        "name": "课程",
+                        "examAt": None,
+                        "idempotencyKey": "course",
+                    },
+                )
+                assert course.status_code == 201, course.text
+                course_id = course.json()["id"]
+                consent = await client.post(
+                    "/api/model-consents",
+                    headers=headers,
+                    json={
+                        "purpose": "material_processing",
+                        "courseIds": [course_id],
+                        "dataCategories": ["course_text", "source_metadata"],
+                        "idempotencyKey": "consent",
+                    },
+                )
+                assert consent.status_code == 201, consent.text
+                consent_id = consent.json()["id"]
+                with pymupdf.open() as pdf:
+                    pdf.new_page().insert_text((40, 40), "A lesson with readable text")
+                    pdf.new_page()
+                    body = pdf.tobytes()
+                upload = await client.post(
+                    f"/api/courses/{course_id}/materials",
+                    headers=headers,
+                    data={"idempotencyKey": "upload", "consentId": consent_id},
+                    files={"files": ("讲义.pdf", body, "application/pdf")},
+                )
+                assert upload.status_code == 202, upload.text
+                (receipt,) = upload.json()["jobs"]
+                material_id = receipt["resourceId"]
+                path = f"/api/materials/{material_id}"
+                pages_query = {"fromPage": 1, "toPage": 2}
+                assert (await other.get(f"{path}/content")).status_code == 404
+                assert (await other.get(f"{path}/pages", params=pages_query)).status_code == 404
+                assert (await other.get(f"{path}/delete-preview")).status_code == 404
+
+                runtime = app.state.runtime
+                jobs = PostgresMaterialJobs(runtime.sessions)
+                ctx = await jobs.claim("test-worker-1")
+                assert ctx is not None and ctx.job_id == receipt["jobId"]
+                await execute_material_job(
+                    jobs,
+                    ctx,
+                    PostgresMaterialProcessing(
+                        jobs, runtime.material_repository.files, TestEmbedding(fail=True)
+                    ),
+                    TestModel(),
+                )
+                preview_before = await client.get(f"{path}/delete-preview")
+                assert preview_before.status_code == 200, preview_before.text
+                assert preview_before.json()["counts"]["knowledgePoints"] == 0
+
+                for _ in range(2):
+                    reprocessed = await client.post(
+                        f"{path}/reprocess",
+                        headers=headers,
+                        json={
+                            "revision": 1,
+                            "consentId": consent_id,
+                            "idempotencyKey": "retry-material",
+                        },
+                    )
+                    assert reprocessed.status_code == 202, reprocessed.text
+                    assert reprocessed.json()["resourceId"] == material_id
+                    if _ == 0:
+                        new_job = reprocessed.json()["jobId"]
+                    else:
+                        assert reprocessed.json()["jobId"] == new_job
+                assert new_job != receipt["jobId"]
+                ctx = await jobs.claim("test-worker-2")
+                assert ctx is not None and ctx.job_id == new_job and ctx.input_revision == 2
+                await execute_material_job(
+                    jobs,
+                    ctx,
+                    PostgresMaterialProcessing(
+                        jobs, runtime.material_repository.files, TestEmbedding()
+                    ),
+                    TestModel(),
+                )
+                pages = await client.get(f"{path}/pages", params=pages_query)
+                assert pages.status_code == 200, pages.text
+                assert pages.json()["pages"] == [
+                    {"page": 1, "text": "A lesson with readable text", "parsed": True},
+                    {"page": 2, "text": None, "parsed": False},
+                ]
+                assert pages.json()["totalPages"] == 2
+                preview = await client.get(f"{path}/delete-preview")
+                assert preview.status_code == 200, preview.text
+                assert preview.json()["counts"]["knowledgePoints"] == 1
+
+                delete_headers = {
+                    **headers,
+                    "Idempotency-Key": "delete",
+                    "X-Delete-Token": preview.json()["deleteToken"],
+                }
+                stale_headers = {
+                    **delete_headers,
+                    "X-Delete-Token": preview_before.json()["deleteToken"],
+                }
+                stale = await client.delete(path, headers=stale_headers)
+                assert (
+                    stale.status_code == 409
+                    and stale.json()["error"]["code"] == "DELETE_PREVIEW_STALE"
+                )
+                assert (
+                    await other.delete(
+                        path, headers={**delete_headers, "X-CSRF-Token": stranger["csrfToken"]}
+                    )
+                ).status_code == 404
+                deleted = await client.delete(path, headers=delete_headers)
+                assert deleted.status_code == 200, deleted.text
+                assert (await client.delete(path, headers=delete_headers)).json() == deleted.json()
+                unavailable = await client.get(f"{path}/content")
+                assert unavailable.status_code == 409
+                assert unavailable.json()["error"]["code"] == "INVALID_STATE"
+                assert (await client.get(f"{path}/pages", params=pages_query)).status_code == 404
+                assert (await client.get(f"/api/courses/{course_id}/materials")).json()[
+                    "total"
+                ] == 0
+                assert not (tmp_path / f"{material_id}.pdf").exists()
+                async with runtime.engine.connect() as connection:
+                    snapshot = await connection.execute(
+                        text(
+                            "SELECT valid, text, embedding IS NULL AS cleared FROM material_chunks "
+                            "WHERE material_id = :id"
+                        ),
+                        {"id": material_id},
+                    )
+                    assert snapshot.one() == (False, None, True)
+            finally:
+                for username in usernames:
+                    await _delete_test_account(app, username)
 
     asyncio.run(exercise())
 

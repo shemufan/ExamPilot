@@ -2,9 +2,18 @@ import argparse
 import asyncio
 import logging
 import signal
+from uuid import uuid4
+
+import httpx
+from sqlalchemy.exc import InterfaceError, OperationalError
 
 from app.bootstrap import build_runtime
+from app.entrypoints.worker.materials import execute_material_job
+from app.infrastructure.db.repositories.material_jobs import PostgresMaterialJobs
+from app.infrastructure.db.repositories.material_processing import PostgresMaterialProcessing
 from app.infrastructure.db.session import configure_event_loop
+from app.infrastructure.material_model import MaterialModel
+from app.infrastructure.storage.material_embedding import LocalMaterialEmbedding
 from app.logging import configure_logging
 
 logger = logging.getLogger(__name__)
@@ -13,10 +22,54 @@ logger = logging.getLogger(__name__)
 async def run_worker(stop: asyncio.Event, check_only: bool = False) -> None:
     runtime = build_runtime()
     configure_logging(runtime.settings.log_level)
-    logger.warning("worker_started mode=bootstrap_no_jobs queue=postgresql_not_implemented")
+    logger.info("worker_started queue=postgresql mode=material_processing")
     try:
-        if not check_only:
-            await stop.wait()
+        if check_only or stop.is_set():
+            return
+        jobs = PostgresMaterialJobs(runtime.sessions)
+        materials = runtime.material_repository
+        processing = PostgresMaterialProcessing(
+            jobs,
+            materials.files,
+            LocalMaterialEmbedding(runtime.settings.embedding_model_path),
+        )
+        owner = str(uuid4())
+        tasks: set[asyncio.Task] = set()
+        async with httpx.AsyncClient(follow_redirects=False) as client:
+            model = MaterialModel(runtime.settings, jobs, client)
+            try:
+                while not stop.is_set():
+                    for task in {task for task in tasks if task.done()}:
+                        tasks.remove(task)
+                        if not task.cancelled() and (error := task.exception()) is not None:
+                            logger.error(
+                                "material_job_failed_to_finish error_type=%s", type(error).__name__
+                            )
+                    try:
+                        await materials.cleanup_deleted()
+                        while (
+                            len(tasks) < runtime.settings.ai_max_concurrency and not stop.is_set()
+                        ):
+                            ctx = await jobs.claim(owner)
+                            if ctx is None:
+                                break
+                            tasks.add(
+                                asyncio.create_task(
+                                    execute_material_job(jobs, ctx, processing, model)
+                                )
+                            )
+                    except (InterfaceError, OperationalError) as error:
+                        logger.warning(
+                            "worker_queue_unavailable error_type=%s", type(error).__name__
+                        )
+                    try:
+                        await asyncio.wait_for(stop.wait(), timeout=1)
+                    except TimeoutError:
+                        pass
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
     finally:
         await runtime.close()
         logger.info("worker_stopped")
@@ -24,7 +77,7 @@ async def run_worker(stop: asyncio.Event, check_only: bool = False) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="ExamPilot bootstrap Worker; no task execution yet."
+        description="ExamPilot Worker for durable material processing."
     )
     parser.add_argument("--check", action="store_true", help="Validate bootstrap then exit.")
     options = parser.parse_args()

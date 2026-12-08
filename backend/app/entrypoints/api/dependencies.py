@@ -20,6 +20,7 @@ from app.application.services.accounts_courses.course_update import CourseUpdate
 from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.health import HealthService
+from app.application.services.materials_knowledge.materials import MaterialService
 from app.application.services.model_consents import ModelConsentService
 from app.domain.contract_types import IdempotencyKey
 from app.domain.delete_previews import DELETE_PREVIEW_MAX_TOKEN_LENGTH
@@ -46,7 +47,7 @@ class AccountSessionRequest:
 
 
 @dataclass(frozen=True)
-class CourseDeleteHeaders:
+class DeleteHeaders:
     delete_token: str = field(repr=False)
     idempotency_key: str
 
@@ -103,6 +104,10 @@ def get_model_consent_service(request: Request) -> ModelConsentService:
     return request.app.state.runtime.model_consents
 
 
+def get_material_service(request: Request) -> MaterialService:
+    return request.app.state.runtime.materials
+
+
 def session_cookie_secure(request: Request) -> bool:
     if request.url.scheme == "https":
         return True
@@ -129,18 +134,18 @@ async def get_csrf_header(request: Request) -> str | None:
     return values[0] if len(values) == 1 else None
 
 
-async def get_course_delete_headers(
+async def get_delete_headers(
     request: Request,
     delete_token: Annotated[
         str,
         Header(alias="X-Delete-Token", min_length=1, max_length=DELETE_PREVIEW_MAX_TOKEN_LENGTH),
     ],
     idempotency_key: Annotated[IdempotencyKey, Header(alias="Idempotency-Key")],
-) -> CourseDeleteHeaders:
+) -> DeleteHeaders:
     for name in ("X-Delete-Token", "Idempotency-Key"):
         if len(request.headers.getlist(name)) != 1:
             raise ContractError("BAD_REQUEST", "请求头只能提供一次。", details={"field": name})
-    return CourseDeleteHeaders(delete_token, idempotency_key)
+    return DeleteHeaders(delete_token, idempotency_key)
 
 
 def clear_session_cookie(response: Response, secure: bool) -> None:
