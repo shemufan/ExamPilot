@@ -3100,7 +3100,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回本人课程中未删除的资料及其当前任务。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -3140,7 +3140,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 整批文件已保存，并为每份资料登记了持久化任务。 */
       202: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -3211,11 +3211,11 @@ export interface operations {
       403: components["responses"]["Error403"];
       404: components["responses"]["Error404"];
       409: components["responses"]["Error409"];
-      /** @description 范围不满足；v2.0未指定此状态的专属error.code，见CRV-03。 */
+      /** @description 字节范围无法满足，error.code 为 INVALID_INPUT，Content-Range 为 bytes *\/文件长度。 */
       416: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
-          "Content-Range"?: string;
+          "Content-Range": string;
           [name: string]: unknown;
         };
         content: {
@@ -3242,7 +3242,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回指定范围内已发布的页文本与未解析页。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -3953,7 +3953,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 保留原资料 ID 并登记新的处理任务。 */
       202: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -4488,7 +4488,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回资料删除影响及限时签名凭证。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -4527,7 +4527,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 确认并执行资料删除，返回实际影响和新输入修订号。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];

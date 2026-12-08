@@ -70,6 +70,8 @@ npm run dev
 ```
 如需在前端开启 Mock，可在根 `.env` 设置 `VITE_USE_MOCK=true` 后重启 Vite。
 
+资料 Worker 从 PostgreSQL 领取待处理的 PDF。实际发布逐页文本和知识点需要在 `EMBEDDING_MODEL_PATH` 下挂载本地 `multilingual-e5-small` 的 `tokenizer.json` 以及 `onnx/model.onnx`（也支持根目录的 `model.onnx`），并在后端配置支持 Chat Completions JSON 模式的 HTTPS 端点、模型和密钥。费率使用 `LLM_INPUT_MICROS_PER_MILLION` 和 `LLM_OUTPUT_MICROS_PER_MILLION`，单位为每百万 token 对应的人民币微元。Worker 只读取本地模型文件，且每次外部请求前复核授权并预留费用。
+
 ## 常用检查与契约命令
 
 前端（`frontend/`）：

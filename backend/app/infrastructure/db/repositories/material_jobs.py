@@ -1,0 +1,224 @@
+from datetime import datetime, timedelta
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.application.errors import ContractError
+from app.application.schemas.internal import JobContext, WorkflowCancelled, WorkflowFailed
+from app.infrastructure.db.models.course import CourseRow
+from app.infrastructure.db.models.job import JobRow
+from app.infrastructure.db.models.material import MaterialRow
+from app.infrastructure.db.models.material_result import AiSlotRow
+from app.infrastructure.db.models.user import UserRow
+from app.infrastructure.db.repositories.materials import require_material_consent
+
+MATERIAL_BUDGET_MICROS = 1_000_000
+_LEASE = timedelta(seconds=60)
+_ATTEMPT_LIMIT = 3
+
+
+def _release(slot: AiSlotRow) -> None:
+    slot.job_id = None
+    slot.lease_expires_at = None
+
+
+def _finish_job(job: JobRow, slot: AiSlotRow) -> None:
+    job.lease_owner = None
+    job.lease_expires_at = None
+    _release(slot)
+
+
+class PostgresMaterialJobs:
+    def __init__(self, sessions: async_sessionmaker) -> None:
+        self.sessions = sessions
+
+    async def claim(self, owner: str) -> JobContext | None:
+        async with self.sessions.begin() as database:
+            now = await database.scalar(select(func.clock_timestamp()))
+            slot = await database.scalar(
+                select(AiSlotRow)
+                .where(
+                    or_(
+                        AiSlotRow.job_id.is_(None),
+                        AiSlotRow.lease_expires_at <= now,
+                    )
+                )
+                .order_by(AiSlotRow.job_id.is_(None), AiSlotRow.id)
+                .limit(1)
+                .with_for_update(skip_locked=True)
+            )
+            if slot is None:
+                return None
+
+            if slot.job_id is not None:
+                job = await database.get(JobRow, slot.job_id, with_for_update=True)
+                if job is None or job.status != "running":
+                    _release(slot)
+                    return None
+            else:
+                job = await database.scalar(
+                    select(JobRow)
+                    .where(
+                        JobRow.status == "pending",
+                        JobRow.available_at <= now,
+                    )
+                    .order_by(JobRow.created_at, JobRow.id)
+                    .limit(1)
+                    .with_for_update(skip_locked=True)
+                )
+            if job is None:
+                return None
+
+            material = await database.get(MaterialRow, job.material_id, with_for_update=True)
+            if material is None or material.deleted_at is not None or job.cancel_requested:
+                job.status = "cancelled"
+                _finish_job(job, slot)
+                return None
+            if material.revision != job.material_revision or job.attempt >= _ATTEMPT_LIMIT:
+                job.status = "failed"
+                job.error = {"code": "INPUT_CHANGED", "message": "任务已失效或执行次数已用完。"}
+                if material.revision == job.material_revision:
+                    material.status = "failed"
+                _finish_job(job, slot)
+                return None
+
+            now = await database.scalar(select(func.clock_timestamp()))
+            if job.attempt:
+                job.generation += 1
+            job.attempt += 1
+            job.status = "running"
+            job.error = None
+            job.lease_owner = owner
+            job.lease_expires_at = now + _LEASE
+            slot.job_id = job.id
+            slot.lease_expires_at = job.lease_expires_at
+            material.status = "processing"
+            return JobContext(
+                job_id=job.id,
+                user_id=material.user_id,
+                kind="material_processing",
+                allowed_course_ids=[material.course_id],
+                allowed_material_id=material.id,
+                consent_id=job.consent_id,
+                input_revision=job.material_revision,
+                generation=job.generation,
+                attempt=job.attempt,
+                lease_owner=owner,
+                schema_version="1.0",
+                budget_micros=MATERIAL_BUDGET_MICROS,
+                spent_micros=job.spent_micros,
+                cancel_requested=False,
+            )
+
+    async def _slot(self, database: AsyncSession, job_id: str) -> AiSlotRow | None:
+        return await database.scalar(
+            select(AiSlotRow).where(AiSlotRow.job_id == job_id).with_for_update()
+        )
+
+    @staticmethod
+    def _owns_job(job: JobRow | None, ctx: JobContext, now: datetime) -> bool:
+        return (
+            job is not None
+            and job.status == "running"
+            and job.lease_owner == ctx.lease_owner
+            and job.generation == ctx.generation
+            and job.lease_expires_at is not None
+            and job.lease_expires_at > now
+        )
+
+    async def heartbeat(self, ctx: JobContext) -> bool:
+        async with self.sessions.begin() as database:
+            slot = await self._slot(database, ctx.job_id)
+            job = await database.get(JobRow, ctx.job_id, with_for_update=True)
+            now = await database.scalar(select(func.clock_timestamp()))
+            if slot is None or not self._owns_job(job, ctx, now):
+                return False
+            slot.lease_expires_at = job.lease_expires_at = now + _LEASE
+            return True
+
+    async def lock_input(
+        self, database: AsyncSession, ctx: JobContext
+    ) -> tuple[JobRow, MaterialRow, datetime]:
+        job = await database.get(JobRow, ctx.job_id, with_for_update=True)
+        now = await database.scalar(select(func.clock_timestamp()))
+        if not self._owns_job(job, ctx, now):
+            raise ContractError("INPUT_CHANGED", "任务租约或执行代次已变化。")
+        material = await database.get(MaterialRow, job.material_id)
+        if material is None or material.deleted_at is not None or job.cancel_requested:
+            raise ContractError("JOB_CANCELLED", "资料已删除或任务已取消。")
+        if (
+            material.id != ctx.allowed_material_id
+            or material.revision != ctx.input_revision
+            or job.material_revision != ctx.input_revision
+            or material.user_id != ctx.user_id
+            or [material.course_id] != ctx.allowed_course_ids
+            or job.consent_id != ctx.consent_id
+        ):
+            raise ContractError("INPUT_CHANGED", "任务的资料、课程或授权已变化。")
+        course = await database.get(CourseRow, material.course_id)
+        if course is None or course.user_id != ctx.user_id or course.deleted_at is not None:
+            raise ContractError("INPUT_CHANGED", "任务的课程已变化。")
+        await require_material_consent(
+            database, ctx.user_id, material.course_id, job.consent_id, now
+        )
+        return job, material, now
+
+    async def reserve(self, ctx: JobContext, micros: int) -> None:
+        async with self.sessions.begin() as database:
+            await database.get(UserRow, ctx.user_id, with_for_update=True)
+            job, _, _ = await self.lock_input(database, ctx)
+            if job.spent_micros + micros > MATERIAL_BUDGET_MICROS:
+                raise ContractError("BUDGET_EXCEEDED", "超过本次资料处理预算。")
+            job.spent_micros += micros
+
+    async def settle(self, ctx: JobContext, reserved: int, actual: int) -> None:
+        async with self.sessions.begin() as database:
+            job = await database.get(JobRow, ctx.job_id, with_for_update=True)
+            now = await database.scalar(select(func.clock_timestamp()))
+            if self._owns_job(job, ctx, now):
+                job.spent_micros += actual - reserved
+
+    async def finish_failed(
+        self, ctx: JobContext, outcome: WorkflowFailed | WorkflowCancelled
+    ) -> None:
+        async with self.sessions.begin() as database:
+            slot = await self._slot(database, ctx.job_id)
+            job = await database.get(JobRow, ctx.job_id, with_for_update=True)
+            now = await database.scalar(select(func.clock_timestamp()))
+            if slot is None or not self._owns_job(job, ctx, now):
+                return
+            material = await database.get(MaterialRow, job.material_id, with_for_update=True)
+            if (
+                outcome.status == "cancelled"
+                or job.cancel_requested
+                or material.deleted_at is not None
+            ):
+                job.status = "cancelled"
+            elif outcome.error.retryable and job.attempt < _ATTEMPT_LIMIT:
+                job.status = "pending"
+                delay = max(
+                    2 if job.attempt == 1 else 5,
+                    outcome.error.details.get("retry_after_seconds", 0),
+                )
+                job.available_at = now + timedelta(seconds=min(30, delay))
+            else:
+                job.status = "failed"
+            if material.deleted_at is None and material.revision == job.material_revision:
+                material.status = "pending" if job.status == "pending" else "failed"
+            job.error = outcome.error.model_dump(mode="json")
+            _finish_job(job, slot)
+
+    async def lock_publication(
+        self, database: AsyncSession, ctx: JobContext
+    ) -> tuple[JobRow, MaterialRow, AiSlotRow, UserRow]:
+        user = await database.get(UserRow, ctx.user_id, with_for_update=True)
+        slot = await self._slot(database, ctx.job_id)
+        if user is None or slot is None:
+            raise ContractError("INPUT_CHANGED", "无法复核发布资格。")
+        job, material, _ = await self.lock_input(database, ctx)
+        return job, material, slot, user
+
+    def publish_success(self, job: JobRow, slot: AiSlotRow) -> None:
+        job.status = "succeeded"
+        job.error = None
+        _finish_job(job, slot)

@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_model: str = ""
     llm_api_key: SecretStr = SecretStr("")
+    llm_input_micros_per_million: int | None = Field(default=None, ge=0)
+    llm_output_micros_per_million: int | None = Field(default=None, ge=0)
 
     @field_validator("embedding_local_files_only")
     @classmethod

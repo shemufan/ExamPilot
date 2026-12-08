@@ -27,16 +27,16 @@ from app.domain.contract_types import Identifier
 from app.entrypoints.api.dependencies import (
     SESSION_WRITE_HEADERS,
     AccountSessionRequest,
-    CourseDeleteHeaders,
+    DeleteHeaders,
     get_account_session_request,
     get_course_creation_service,
-    get_course_delete_headers,
     get_course_delete_preview_service,
     get_course_delete_service,
     get_course_detail_service,
     get_course_listing_service,
     get_course_update_service,
     get_csrf_header,
+    get_delete_headers,
     require_same_origin,
     require_same_origin_json,
 )
@@ -167,7 +167,7 @@ async def delete_course(
     response: Response,
     account_session: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
     csrf_token: Annotated[str | None, Depends(get_csrf_header)],
-    headers: Annotated[CourseDeleteHeaders, Depends(get_course_delete_headers)],
+    headers: Annotated[DeleteHeaders, Depends(get_delete_headers)],
     service: Annotated[CourseDeleteService, Depends(get_course_delete_service)],
 ) -> DeleteResponse:
     result = await service.delete(

@@ -1,0 +1,599 @@
+import logging
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import and_, case, delete, func, select, update
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.application.errors import ContractError
+from app.application.ports.materials import MaterialDeleteSnapshot, MaterialFile, StagedPdf
+from app.application.schemas.api.generated import (
+    DeleteResponse,
+    JobReceipt,
+    Material,
+    MaterialList,
+    MaterialPage,
+    MaterialPagesResponse,
+    PlanImpact,
+    ReprocessRequest,
+    UploadReceipt,
+)
+from app.domain.delete_previews import DeleteImpact, DeletePreviewSigner
+from app.infrastructure.db.models.course import CourseRow
+from app.infrastructure.db.models.idempotency import IdempotencyRow
+from app.infrastructure.db.models.job import JobRow
+from app.infrastructure.db.models.material import MaterialRow
+from app.infrastructure.db.models.material_result import (
+    KnowledgeSourceRow,
+    MaterialCheckpointRow,
+    MaterialChunkRow,
+    MaterialEmbeddingRow,
+    MaterialPageRow,
+)
+from app.infrastructure.db.models.model_consent import ModelConsentRow
+from app.infrastructure.db.repositories.account_sessions import (
+    check_csrf,
+    lock_account_for_session,
+    lock_active_session,
+    refresh_idle_expiration,
+)
+from app.infrastructure.storage.material_files import PrivateMaterialFiles
+
+logger = logging.getLogger(__name__)
+
+
+def _canonical_uuid(value: str) -> bool:
+    try:
+        return str(UUID(value)) == value
+    except ValueError:
+        return False
+
+
+async def _active_course(database: AsyncSession, user_id: str, course_id: str) -> None:
+    if _canonical_uuid(course_id):
+        existing = await database.scalar(
+            select(CourseRow.id).where(
+                CourseRow.id == course_id,
+                CourseRow.user_id == user_id,
+                CourseRow.deleted_at.is_(None),
+            )
+        )
+        if existing is not None:
+            return
+    raise ContractError("NOT_FOUND", "课程不存在。")
+
+
+async def require_material_consent(
+    database: AsyncSession, user_id: str, course_id: str, consent_id: str, now: datetime
+) -> None:
+    consent = (
+        await database.get(ModelConsentRow, consent_id) if _canonical_uuid(consent_id) else None
+    )
+    details = {"purpose": "material_processing", "courseIds": [course_id]}
+    if (
+        consent is None
+        or consent.user_id != user_id
+        or consent.purpose != "material_processing"
+        or consent.course_ids != [course_id]
+        or set(consent.data_categories) != {"course_text", "source_metadata"}
+        or consent.expires_at <= now
+    ):
+        raise ContractError("MODEL_CONSENT_REQUIRED", "请先授权处理该课程资料。", details=details)
+    if consent.revoked_at is not None:
+        raise ContractError("MODEL_CONSENT_REVOKED", "本次模型授权已撤销。", details=details)
+
+
+def new_material_job(material_id: str, revision: int, consent_id: str, now: datetime) -> JobRow:
+    return JobRow(
+        id=str(uuid4()),
+        material_id=material_id,
+        material_revision=revision,
+        consent_id=consent_id,
+        status="pending",
+        attempt=0,
+        generation=1,
+        created_at=now,
+        available_at=now,
+    )
+
+
+async def _owned_material(
+    database: AsyncSession, user_id: str, material_id: str, *, include_deleted: bool = False
+) -> MaterialRow:
+    if _canonical_uuid(material_id):
+        query = (
+            select(MaterialRow)
+            .join(CourseRow, CourseRow.id == MaterialRow.course_id)
+            .where(
+                MaterialRow.id == material_id,
+                MaterialRow.user_id == user_id,
+                CourseRow.user_id == user_id,
+            )
+        )
+        if not include_deleted:
+            query = query.where(MaterialRow.deleted_at.is_(None), CourseRow.deleted_at.is_(None))
+        row = await database.scalar(query)
+        if row is not None:
+            return row
+    raise ContractError("NOT_FOUND", "资料不存在。")
+
+
+async def material_delete_impact(database: AsyncSession, ids: Sequence[str]) -> DeleteImpact:
+    if not ids:
+        return DeleteImpact()
+    points = await database.scalars(
+        select(KnowledgeSourceRow.knowledge_point_id)
+        .distinct()
+        .join(MaterialChunkRow, MaterialChunkRow.id == KnowledgeSourceRow.chunk_id)
+        .where(MaterialChunkRow.material_id.in_(ids), MaterialChunkRow.valid.is_(True))
+    )
+    return DeleteImpact(material_ids=tuple(sorted(ids)), knowledge_point_ids=tuple(sorted(points)))
+
+
+async def invalidate_materials(database: AsyncSession, ids: Sequence[str], now: datetime) -> None:
+    if not ids:
+        return
+    await database.execute(
+        update(JobRow)
+        .where(JobRow.material_id.in_(ids), JobRow.status.in_(("pending", "running")))
+        .values(
+            cancel_requested=True,
+            status=case((JobRow.status == "pending", "cancelled"), else_=JobRow.status),
+        )
+    )
+    await database.execute(
+        update(MaterialRow)
+        .where(MaterialRow.id.in_(ids))
+        .values(
+            status="deleted",
+            deleted_at=now,
+            revision=MaterialRow.revision + 1,
+        )
+    )
+    await database.execute(delete(MaterialPageRow).where(MaterialPageRow.material_id.in_(ids)))
+    await database.execute(
+        update(MaterialChunkRow)
+        .where(MaterialChunkRow.material_id.in_(ids))
+        .values(
+            valid=False,
+            text=None,
+            embedding=None,
+        )
+    )
+    job_ids = select(JobRow.id).where(JobRow.material_id.in_(ids))
+    await database.execute(
+        delete(MaterialCheckpointRow).where(MaterialCheckpointRow.job_id.in_(job_ids))
+    )
+    await database.execute(
+        delete(MaterialEmbeddingRow).where(MaterialEmbeddingRow.job_id.in_(job_ids))
+    )
+
+
+class PostgresMaterials:
+    def __init__(
+        self,
+        sessions: async_sessionmaker,
+        files: PrivateMaterialFiles,
+        signer: DeletePreviewSigner | None,
+    ) -> None:
+        self.sessions = sessions
+        self.files = files
+        self.signer = signer
+
+    async def list_materials(self, token_hash: bytes, course_id: str) -> MaterialList:
+        try:
+            async with self.sessions.begin() as database:
+                session, now = await lock_active_session(database, token_hash)
+                await _active_course(database, session.user_id, course_id)
+                rows = await database.execute(
+                    select(MaterialRow, JobRow.id)
+                    .join(
+                        JobRow,
+                        and_(
+                            JobRow.material_id == MaterialRow.id,
+                            JobRow.material_revision == MaterialRow.revision,
+                        ),
+                    )
+                    .where(
+                        MaterialRow.user_id == session.user_id,
+                        MaterialRow.course_id == course_id,
+                        MaterialRow.deleted_at.is_(None),
+                    )
+                    .order_by(MaterialRow.created_at.desc(), MaterialRow.id)
+                )
+                items = [
+                    Material(
+                        id=row.id,
+                        course_id=row.course_id,
+                        file_name=row.file_name,
+                        size_bytes=row.size_bytes,
+                        page_count=row.page_count,
+                        status=row.status,
+                        unparsed_pages=row.unparsed_pages,
+                        revision=row.revision,
+                        job_id=job_id,
+                        created_at=row.created_at.astimezone(UTC),
+                    )
+                    for row, job_id in rows
+                ]
+                refresh_idle_expiration(session, now)
+                return MaterialList(items=items, total=len(items))
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def get_file(self, token_hash: bytes, material_id: str) -> MaterialFile:
+        try:
+            async with self.sessions.begin() as database:
+                session, now = await lock_active_session(database, token_hash)
+                material = await _owned_material(
+                    database, session.user_id, material_id, include_deleted=True
+                )
+                if material.deleted_at is not None:
+                    raise ContractError("INVALID_STATE", "资料已删除。")
+                await _active_course(database, session.user_id, material.course_id)
+                refresh_idle_expiration(session, now)
+                return MaterialFile(material.id, material.file_name, material.size_bytes)
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def get_pages(
+        self, token_hash: bytes, material_id: str, first: int, last: int
+    ) -> MaterialPagesResponse:
+        try:
+            async with self.sessions.begin() as database:
+                user = await lock_account_for_session(database, token_hash)
+                session, now = await lock_active_session(database, token_hash)
+                material = await _owned_material(database, user.id, material_id)
+                if material.status != "ready":
+                    raise ContractError("INVALID_STATE", "资料正文尚未发布。")
+                if last > material.page_count:
+                    raise ContractError("INVALID_INPUT", "请求范围超过资料的总页数。")
+                rows = await database.execute(
+                    select(MaterialPageRow.page, MaterialPageRow.text).where(
+                        MaterialPageRow.material_id == material.id,
+                        MaterialPageRow.page.between(first, last),
+                    )
+                )
+                texts = dict(rows.tuples().all())
+                refresh_idle_expiration(session, now)
+                return MaterialPagesResponse(
+                    material_id=material.id,
+                    total_pages=material.page_count,
+                    pages=[
+                        MaterialPage(
+                            page=page,
+                            text=texts[page][:2000] if page in texts else None,
+                            parsed=page in texts,
+                        )
+                        for page in range(first, last + 1)
+                    ],
+                )
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def authorize_upload(
+        self, token_hash: bytes, csrf_token: str | None, course_id: str
+    ) -> None:
+        try:
+            async with self.sessions.begin() as database:
+                session, _ = await lock_active_session(database, token_hash)
+                check_csrf(session, csrf_token)
+                await _active_course(database, session.user_id, course_id)
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def register_upload(
+        self,
+        token_hash: bytes,
+        csrf_token: str | None,
+        course_id: str,
+        consent_id: str,
+        idempotency_key: str,
+        request_hash: bytes,
+        files: Sequence[StagedPdf],
+    ) -> UploadReceipt:
+        promoted: list[str] = []
+        committing = False
+        try:
+            async with self.sessions.begin() as database:
+                user = await lock_account_for_session(database, token_hash)
+                session, now = await lock_active_session(database, token_hash)
+                check_csrf(session, csrf_token)
+                await _active_course(database, user.id, course_id)
+                path = f"/api/courses/{course_id}/materials"
+                previous = await database.get(
+                    IdempotencyRow, (user.id, "POST", path, idempotency_key)
+                )
+                refresh_idle_expiration(session, now)
+                if previous is not None:
+                    if previous.request_hash != request_hash:
+                        raise ContractError("IDEMPOTENCY_CONFLICT", "该幂等键已用于不同的上传。")
+                    return UploadReceipt.model_validate(previous.response_body)
+
+                await require_material_consent(database, user.id, course_id, consent_id, now)
+                await self._check_upload_limits(database, user.id, course_id, files)
+                timestamp = now.astimezone(UTC).replace(microsecond=0)
+                database.add_all(
+                    [
+                        MaterialRow(
+                            id=file.id,
+                            user_id=user.id,
+                            course_id=course_id,
+                            file_name=file.file_name,
+                            sha256=file.sha256,
+                            size_bytes=file.size_bytes,
+                            page_count=file.page_count,
+                            revision=1,
+                            status="pending",
+                            unparsed_pages=[],
+                            created_at=timestamp,
+                        )
+                        for file in files
+                    ]
+                )
+                await database.flush()
+                jobs = [new_material_job(file.id, 1, consent_id, now) for file in files]
+                database.add_all(jobs)
+                receipt = UploadReceipt(
+                    jobs=[
+                        JobReceipt(job_id=job.id, resource_id=job.material_id, status="pending")
+                        for job in jobs
+                    ]
+                )
+                database.add(
+                    IdempotencyRow(
+                        user_id=user.id,
+                        method="POST",
+                        path=path,
+                        key=idempotency_key,
+                        request_hash=request_hash,
+                        status_code=202,
+                        response_body=receipt.model_dump(mode="json"),
+                    )
+                )
+                await database.flush()
+                for file in files:
+                    promoted.append(file.id)
+                    await self.files.promote(file.id)
+                committing = True
+            return receipt
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+        finally:
+            # A connection loss during COMMIT can hide a successful commit. Keep those files.
+            if not committing:
+                for material_id in promoted:
+                    await self.files.discard_final(material_id)
+
+    async def _check_upload_limits(
+        self, database: AsyncSession, user_id: str, course_id: str, files: Sequence[StagedPdf]
+    ) -> None:
+        hashes = {file.sha256 for file in files}
+        duplicate = await database.scalar(
+            select(MaterialRow.id)
+            .where(
+                MaterialRow.course_id == course_id,
+                MaterialRow.deleted_at.is_(None),
+                MaterialRow.sha256.in_(hashes),
+            )
+            .limit(1)
+        )
+        if len(hashes) != len(files) or duplicate is not None:
+            raise ContractError("INVALID_STATE", "该课程已存在相同的 PDF，或本批文件重复。")
+
+        count, course_count = (
+            await database.execute(
+                select(func.count(), func.count().filter(MaterialRow.course_id == course_id)).where(
+                    MaterialRow.user_id == user_id, MaterialRow.deleted_at.is_(None)
+                )
+            )
+        ).one()
+        for field, current, limit in (
+            ("materials", count, 50),
+            ("courseMaterials", course_count, 10),
+        ):
+            if current + len(files) > limit:
+                raise ContractError(
+                    "LIMIT_EXCEEDED",
+                    "上传后资料数量将超过上限。",
+                    details={"field": field, "limit": limit, "actual": current + len(files)},
+                )
+
+    async def reprocess(
+        self,
+        token_hash: bytes,
+        csrf: str | None,
+        material_id: str,
+        request: ReprocessRequest,
+        request_hash: bytes,
+    ) -> JobReceipt:
+        try:
+            async with self.sessions.begin() as database:
+                user = await lock_account_for_session(database, token_hash)
+                session, now = await lock_active_session(database, token_hash)
+                check_csrf(session, csrf)
+                material = await _owned_material(database, user.id, material_id)
+                path = f"/api/materials/{material.id}/reprocess"
+                previous = await database.get(
+                    IdempotencyRow, (user.id, "POST", path, request.idempotency_key)
+                )
+                refresh_idle_expiration(session, now)
+                if previous is not None:
+                    if previous.request_hash != request_hash:
+                        raise ContractError(
+                            "IDEMPOTENCY_CONFLICT", "该幂等键已用于不同的重新处理请求。"
+                        )
+                    return JobReceipt.model_validate(previous.response_body)
+                if request.revision != material.revision:
+                    raise ContractError(
+                        "VERSION_CONFLICT",
+                        "资料已更新，请刷新后重试。",
+                        details={
+                            "expectedRevision": request.revision,
+                            "currentRevision": material.revision,
+                        },
+                    )
+                job = await database.scalar(
+                    select(JobRow).where(
+                        JobRow.material_id == material.id,
+                        JobRow.material_revision == material.revision,
+                    )
+                )
+                if (
+                    job is None
+                    or job.status not in {"failed", "cancelled"}
+                    or material.status not in {"pending", "processing", "failed"}
+                    or not await self.files.exists(material.id)
+                ):
+                    raise ContractError("INVALID_STATE", "当前资料状态无法重新处理。")
+                await require_material_consent(
+                    database, user.id, material.course_id, request.consent_id, now
+                )
+                material.status = "pending"
+                material.revision += 1
+                material.unparsed_pages = []
+                new_job = new_material_job(material.id, material.revision, request.consent_id, now)
+                receipt = JobReceipt(job_id=new_job.id, resource_id=material.id, status="pending")
+                database.add(new_job)
+                database.add(
+                    IdempotencyRow(
+                        user_id=user.id,
+                        method="POST",
+                        path=path,
+                        key=request.idempotency_key,
+                        request_hash=request_hash,
+                        status_code=202,
+                        response_body=receipt.model_dump(mode="json"),
+                    )
+                )
+                return receipt
+        except (InterfaceError, OperationalError, OSError):
+            raise ContractError("SERVICE_UNAVAILABLE", "资料存储或数据库暂不可用。", True) from None
+
+    async def delete_snapshot(self, token_hash: bytes, material_id: str) -> MaterialDeleteSnapshot:
+        try:
+            async with self.sessions.begin() as database:
+                user = await lock_account_for_session(database, token_hash)
+                session, now = await lock_active_session(database, token_hash)
+                material = await _owned_material(database, user.id, material_id)
+                impact = await material_delete_impact(database, [material.id])
+                refresh_idle_expiration(session, now)
+                return MaterialDeleteSnapshot(user.id, material.id, material.revision, now, impact)
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def delete_material(
+        self,
+        token_hash: bytes,
+        csrf: str | None,
+        material_id: str,
+        delete_token: str,
+        idempotency_key: str,
+        request_hash: bytes,
+    ) -> DeleteResponse:
+        try:
+            async with self.sessions.begin() as database:
+                user = await lock_account_for_session(database, token_hash)
+                session, now = await lock_active_session(database, token_hash)
+                check_csrf(session, csrf)
+                material = await _owned_material(
+                    database, user.id, material_id, include_deleted=True
+                )
+                path = f"/api/materials/{material.id}"
+                previous = await database.get(
+                    IdempotencyRow, (user.id, "DELETE", path, idempotency_key)
+                )
+                refresh_idle_expiration(session, now)
+                if previous is not None:
+                    if previous.request_hash != request_hash:
+                        raise ContractError(
+                            "IDEMPOTENCY_CONFLICT", "该幂等键已用于不同的删除请求。"
+                        )
+                    return DeleteResponse.model_validate(previous.response_body)
+
+                if material.deleted_at is not None:
+                    raise ContractError("NOT_FOUND", "资料不存在。")
+                await _active_course(database, user.id, material.course_id)
+                if self.signer is None:
+                    raise ContractError("SERVICE_UNAVAILABLE", "资料删除尚未配置。")
+                now = await database.scalar(select(func.clock_timestamp()))
+                claims = self.signer.verify(delete_token, now)
+                impact = await material_delete_impact(database, [material.id])
+                if (
+                    claims is None
+                    or (claims.user_id, claims.resource_type, claims.resource_id)
+                    != (user.id, "material", material.id)
+                    or claims.impact_hash != impact.fingerprint()
+                ):
+                    raise ContractError("DELETE_PREVIEW_STALE", "删除预览已失效，请重新预览。")
+                if claims.revision != material.revision:
+                    raise ContractError(
+                        "VERSION_CONFLICT",
+                        "资料已更新，请重新预览。",
+                        details={
+                            "expectedRevision": claims.revision,
+                            "currentRevision": material.revision,
+                        },
+                    )
+                snapshot = MaterialDeleteSnapshot(
+                    user.id, material.id, material.revision, now, impact
+                )
+                await invalidate_materials(database, [material.id], now)
+                user.input_revision += 1
+                review = bool(impact.knowledge_point_ids)
+                response = DeleteResponse(
+                    resource_type="material",
+                    resource_id=material.id,
+                    deleted=True,
+                    counts=snapshot.counts(),
+                    input_revision=user.input_revision,
+                    plan_impact=PlanImpact(
+                        review_suggested=review,
+                        affected_task_keys=list(impact.affected_task_keys),
+                        reasons=["PLANNING_INPUT_CHANGED"] if review else [],
+                    ),
+                )
+                database.add(
+                    IdempotencyRow(
+                        user_id=user.id,
+                        method="DELETE",
+                        path=path,
+                        key=idempotency_key,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response_body=response.model_dump(mode="json"),
+                    )
+                )
+            await self.cleanup_deleted(material_id)
+            return response
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
+    async def cleanup_deleted(self, material_id: str | None = None) -> None:
+        try:
+            async with self.sessions.begin() as database:
+                query = select(MaterialRow).where(
+                    MaterialRow.deleted_at.is_not(None), MaterialRow.file_removed_at.is_(None)
+                )
+                if material_id is not None:
+                    query = query.where(MaterialRow.id == material_id)
+                rows = (
+                    await database.scalars(
+                        query.order_by(MaterialRow.deleted_at)
+                        .limit(20)
+                        .with_for_update(skip_locked=True)
+                    )
+                ).all()
+                for row in rows:
+                    try:
+                        await self.files.remove(row.id)
+                    except OSError as error:
+                        logger.warning(
+                            "material_file_cleanup_failed error_type=%s", type(error).__name__
+                        )
+                    else:
+                        row.file_removed_at = datetime.now(UTC)
+        except (InterfaceError, OperationalError) as error:
+            logger.warning("material_file_cleanup_deferred error_type=%s", type(error).__name__)
