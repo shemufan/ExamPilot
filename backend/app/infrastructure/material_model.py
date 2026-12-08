@@ -1,6 +1,9 @@
 import asyncio
 import json
 import logging
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from math import ceil
 from time import monotonic
 from urllib.parse import urlsplit
 
@@ -14,6 +17,22 @@ from app.config import Settings
 from app.infrastructure.db.repositories.material_jobs import PostgresMaterialJobs
 
 logger = logging.getLogger(__name__)
+
+
+def _retry_delay(value: str) -> int:
+    value = value.strip()
+    if value.isascii() and value.isdigit():
+        significant_digits = value.lstrip("0")
+        if len(significant_digits) > 10:
+            return 2**31 - 1
+        return min(int(significant_digits or "0"), 2**31 - 1)
+    try:
+        retry_at = parsedate_to_datetime(value)
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        return max(0, ceil((retry_at - datetime.now(UTC)).total_seconds()))
+    except (OverflowError, ValueError):
+        return 0
 
 
 class MaterialModel:
@@ -106,17 +125,12 @@ class MaterialModel:
         if response.status_code in {408, 504}:
             raise ContractError("MODEL_TIMEOUT", "模型请求超时。", True)
         if not response.is_success:
-            retry_after = response.headers.get("retry-after", "")
-            delay = (
-                int(retry_after)
-                if retry_after.isascii() and retry_after.isdigit() and len(retry_after) < 4
-                else 0
-            )
+            delay = _retry_delay(response.headers.get("retry-after", ""))
             raise ContractError(
                 "MODEL_UNAVAILABLE",
                 "外部模型请求失败。",
                 response.status_code in {429, 503},
-                details={"retry_after_seconds": min(30, delay)},
+                details={"retry_after_seconds": delay},
             )
 
         try:

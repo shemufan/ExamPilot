@@ -20,6 +20,7 @@ from app.application.services.accounts_courses.course_update import CourseUpdate
 from app.application.services.accounts_courses.login import LoginService
 from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.health import HealthService
+from app.application.services.jobs import JobService
 from app.application.services.materials_knowledge.materials import MaterialService
 from app.application.services.model_consents import ModelConsentService
 from app.domain.contract_types import IdempotencyKey
@@ -106,6 +107,10 @@ def get_model_consent_service(request: Request) -> ModelConsentService:
 
 def get_material_service(request: Request) -> MaterialService:
     return request.app.state.runtime.materials
+
+
+def get_job_service(request: Request) -> JobService:
+    return request.app.state.runtime.jobs
 
 
 def session_cookie_secure(request: Request) -> bool:

@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.errors import ContractError
 from app.application.schemas.internal import JobContext, WorkflowCancelled, WorkflowFailed
+from app.domain.contract_types import JsonDetails
 from app.infrastructure.db.models.course import CourseRow
 from app.infrastructure.db.models.job import JobRow
 from app.infrastructure.db.models.material import MaterialRow
@@ -15,6 +16,21 @@ from app.infrastructure.db.repositories.materials import require_material_consen
 MATERIAL_BUDGET_MICROS = 1_000_000
 _LEASE = timedelta(seconds=60)
 _ATTEMPT_LIMIT = 3
+_MAX_AUTO_RETRY_DELAY = 30
+
+
+def has_retry_capacity(job: JobRow) -> bool:
+    return job.attempt < _ATTEMPT_LIMIT and job.spent_micros < MATERIAL_BUDGET_MICROS
+
+
+def job_cancelled_error(request_id: str) -> JsonDetails:
+    return {
+        "code": "JOB_CANCELLED",
+        "message": "任务已取消。",
+        "details": {},
+        "retryable": False,
+        "requestId": request_id,
+    }
 
 
 def _release(slot: AiSlotRow) -> None:
@@ -72,6 +88,13 @@ class PostgresMaterialJobs:
             material = await database.get(MaterialRow, job.material_id, with_for_update=True)
             if material is None or material.deleted_at is not None or job.cancel_requested:
                 job.status = "cancelled"
+                job.error = job_cancelled_error(job.id)
+                if (
+                    material is not None
+                    and material.deleted_at is None
+                    and material.revision == job.material_revision
+                ):
+                    material.status = "failed"
                 _finish_job(job, slot)
                 return None
             if material.revision != job.material_revision or job.attempt >= _ATTEMPT_LIMIT:
@@ -188,24 +211,26 @@ class PostgresMaterialJobs:
             if slot is None or not self._owns_job(job, ctx, now):
                 return
             material = await database.get(MaterialRow, job.material_id, with_for_update=True)
+            error = outcome.error
+            job.error = error.model_dump(mode="json")
             if (
                 outcome.status == "cancelled"
                 or job.cancel_requested
                 or material.deleted_at is not None
             ):
                 job.status = "cancelled"
-            elif outcome.error.retryable and job.attempt < _ATTEMPT_LIMIT:
-                job.status = "pending"
+                job.error = {**job_cancelled_error(job.id), "stage": error.stage}
+            elif error.retryable and has_retry_capacity(job):
                 delay = max(
                     2 if job.attempt == 1 else 5,
-                    outcome.error.details.get("retry_after_seconds", 0),
+                    error.details.get("retry_after_seconds", 0),
                 )
-                job.available_at = now + timedelta(seconds=min(30, delay))
+                job.status = "pending" if delay <= _MAX_AUTO_RETRY_DELAY else "failed"
+                job.available_at = now + timedelta(seconds=delay)
             else:
                 job.status = "failed"
             if material.deleted_at is None and material.revision == job.material_revision:
                 material.status = "pending" if job.status == "pending" else "failed"
-            job.error = outcome.error.model_dump(mode="json")
             _finish_job(job, slot)
 
     async def lock_publication(
