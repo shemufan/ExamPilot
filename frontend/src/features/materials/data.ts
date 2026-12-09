@@ -15,12 +15,23 @@ const samplePages: Record<string, Schema["MaterialPage"][]> = {
     {
       page: 1,
       parsed: true,
-      text: "进程同步协调并发进程的执行顺序。信号量的 P 操作申请资源，V 操作释放资源。",
+      text: [
+        "进程同步协调并发进程的执行顺序。信号量的 P 操作申请资源，V 操作释放资源。",
+        "2.1 临界区\n多个进程共享一份数据时，访问该数据的代码段称为临界区。为了避免覆盖彼此的修改，同一时刻只应允许一个进程进入同一个临界区。",
+        "2.2 信号量的两个原子操作\nP 操作在取得许可后才允许进程继续；许可不足时，进程需要等待。V 操作归还许可，并可唤醒等待资源的进程。",
+        "例题 · 生产者—消费者\n使用 empty 统计空槽数、full 统计已填槽数，另用 mutex 保护缓冲区。生产者先申请空槽，再进入临界区；写入后释放互斥锁并通知消费者。",
+        "自查\n如果在没有空槽时先持有互斥锁，再等待空槽，消费者还能取出一项并归还空槽吗？结合加锁顺序解释原因。",
+      ].join("\n\n"),
     },
     {
       page: 2,
       parsed: true,
-      text: "死锁涉及相互等待。银行家算法检查是否存在能让所有进程完成的安全序列。",
+      text: [
+        "死锁涉及相互等待。银行家算法检查是否存在能让所有进程完成的安全序列。",
+        "3.1 死锁的必要条件\n互斥、占有并等待、不可抢占和循环等待必须同时成立。破坏其中任意一项，可以预防死锁。",
+        "3.2 安全状态\n如果存在一个进程完成顺序，使各进程能在已有资源和先前进程归还的资源支持下完成，则系统处于安全状态。",
+        "3.3 资源请求\n银行家算法先试分配，再检查结果是否安全。找不到安全序列时，当前请求应等待，直到资源条件允许。",
+      ].join("\n\n"),
     },
   ],
   cn: [
@@ -115,9 +126,18 @@ export async function listKnowledge(courseId: string) {
     (page): Schema["KnowledgePoint"] => ({
       id: courseId + "-" + page.page,
       courseId,
-      title: page.text?.split("。")[0] ?? "",
-      chapter: "示例章节",
-      description: page.text ?? "",
+      title: (courseId === "os"
+        ? ["进程同步与信号量", "死锁与银行家算法"]
+        : ["滑动窗口与累计确认", "拥塞控制与流量控制"])[page.page - 1],
+      chapter:
+        courseId === "os"
+          ? page.page === 1
+            ? "第二章 · 进程同步"
+            : "第三章 · 死锁"
+          : page.page === 1
+            ? "可靠传输"
+            : "网络控制",
+      description: page.text?.split("\n\n")[0] ?? "",
       included: true,
       origin: "generated",
       eligibleForAssessment: true,
@@ -256,6 +276,7 @@ export async function uploadDocuments(
   idempotencyKey: string,
 ) {
   if (mockEnabled || !files.length) throw new Error("请选择需要上传的 PDF。");
+  if (files.length > 5) throw new Error("每次最多上传 5 份 PDF。");
   for (const file of files) {
     if (!file.size || file.size > 20 * 1024 * 1024)
       throw new Error("每份 PDF 必须非空且不超过 20 MiB。");

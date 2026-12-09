@@ -1,8 +1,10 @@
 import { computed, ref, watch } from "vue";
 import { mockEnabled } from "../api";
 import { createApiClient } from "../api/client";
+import { ApiError } from "../api/errors";
 import type { components } from "../types/api.generated";
 import { setNearestExam, usePreferences } from "./preferences";
+import { useSession } from "./session";
 import { browserState } from "./storage";
 
 export type Course = components["schemas"]["Course"];
@@ -13,6 +15,12 @@ const selectedId = browserState(
   "",
   mockEnabled ? "localStorage" : undefined,
 );
+function demoExam(days: number) {
+  const date = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Asia/Shanghai",
+  }).format(new Date(Date.now() + days * 86400000));
+  return date + "T09:00:00+08:00";
+}
 const courses = browserState<Course[]>(
   "ep-demo-courses",
   mockEnabled
@@ -21,7 +29,7 @@ const courses = browserState<Course[]>(
           id: "os",
           name: "操作系统",
           description: "进程同步、信号量和死锁",
-          examAt: null,
+          examAt: demoExam(12),
           priority: 5,
           revision: 1,
           diagnosticDecision: "undecided",
@@ -30,7 +38,7 @@ const courses = browserState<Course[]>(
           id: "cn",
           name: "计算机网络",
           description: "可靠传输、滑动窗口和拥塞控制",
-          examAt: null,
+          examAt: demoExam(17),
           priority: 4,
           revision: 1,
           diagnosticDecision: "undecided",
@@ -72,6 +80,29 @@ const examDays = computed(() => {
 });
 watch(examDays, setNearestExam, { immediate: true, flush: "sync" });
 
+export function clearCourses() {
+  if (mockEnabled) return;
+  courses.value = [];
+  selectedId.value = "";
+  error.value = "";
+}
+
+const { user: sessionUser } = useSession();
+watch(
+  () => sessionUser.value?.id,
+  (nextId, prevId) => {
+    if (mockEnabled) return;
+    if (!nextId) {
+      clearCourses();
+      return;
+    }
+    if (prevId && prevId !== nextId) {
+      clearCourses();
+    }
+  },
+  { flush: "sync" },
+);
+
 export function useCourses() {
   const { preferences } = usePreferences();
   const select = (id: string) => {
@@ -84,7 +115,13 @@ export function useCourses() {
     try {
       courses.value = (await client.get<CourseList>("/courses")).items;
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : "无法读取课程。";
+      if (cause instanceof ApiError && cause.status === 401) {
+        courses.value = [];
+        selectedId.value = "";
+        error.value = "请先登录后查看课程。";
+      } else {
+        error.value = cause instanceof Error ? cause.message : "无法读取课程。";
+      }
     } finally {
       loading.value = false;
     }

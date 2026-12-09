@@ -19,7 +19,7 @@ export const currentTasks = browserState<CalendarTask[]>(
 );
 export const draft = browserState<CalendarTask[] | null>(
   "ep-demo-plan-draft",
-  null,
+  mockEnabled && !currentTasks.value.length ? initialDemoDraft() : null,
   storage,
 );
 export const version = browserState("ep-demo-plan-version", 0, storage);
@@ -118,6 +118,36 @@ export function demoDraft(now = new Date()): CalendarTask[] {
       required: false,
       done: false,
     },
+  ];
+}
+
+function initialDemoDraft(): CalendarTask[] {
+  const today = new Date();
+  const first = demoDraft(today);
+  const format = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Asia/Shanghai",
+  });
+  const extra = [
+    ["os", "死锁检测与避免", "10:00", "11:05"],
+    ["cn", "拥塞控制复习", "14:00", "14:45"],
+    ["os", "内存管理总览", "09:30", "10:15"],
+    ["cn", "可靠传输回顾", "16:00", "16:40"],
+  ] as const;
+  return [
+    ...first,
+    ...extra.map(([courseId, title, start, end], index) => {
+      const offset = new Date(today.getTime() + (index + 1) * 86400000);
+      const day = format.format(offset);
+      return {
+        key: "demo-review-" + index,
+        title,
+        courseId,
+        start: day + "T" + start + ":00+08:00",
+        end: day + "T" + end + ":00+08:00",
+        required: true,
+        done: false,
+      };
+    }),
   ];
 }
 

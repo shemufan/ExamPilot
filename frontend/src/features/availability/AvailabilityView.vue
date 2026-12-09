@@ -29,7 +29,15 @@ const impactReasons = ref<string[]>([]);
 
 function toIsoMinutes(localValue: string) {
   if (!localValue) return "";
-  return localValue.length === 16 ? `${localValue}:00+08:00` : localValue;
+  if (/(?:[+-]\d{2}:\d{2}|Z)$/.test(localValue)) return localValue;
+  const match = localValue.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/);
+  return match ? `${match[1]}:00+08:00` : localValue;
+}
+
+function defaultPlanningStartLocal() {
+  const nextHour = new Date(Date.now() + 3600000);
+  nextHour.setMinutes(0, 0, 0);
+  return toLocalInput(nextHour.toISOString());
 }
 
 function toLocalInput(iso: string | null) {
@@ -77,7 +85,8 @@ async function load() {
     const data = await getAvailability();
     revision.value = data.revision;
     timezone.value = data.timezone || "Asia/Shanghai";
-    planningStartLocal.value = toLocalInput(data.planningStartAt);
+    planningStartLocal.value =
+      toLocalInput(data.planningStartAt) || defaultPlanningStartLocal();
     dailyLimitMinutes.value =
       data.dailyLimitMinutes > 0 ? data.dailyLimitMinutes : 180;
     weeklySlots.value = data.weeklySlots.map((slot) => ({ ...slot }));
@@ -162,10 +171,15 @@ async function submit() {
 
 <template>
   <section aria-labelledby="availability-title">
-    <h1 id="availability-title">学习可用时间</h1>
-    <p class="intro">
-      配置每周学习时段、特殊日期覆盖与每日时长上限，用于生成和校验正式复习计划。
-    </p>
+    <header class="ep-page-head">
+      <div>
+        <div class="eyebrow">AVAILABILITY</div>
+        <h1 id="availability-title">学习可用时间</h1>
+        <p class="intro">
+          配置每周学习时段、特殊日期覆盖与每日时长上限，用于生成和校验正式复习计划。
+        </p>
+      </div>
+    </header>
     <p v-if="mockEnabled" class="ep-hint">
       当前为本地 Mock 模式；可用时间保存对接真实后端
       <code>PUT /api/availability</code>，请关闭 Mock 并登录后提交。
@@ -207,13 +221,16 @@ async function submit() {
         /></label>
       </div>
 
-      <div>
-        <h2>每周常规时段</h2>
-        <ul class="ep-list">
+      <div class="availability-section">
+        <div class="availability-section-head">
+          <h2>每周常规时段</h2>
+          <p class="ep-muted">按星期设置默认可安排复习的时间区间。</p>
+        </div>
+        <ul v-if="weeklySlots.length" class="ep-list slot-list">
           <li
             v-for="(slot, index) in weeklySlots"
             :key="index"
-            class="ep-actions"
+            class="ep-actions slot-row"
           >
             <select v-model.number="slot.weekday" class="ep-control">
               <option
@@ -225,27 +242,41 @@ async function submit() {
               </option>
             </select>
             <input v-model="slot.start" type="time" class="ep-control" />
-            <span>至</span>
+            <span class="slot-sep">至</span>
             <input
               v-model="slot.end"
               class="ep-control"
               placeholder="HH:mm 或 24:00"
             />
-            <button type="button" @click="removeWeeklySlot(index)">删除</button>
+            <button
+              type="button"
+              class="slot-remove"
+              @click="removeWeeklySlot(index)"
+            >
+              删除
+            </button>
           </li>
         </ul>
-        <button type="button" @click="addWeeklySlot">添加每周时段</button>
+        <p v-else class="ep-empty">暂未设置每周时段，可点击下方按钮添加。</p>
+        <div class="availability-section-action">
+          <button type="button" @click="addWeeklySlot">+ 添加每周时段</button>
+        </div>
       </div>
 
-      <div>
-        <h2>特殊日期覆盖（空时段表示当天不可用）</h2>
-        <ul class="ep-list">
+      <div class="availability-section">
+        <div class="availability-section-head">
+          <h2>特殊日期覆盖</h2>
+          <p class="ep-muted">
+            针对考试周、请假或临时空闲日覆盖默认时段（空时段表示当天不可用）。
+          </p>
+        </div>
+        <ul v-if="dateOverrides.length" class="ep-list override-list">
           <li
             v-for="(override, oIndex) in dateOverrides"
             :key="oIndex"
-            class="ep-card ep-fields"
+            class="override-card ep-fields"
           >
-            <div class="ep-actions">
+            <div class="ep-actions override-head">
               <label
                 >日期<input
                   v-model="override.date"
@@ -267,18 +298,22 @@ async function submit() {
                       : null
                   "
               /></label>
-              <button type="button" @click="removeOverride(oIndex)">
+              <button
+                type="button"
+                class="slot-remove"
+                @click="removeOverride(oIndex)"
+              >
                 删除覆盖日
               </button>
             </div>
-            <ul class="ep-list">
+            <ul v-if="override.slots.length" class="ep-list slot-list">
               <li
                 v-for="(slot, sIndex) in override.slots"
                 :key="sIndex"
-                class="ep-actions"
+                class="ep-actions slot-row"
               >
                 <input v-model="slot.start" type="time" class="ep-control" />
-                <span>至</span>
+                <span class="slot-sep">至</span>
                 <input
                   v-model="slot.end"
                   class="ep-control"
@@ -286,25 +321,30 @@ async function submit() {
                 />
                 <button
                   type="button"
+                  class="slot-remove"
                   @click="removeOverrideSlot(oIndex, sIndex)"
                 >
                   移除时段
                 </button>
               </li>
             </ul>
-            <button type="button" @click="addOverrideSlot(oIndex)">
-              为该日添加时段
-            </button>
+            <div class="availability-section-action">
+              <button type="button" @click="addOverrideSlot(oIndex)">
+                + 为该日添加时段
+              </button>
+            </div>
           </li>
         </ul>
-        <button type="button" @click="addOverride">添加特殊日期覆盖</button>
+        <div class="availability-section-action">
+          <button type="button" @click="addOverride">+ 添加特殊日期覆盖</button>
+        </div>
       </div>
 
       <ul v-if="issues.length" class="ep-error" role="alert">
         <li v-for="issue in issues" :key="issue">{{ issue }}</li>
       </ul>
 
-      <div class="ep-actions">
+      <div class="ep-actions availability-footer">
         <button
           class="primary"
           type="submit"
@@ -319,3 +359,65 @@ async function submit() {
     </form>
   </section>
 </template>
+
+<style scoped>
+.availability-section {
+  display: grid;
+  gap: 14px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line-soft);
+}
+.availability-section-head p {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+}
+.slot-list,
+.override-list {
+  margin: 0;
+  gap: 10px;
+}
+.slot-row {
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface-alt);
+  gap: 10px;
+}
+.slot-sep {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.slot-remove {
+  margin-inline-start: auto;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 550;
+}
+.slot-remove:hover:not(:disabled) {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: transparent;
+}
+.override-card {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-alt);
+}
+.override-card .slot-row {
+  background: var(--surface);
+}
+.override-head {
+  align-items: flex-end;
+  gap: 12px;
+}
+.availability-section-action {
+  display: flex;
+  padding-top: 2px;
+}
+.availability-footer {
+  padding-top: 16px;
+  border-top: 1px solid var(--line-soft);
+}
+</style>

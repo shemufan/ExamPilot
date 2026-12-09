@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { Aim, Check, Collection, UploadFilled } from "@element-plus/icons-vue";
+import { computed, onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
 import { useCourses } from "../../workspace/courses";
 import type { components } from "../../types/api.generated";
+import { setDiagnosticDecision } from "../assessment/api";
+import { chooseDemo, demoAttempts } from "../assessment/demo";
 import {
   cancelJob,
   confirmDeleteMaterial,
@@ -22,12 +26,50 @@ import {
 
 type Schema = components["schemas"];
 const {
+  courses,
   selected,
+  select,
   refresh: loadCourses,
   loading: coursesLoading,
   error: coursesError,
 } = useCourses();
 const materials = ref<Schema["Material"][]>([]);
+const router = useRouter();
+const decisionBusy = ref(false);
+const decisionError = ref("");
+const readyMaterial = computed(() =>
+  materials.value.find((item) => item.status === "ready"),
+);
+const decision = computed(() =>
+  selected.value
+    ? ((mockEnabled ? demoAttempts[selected.value.id]?.decision : null) ??
+      selected.value.diagnosticDecision)
+    : null,
+);
+async function chooseDiagnostic(choice: "deferred" | "skipped") {
+  const course = selected.value;
+  if (!course || decisionBusy.value) return;
+  decisionBusy.value = true;
+  decisionError.value = "";
+  try {
+    if (mockEnabled) chooseDemo(course.id, choice);
+    else {
+      await setDiagnosticDecision(course.id, course.revision, choice);
+      await loadCourses();
+    }
+    if (selected.value?.id === course.id && choice === "deferred") {
+      void router.push({
+        path: "/learning",
+        query: { material: readyMaterial.value?.id },
+      });
+    }
+  } catch (cause) {
+    if (selected.value?.id === course.id)
+      decisionError.value = formatError(cause, "诊断选择保存失败。");
+  } finally {
+    decisionBusy.value = false;
+  }
+}
 const points = ref<Schema["KnowledgePoint"][]>([]);
 const activeJobs = ref<Schema["Job"][]>([]);
 const activeJobIds = ref<string[]>([]);
@@ -41,6 +83,8 @@ const uploadKey = ref("");
 const uploading = ref(false);
 const uploadError = ref("");
 const fileInput = ref<HTMLInputElement | null>(null);
+const dragging = ref(false);
+const knowledgeFormOpen = ref(false);
 
 const deletePreview = ref<Schema["DeletePreview"] | null>(null);
 const deleteKey = ref("");
@@ -92,16 +136,26 @@ watch(
     uploadError.value = "";
     deletePreview.value = null;
     clearSourceSearch();
+    decisionError.value = "";
     resetKnowledgeForm();
     opNotice.value = "";
     if (fileInput.value) fileInput.value.value = "";
   },
   { flush: "sync" },
 );
-function selectFiles(event: Event) {
-  files.value = Array.from((event.target as HTMLInputElement).files ?? []);
+function setFiles(selection: FileList | null) {
+  files.value = Array.from(selection ?? []);
   uploadKey.value = crypto.randomUUID();
   uploadError.value = "";
+}
+function selectFiles(event: Event) {
+  setFiles((event.target as HTMLInputElement).files);
+}
+function dropFiles(event: DragEvent) {
+  dragging.value = false;
+  if (uploading.value || !event.dataTransfer?.files.length) return;
+  if (fileInput.value) fileInput.value.value = "";
+  setFiles(event.dataTransfer.files);
 }
 async function upload() {
   const id = selected.value?.id;
@@ -235,6 +289,7 @@ function resetKnowledgeForm() {
 }
 
 function startKnowledgeEdit(point: Schema["KnowledgePoint"]) {
+  knowledgeFormOpen.value = true;
   resetKnowledgeForm();
   editingPoint.value = point;
   newKpTitle.value = point.title;
@@ -245,6 +300,7 @@ function startKnowledgeEdit(point: Schema["KnowledgePoint"]) {
 }
 
 function addDraftSource(source: Schema["SourceRef"]) {
+  knowledgeFormOpen.value = true;
   if (
     !source.valid ||
     draftSources.value.some((item) => item.chunkId === source.chunkId)
@@ -451,10 +507,25 @@ const statuses = {
 
 <template>
   <section aria-labelledby="materials-title">
-    <h1 id="materials-title">课程资料与知识结构</h1>
-    <p class="intro">
-      {{ selected?.name ?? "选择一门课程" }} · 阅读页可按来源定位到具体页码。
-    </p>
+    <header class="ep-page-head">
+      <div>
+        <div class="eyebrow">COURSE MATERIALS</div>
+        <h1 id="materials-title">课程资料与知识结构</h1>
+        <p class="intro">整理课程资料，核对知识点的原文来源与复习范围。</p>
+      </div>
+      <label v-if="courses.length" class="ep-course-select"
+        >当前课程
+        <select
+          class="ep-control"
+          :value="selected?.id"
+          @change="select(($event.target as HTMLSelectElement).value)"
+        >
+          <option v-for="course in courses" :key="course.id" :value="course.id">
+            {{ course.name }}
+          </option>
+        </select>
+      </label>
+    </header>
     <p class="ep-hint">
       {{
         mockEnabled
@@ -528,111 +599,259 @@ const statuses = {
       </div>
     </article>
 
-    <form
-      v-if="!mockEnabled && selected"
-      class="ep-card ep-fields"
-      @submit.prevent="upload"
-    >
-      <label
-        >课程 PDF<input
-          ref="fileInput"
-          type="file"
-          accept=".pdf,application/pdf"
-          multiple
-          :disabled="uploading"
-          @change="selectFiles"
-      /></label>
-      <button
-        class="primary"
-        type="submit"
-        :disabled="uploading || !files.length"
-      >
-        {{ uploading ? "正在提交…" : "上传资料" }}
-      </button>
-      <p v-if="uploadError" class="ep-error" role="alert">{{ uploadError }}</p>
-    </form>
-
-    <div class="ep-grid">
-      <article class="ep-card">
-        <h2>课程资料</h2>
-        <p v-if="!materials.length && !loading">暂无可用资料。</p>
-        <ul class="ep-list">
-          <li v-for="item in materials" :key="item.id">
-            {{ item.fileName }} · {{ statuses[item.status] }}
-            <div class="ep-actions">
-              <RouterLink
-                v-if="item.status === 'ready'"
-                :to="{ path: '/learning', query: { material: item.id } }"
-                >打开正文</RouterLink
-              >
-              <a
-                v-if="!mockEnabled && item.status === 'ready'"
-                :href="getMaterialPdfUrl(item.id)"
-                target="_blank"
-                rel="noopener"
-                >原 PDF</a
-              >
-              <button
-                v-if="!mockEnabled && item.status === 'failed'"
-                type="button"
-                :disabled="opBusy"
-                @click="handleReprocess(item)"
-              >
-                重新处理
-              </button>
-              <button
-                v-if="!mockEnabled && item.status !== 'deleted'"
-                type="button"
-                :disabled="opBusy"
-                @click="handlePreviewDelete(item.id)"
-              >
-                删除
-              </button>
+    <div v-if="selected" class="materials-grid">
+      <div class="materials-column">
+        <form
+          v-if="!mockEnabled"
+          class="ep-card ep-fields"
+          @submit.prevent="upload"
+        >
+          <h2>上传课程资料</h2>
+          <div
+            class="materials-drop"
+            :class="{ 'is-dragging': dragging }"
+            @dragover.prevent="dragging = !uploading"
+            @dragleave="dragging = false"
+            @drop.prevent="dropFiles"
+          >
+            <span class="ep-metric-icon"
+              ><UploadFilled aria-hidden="true"
+            /></span>
+            <div>
+              <strong>上传新资料</strong
+              ><span class="ep-muted">拖入 PDF，每份最多 20 MiB、50 页。</span>
             </div>
-          </li>
-        </ul>
-      </article>
-      <article class="ep-card">
-        <h2>知识结构</h2>
-        <p v-if="!points.length && !loading">暂无知识点。</p>
+            <button
+              type="button"
+              :disabled="uploading"
+              @click="fileInput?.click()"
+            >
+              选择 PDF
+            </button>
+            <input
+              ref="fileInput"
+              type="file"
+              accept=".pdf,application/pdf"
+              multiple
+              :disabled="uploading"
+              @change="selectFiles"
+              hidden
+            />
+          </div>
+          <ul v-if="files.length" class="ep-list" aria-label="待上传文件">
+            <li v-for="(file, index) in files" :key="index" class="ep-row-card">
+              {{ file.name }}
+            </li>
+          </ul>
+          <button
+            class="primary"
+            type="submit"
+            :disabled="uploading || !files.length"
+          >
+            {{ uploading ? "正在提交…" : "上传资料" }}
+          </button>
+          <p v-if="uploadError" class="ep-error" role="alert">
+            {{ uploadError }}
+          </p>
+        </form>
+
+        <article class="ep-card">
+          <header class="ep-card-head">
+            <div>
+              <div class="ep-kicker">DOCUMENTS</div>
+              <h2>已上传资料</h2>
+            </div>
+            <span class="ep-badge">{{ materials.length }} 份</span>
+          </header>
+          <p v-if="!materials.length && !loading" class="ep-empty">
+            上传课程 PDF 后，可以在这里查看处理状态。
+          </p>
+          <ul class="ep-list materials-doc-list">
+            <li
+              v-for="item in materials"
+              :key="item.id"
+              class="materials-doc-row"
+            >
+              <span class="pdf-badge" aria-hidden="true">PDF</span>
+              <div class="materials-doc-main">
+                <div class="ep-card-head">
+                  <strong>{{ item.fileName }}</strong
+                  ><span class="ep-badge" :data-state="item.status">{{
+                    statuses[item.status]
+                  }}</span>
+                </div>
+                <small v-if="item.pageCount" class="ep-muted"
+                  >{{ item.pageCount }} 页</small
+                >
+                <div class="ep-actions">
+                  <RouterLink
+                    v-if="item.status === 'ready'"
+                    :to="{ path: '/learning', query: { material: item.id } }"
+                    >打开正文</RouterLink
+                  >
+                  <a
+                    v-if="!mockEnabled && item.status === 'ready'"
+                    :href="getMaterialPdfUrl(item.id)"
+                    target="_blank"
+                    rel="noopener"
+                    >原 PDF</a
+                  >
+                  <button
+                    v-if="!mockEnabled && item.status === 'failed'"
+                    type="button"
+                    :disabled="opBusy"
+                    @click="handleReprocess(item)"
+                  >
+                    重新处理
+                  </button>
+                  <button
+                    v-if="!mockEnabled && item.status !== 'deleted'"
+                    type="button"
+                    :disabled="opBusy"
+                    @click="handlePreviewDelete(item.id)"
+                  >
+                    删除
+                  </button>
+                </div>
+              </div>
+            </li>
+          </ul>
+          <aside v-if="readyMaterial" class="ep-banner materials-choice">
+            <span class="ep-metric-icon"><Aim aria-hidden="true" /></span>
+            <div>
+              <h3>
+                {{
+                  decision === "skipped"
+                    ? "已跳过本次诊断"
+                    : decision === "completed"
+                      ? "已有测评记录"
+                      : "资料已就绪，下一步由你选择"
+                }}
+              </h3>
+              <p>
+                {{
+                  decision === "skipped"
+                    ? "可以继续阅读、生成计划，也可随时回来参加测评。"
+                    : "可以先阅读资料，也可以按需参加诊断。跳过不影响计划确认。"
+                }}
+              </p>
+              <div class="ep-actions">
+                <button
+                  v-if="decision !== 'skipped' && decision !== 'completed'"
+                  type="button"
+                  :disabled="decisionBusy"
+                  @click="chooseDiagnostic('deferred')"
+                >
+                  先阅读资料
+                </button>
+                <RouterLink
+                  v-else
+                  class="ep-button"
+                  :to="{
+                    path: '/learning',
+                    query: { material: readyMaterial.id },
+                  }"
+                  >继续阅读</RouterLink
+                >
+                <button
+                  v-if="decision !== 'skipped' && decision !== 'completed'"
+                  type="button"
+                  :disabled="decisionBusy"
+                  @click="chooseDiagnostic('skipped')"
+                >
+                  暂不参加
+                </button>
+                <RouterLink class="ep-button primary" to="/assessment">{{
+                  decision === "completed" ? "查看测评" : "参加诊断"
+                }}</RouterLink>
+              </div>
+              <p v-if="decisionError" class="ep-error" role="alert">
+                {{ decisionError }}
+              </p>
+            </div>
+          </aside>
+        </article>
+      </div>
+      <article id="knowledge-review" class="ep-card materials-knowledge">
+        <header class="ep-card-head">
+          <div>
+            <div class="ep-kicker">KNOWLEDGE GRAPH</div>
+            <h2 class="ep-row">
+              <Collection class="ep-icon" aria-hidden="true" />知识结构审核
+            </h2>
+          </div>
+          <button
+            v-if="!mockEnabled"
+            type="button"
+            :aria-expanded="knowledgeFormOpen"
+            aria-controls="knowledge-editor"
+            @click="knowledgeFormOpen = !knowledgeFormOpen"
+          >
+            {{ knowledgeFormOpen ? "收起编辑器" : "添加知识点" }}
+          </button>
+        </header>
+        <p v-if="!points.length && !loading" class="ep-empty">
+          资料处理完成后可核对提取结果，也可手动添加所需知识点。
+        </p>
         <ul class="ep-list">
-          <li v-for="point in points" :key="point.id">
-            <strong>{{ point.title }}</strong>
-            <span class="ep-badge">{{
-              point.included ? "已纳入复习" : "未纳入"
-            }}</span>
-            <button
-              v-if="!mockEnabled"
-              type="button"
-              :disabled="opBusy"
-              @click="toggleIncluded(point)"
-            >
-              {{ point.included ? "移出范围" : "纳入范围" }}
-            </button>
-            <button
-              v-if="!mockEnabled"
-              type="button"
-              :disabled="opBusy"
-              @click="startKnowledgeEdit(point)"
-            >
-              编辑知识点
-            </button>
-            <div v-for="source in point.sources" :key="source.chunkId">
-              <RouterLink
-                v-if="source.valid"
-                :to="{
-                  path: '/learning',
-                  query: { material: source.materialId, page: source.page },
-                }"
-                >{{ source.fileName }} · P.{{ source.page }}</RouterLink
-              >
-              <span v-else>来源已失效 · P.{{ source.page }}</span>
+          <li
+            v-for="point in points"
+            :key="point.id"
+            class="materials-knowledge-row"
+          >
+            <span class="review-check" :data-checked="point.included"
+              ><Check v-if="point.included" class="ep-icon" aria-hidden="true"
+            /></span>
+            <div>
+              <div class="ep-card-head">
+                <div>
+                  <small class="ep-muted">{{ point.chapter }}</small
+                  ><br /><strong>{{ point.title }}</strong>
+                </div>
+                <span
+                  class="ep-badge"
+                  :data-state="point.included ? 'ready' : undefined"
+                  >{{ point.included ? "已纳入复习" : "未纳入" }}</span
+                >
+              </div>
+              <p v-if="point.description" class="ep-muted">
+                {{ point.description }}
+              </p>
+              <div v-if="!mockEnabled" class="ep-actions">
+                <button
+                  type="button"
+                  :disabled="opBusy"
+                  @click="toggleIncluded(point)"
+                >
+                  {{ point.included ? "移出范围" : "纳入范围" }}
+                </button>
+                <button
+                  type="button"
+                  :disabled="opBusy"
+                  @click="startKnowledgeEdit(point)"
+                >
+                  编辑知识点
+                </button>
+              </div>
+              <div v-for="source in point.sources" :key="source.chunkId">
+                <RouterLink
+                  v-if="source.valid"
+                  :to="{
+                    path: '/learning',
+                    query: { material: source.materialId, page: source.page },
+                  }"
+                  >{{ source.fileName }} · P.{{ source.page }}</RouterLink
+                >
+                <span v-else>来源已失效 · P.{{ source.page }}</span>
+              </div>
             </div>
           </li>
         </ul>
         <form
-          v-if="!mockEnabled && selected"
-          class="ep-fields"
+          v-if="!mockEnabled"
+          v-show="knowledgeFormOpen"
+          id="knowledge-editor"
+          class="ep-fields materials-editor"
           @submit.prevent="saveKnowledgePoint"
         >
           <h3>{{ editingPoint ? "编辑知识点" : "新增手动知识点" }}</h3>
@@ -679,8 +898,18 @@ const statuses = {
       </article>
     </div>
 
-    <article v-if="!mockEnabled && selected" class="ep-card ep-fields">
-      <h2>课程来源定位检索（P0）</h2>
+    <article v-else-if="!coursesLoading && !coursesError" class="ep-card">
+      <h2>先选择一门课程</h2>
+      <p class="ep-muted">上传与知识点核对按课程组织。</p>
+      <RouterLink class="ep-button primary" to="/courses"
+        >前往课程与考试</RouterLink
+      >
+    </article>
+    <article
+      v-if="!mockEnabled && selected"
+      class="ep-card ep-fields materials-search"
+    >
+      <h2>检索课程资料原文</h2>
       <form class="ep-actions" @submit.prevent="runSourceSearch()">
         <input
           v-model="searchQuery"
@@ -737,18 +966,145 @@ const statuses = {
         </button>
       </div>
     </article>
-
-    <div
-      v-if="materials.some((item) => item.status === 'ready')"
-      class="ep-actions"
-    >
-      <RouterLink class="ep-button" to="/learning">先阅读资料</RouterLink>
-      <RouterLink
-        v-if="$router.hasRoute('assessment')"
-        class="ep-button primary"
-        to="/assessment"
-        >选择是否参加诊断</RouterLink
-      >
-    </div>
   </section>
 </template>
+
+<style scoped>
+.materials-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+  gap: 18px;
+  margin-top: 16px;
+  align-items: start;
+}
+.materials-column {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.materials-column > .ep-card {
+  margin-top: 0;
+}
+.materials-drop {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  border: 1px dashed var(--soft-line);
+  padding: 22px 16px;
+  border-radius: 11px;
+  background: var(--surface-alt);
+}
+.materials-drop.is-dragging {
+  background: var(--soft);
+  border-color: var(--accent);
+}
+.materials-drop strong,
+.materials-drop .ep-muted {
+  display: block;
+}
+.materials-drop .ep-metric-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+}
+.materials-doc-list {
+  gap: 0;
+  margin-top: 14px;
+  border-top: 1px solid var(--line-soft);
+}
+.materials-doc-row {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.materials-doc-row:last-child {
+  border-bottom: 0;
+}
+.pdf-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 10px;
+  font-weight: 800;
+}
+.materials-doc-main {
+  min-width: 0;
+}
+.materials-doc-main .ep-actions {
+  margin-top: 7px;
+}
+.materials-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 15px;
+  margin-top: 14px;
+}
+.materials-choice p {
+  margin: 5px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.materials-choice .ep-actions {
+  margin-top: 10px;
+}
+.materials-knowledge > .ep-list {
+  gap: 0;
+  margin-top: 14px;
+}
+.materials-knowledge-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: start;
+  gap: 11px;
+  padding: 13px 0;
+  border-block-start: 1px solid var(--line-soft);
+  overflow-wrap: anywhere;
+}
+.review-check {
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  margin-top: 3px;
+  background: var(--surface-alt);
+}
+.review-check[data-checked="true"] {
+  background: #4dac8f;
+  color: #ffffff;
+  border-color: transparent;
+}
+.materials-knowledge-row .ep-actions {
+  margin: 6px 0;
+}
+.materials-editor,
+.materials-search {
+  margin-top: 20px;
+}
+.materials-editor {
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+.ep-row-card .ep-actions {
+  margin-top: 7px;
+}
+.ep-row-card .ep-icon {
+  color: var(--accent);
+}
+@media (max-width: 970px) {
+  .materials-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

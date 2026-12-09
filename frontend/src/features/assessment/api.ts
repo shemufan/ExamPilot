@@ -107,3 +107,29 @@ export async function saveSelfAssessment(
     csrfToken,
   );
 }
+
+export function previewDeleteSubmission(
+  assessmentId: string,
+  submissionId: string,
+) {
+  return apiClient.get<Schema["DeletePreview"]>(
+    `/assessments/${encodeURIComponent(assessmentId)}/submissions/${encodeURIComponent(submissionId)}/delete-preview`,
+  );
+}
+
+export async function confirmDeleteSubmission(
+  assessmentId: string,
+  submissionId: string,
+  deleteToken: string,
+  idempotencyKey: string,
+) {
+  const csrfToken = await ensureCsrfToken();
+  return apiClient.delete<Schema["DeleteResponse"]>(
+    `/assessments/${encodeURIComponent(assessmentId)}/submissions/${encodeURIComponent(submissionId)}`,
+    csrfToken,
+    {
+      "X-Delete-Token": deleteToken,
+      "Idempotency-Key": idempotencyKey,
+    },
+  );
+}

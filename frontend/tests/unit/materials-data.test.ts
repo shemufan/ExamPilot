@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   listPages,
   searchCourseSources,
+  uploadDocuments,
 } from "../../src/features/materials/data";
 
 vi.mock("../../src/workspace/session", () => ({
@@ -89,5 +90,15 @@ describe("material search contract", () => {
     expect(
       new Headers(fetchMock.mock.calls[0][1].headers).get("X-CSRF-Token"),
     ).toBe("test-csrf");
+  });
+
+  it("rejects batches larger than 5 PDFs before sending multipart uploads", async () => {
+    const files = Array.from(
+      { length: 6 },
+      (_, idx) => new File(["%PDF-1.7"], `doc-${idx}.pdf`),
+    );
+    await expect(uploadDocuments("course_01", files, "idem-6")).rejects.toThrow(
+      /最多上传 5 份/,
+    );
   });
 });

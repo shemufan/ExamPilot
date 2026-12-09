@@ -3,5 +3,5 @@ export default {
   path: "/learning",
   name: "learning",
   component: () => import("./LearningView.vue"),
-  meta: { label: "在线学习", order: 35 },
+  meta: { label: "在线学习", order: 8 },
 } satisfies WorkspaceRoute;
