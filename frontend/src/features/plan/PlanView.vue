@@ -520,7 +520,10 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
           >
         </div>
       </div>
-      <a href="#plan-controls" class="ep-button" @click="showDraft = true"
+      <a
+        href="#plan-controls"
+        class="ep-button plan-pending-btn"
+        @click="showDraft = true"
         >查看草案设置 →</a
       >
     </div>
@@ -639,9 +642,12 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
       <div class="plan-sidebar">
         <article class="ep-card plan-week">
           <header class="ep-card-head">
-            <h2 class="ep-row">
-              <Timer class="ep-icon" aria-hidden="true" />本周负荷
-            </h2>
+            <div>
+              <div class="ep-kicker">THIS WEEK</div>
+              <h2 class="ep-row">
+                <Timer class="ep-icon" aria-hidden="true" />本周负荷
+              </h2>
+            </div>
           </header>
           <div
             class="plan-ring"
@@ -894,11 +900,24 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
   scroll-margin-top: 80px;
 }
 .plan-pending {
-  border-color: color-mix(in srgb, var(--warning) 28%, var(--line));
-  border-inline-start-color: var(--warning);
-  background: color-mix(in srgb, var(--warning) 8%, var(--surface));
-  color: var(--ink);
-  margin-bottom: 12px;
+  border-color: color-mix(in srgb, #e99b3c 38%, var(--line));
+  border-inline-start-color: #e99b3c;
+  background: var(--warning-soft);
+  color: var(--warning);
+  margin-bottom: 14px;
+}
+.plan-pending small {
+  color: var(--muted);
+}
+.plan-pending-btn {
+  background: #e99b3c;
+  border-color: transparent;
+  color: #ffffff;
+}
+.plan-pending-btn:hover {
+  background: #d58829;
+  border-color: transparent;
+  color: #ffffff;
 }
 .plan-calendar-shell {
   overflow-x: auto;
@@ -932,24 +951,25 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
 .plan-calendar-shell :deep(.fc-daygrid-day) {
   height: 365px;
 }
+.plan-calendar-shell :deep(.fc-daygrid-day-frame) {
+  background: linear-gradient(var(--line-soft) 1px, transparent 1px);
+  background-size: 100% 56px;
+}
 .plan-calendar-shell :deep(.fc-daygrid-event) {
-  background: var(--soft);
-  color: var(--accent);
-  border: 1px solid var(--soft-line);
+  background: color-mix(in srgb, #5f7ae7 12%, var(--surface));
+  color: color-mix(in srgb, #4058bd 82%, var(--ink));
+  border: 0;
+  border-inline-start: 3px solid #5f7ae7;
   border-radius: 6px;
-  padding: 4px;
+  padding: 0;
 }
 .plan-calendar-shell :deep(.fc-daygrid-event.task-secondary) {
-  background: color-mix(in srgb, #66889a 13%, var(--surface));
-  color: var(--ink);
+  background: color-mix(in srgb, #66889a 14%, var(--surface));
+  color: color-mix(in srgb, #466879 80%, var(--ink));
   border-inline-start-color: #66889a;
 }
 .plan-calendar-shell :deep(.fc-daygrid-event.task-main) {
   border-inline-start-color: #5f7ae7;
-}
-.plan-calendar-shell :deep(.fc-daygrid-event) {
-  border-inline-start-width: 3px;
-  padding: 0;
 }
 .plan-calendar-shell :deep(.calendar-task-content) {
   display: grid;
@@ -980,14 +1000,18 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
   color: var(--accent);
 }
 .plan-calendar-shell :deep(.fc-daygrid-event.task-optional) {
-  background: color-mix(in srgb, var(--warning) 10%, var(--surface));
+  background: var(--warning-soft);
   color: var(--warning);
-  border-color: color-mix(in srgb, var(--warning) 24%, var(--line));
+  border-inline-start-color: #e99b3c;
 }
 .plan-calendar-shell :deep(.fc-daygrid-event.task-done) {
-  background: color-mix(in srgb, var(--positive) 10%, var(--surface));
+  background: var(--positive-soft);
   color: var(--positive);
   border-inline-start-color: var(--positive);
+  opacity: 0.78;
+}
+.plan-calendar-shell :deep(.fc-daygrid-event.task-done strong) {
+  text-decoration: line-through;
 }
 .plan-calendar-shell :deep(.fc-event-title) {
   white-space: normal;

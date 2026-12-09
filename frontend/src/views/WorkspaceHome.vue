@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Calendar,
   Check,
-  Collection,
   DataAnalysis,
   Document,
   Files,
@@ -480,6 +479,10 @@ async function completeTask(key: string) {
     savingTask.value = "";
   }
 }
+const courseCode = (course: { id: string; name: string }) => {
+  if (/^[a-z0-9]{2,4}$/i.test(course.id)) return course.id.toUpperCase();
+  return course.name.trim().slice(0, 2).toUpperCase();
+};
 function reloadAll() {
   void refresh();
   void loadOverview();
@@ -699,8 +702,9 @@ onMounted(reloadAll);
             <h2>智能工作流</h2>
           </div>
           <span
-            class="ep-badge"
-            :data-state="planVersion ? 'ready' : undefined"
+            class="ep-badge home-live-badge"
+            :data-state="planVersion || previewDraft ? 'ready' : undefined"
+            ><i v-if="planVersion || previewDraft" aria-hidden="true"></i
             >{{
               planVersion
                 ? "计划已发布"
@@ -753,10 +757,14 @@ onMounted(reloadAll);
         </header>
         <p v-if="!progress.length" class="ep-empty">添加课程后可以查看进度。</p>
         <ul v-else class="ep-list home-course-list">
-          <li v-for="course in progress" :key="course.id">
-            <span class="ep-metric-icon"
-              ><Collection aria-hidden="true"
-            /></span>
+          <li
+            v-for="(course, index) in progress"
+            :key="course.id"
+            :data-alt="index % 2 === 1"
+          >
+            <span class="course-code-badge" :data-alt="index % 2 === 1">{{
+              courseCode(course)
+            }}</span>
             <div>
               <div class="ep-card-head">
                 <strong>{{ course.name }}</strong
@@ -770,9 +778,9 @@ onMounted(reloadAll);
                 max="100"
               />
             </div>
-            <span>{{
+            <strong>{{
               course.percent === null ? "—" : course.percent + "%"
-            }}</span>
+            }}</strong>
           </li>
         </ul>
       </article>
@@ -895,31 +903,32 @@ onMounted(reloadAll);
 .home-stat {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 106px;
+  gap: 13px;
+  min-height: 108px;
   border: 0;
   border-radius: 0;
   border-inline-end: 1px solid var(--line);
-  padding: 15px 19px;
+  padding: 18px 20px;
 }
 .home-stat:last-child {
   border-inline-end: 0;
 }
 .home-stat .ep-metric-icon {
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
+  border-radius: 9px;
 }
 .home-stat[data-tone="slate"] .ep-metric-icon {
-  color: var(--muted);
-  background: var(--surface-alt);
+  color: #557483;
+  background: color-mix(in srgb, #557483 12%, var(--surface));
 }
 .home-stat[data-tone="green"] .ep-metric-icon {
   color: var(--positive);
-  background: color-mix(in srgb, var(--positive) 10%, var(--surface));
+  background: var(--positive-soft);
 }
 .home-stat[data-tone="amber"] .ep-metric-icon {
   color: var(--warning);
-  background: color-mix(in srgb, var(--warning) 11%, var(--surface));
+  background: var(--warning-soft);
 }
 .home-stat .ep-stat-label {
   margin: 0 0 4px;
@@ -929,7 +938,18 @@ onMounted(reloadAll);
   margin-inline-start: auto;
   color: var(--muted);
   font-size: 11px;
+  font-weight: 600;
   text-align: end;
+}
+.home-stat[data-tone="green"] .home-stat-note {
+  color: var(--positive);
+}
+.home-live-badge i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent);
 }
 .home-grid {
   display: grid;
@@ -967,8 +987,8 @@ onMounted(reloadAll);
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 13px;
-  padding: 10px 21px;
-  border-top: 1px solid var(--line);
+  padding: 12px 21px;
+  border-top: 1px solid var(--line-soft);
 }
 .home-task[data-done="true"] {
   background: var(--surface-alt);
@@ -978,13 +998,14 @@ onMounted(reloadAll);
   color: var(--muted);
 }
 .home-task .home-check {
-  min-height: 23px;
-  width: 23px;
+  min-height: 22px;
+  width: 22px;
+  border-radius: 7px;
   padding: 0;
 }
 .home-task[data-done="true"] .home-check {
-  background: var(--positive);
-  color: var(--surface);
+  background: #49b596;
+  color: #ffffff;
   border-color: transparent;
   opacity: 1;
 }
@@ -1032,14 +1053,28 @@ onMounted(reloadAll);
 .home-pipeline li:not(:last-child)::after {
   content: "";
   position: absolute;
-  left: 15px;
-  top: 37px;
-  bottom: -8px;
+  left: 14px;
+  top: 38px;
+  bottom: -10px;
   border-left: 1px solid var(--line);
   pointer-events: none;
 }
+.home-pipeline .ep-metric-icon {
+  width: 29px;
+  height: 29px;
+  border-radius: 9px;
+  background: var(--surface-alt);
+  color: var(--muted);
+  position: relative;
+  z-index: 1;
+}
+.home-pipeline li:last-child .ep-metric-icon {
+  background: var(--soft);
+  color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent);
+}
 .home-pipeline a {
-  min-height: 51px;
+  min-height: 52px;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -1049,13 +1084,14 @@ onMounted(reloadAll);
 .home-pipeline small {
   display: block;
   color: var(--muted);
+  font-size: 11px;
 }
 .workflow-note {
   display: flex;
-  gap: 8px;
+  gap: 9px;
   align-items: center;
-  margin: 12px 21px 17px;
-  padding: 10px;
+  margin: 14px 21px 18px;
+  padding: 12px 13px;
   background: var(--soft);
   color: var(--accent);
   border-radius: 8px;
@@ -1063,23 +1099,50 @@ onMounted(reloadAll);
 }
 .home-course-list,
 .home-review {
-  margin: 0 21px 18px;
-  gap: 12px;
+  margin: 0 21px 20px;
+  gap: 15px;
 }
 .home-course-list li {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) 37px;
+  grid-template-columns: 41px minmax(0, 1fr) 40px;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
 }
-.home-course-list li > span:last-child {
+.course-code-badge {
+  width: 41px;
+  height: 41px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: #4865d4;
+  background: color-mix(in srgb, #4865d4 12%, var(--surface));
+}
+.course-code-badge[data-alt="true"] {
+  color: #557483;
+  background: color-mix(in srgb, #557483 14%, var(--surface));
+}
+.home-course-list li .ep-meter::-webkit-progress-value {
+  background: #5f7ae7;
+}
+.home-course-list li[data-alt="true"] .ep-meter::-webkit-progress-value {
+  background: #66889a;
+}
+.home-course-list li > strong:last-child {
   text-align: right;
+  font-size: 12px;
 }
 .home-review .ep-meter::-webkit-progress-value {
-  background: #d38838;
+  background: #ed9a4d;
+}
+.home-review strong {
+  color: #b96c27;
+  font-size: 12px;
 }
 .home-review a {
   font-weight: 650;
+  text-decoration: none;
 }
 @media (max-width: 1180px) {
   .home-mode {

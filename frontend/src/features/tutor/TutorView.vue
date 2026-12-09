@@ -188,6 +188,7 @@ async function ask(append = false) {
             <div>
               <h2>ExamPilot 学习助手</h2>
               <small
+                ><i class="tutor-live-dot" aria-hidden="true"></i
                 >{{ selected?.name ?? "未选课程" }} ·
                 {{ mockEnabled ? "示例资料检索" : "课程原文检索" }}</small
               >
@@ -349,14 +350,8 @@ async function ask(append = false) {
             检索到的来源将在这里列出。
           </p>
           <ul v-else class="ep-list tutor-sources">
-            <li
-              v-for="item in evidence"
-              :key="item.key"
-              class="ep-row-card tutor-source"
-            >
-              <span class="ep-metric-icon"
-                ><Document aria-hidden="true"
-              /></span>
+            <li v-for="item in evidence" :key="item.key" class="tutor-source">
+              <span class="tutor-pdf-badge" aria-hidden="true">PDF</span>
               <RouterLink
                 v-if="item.valid"
                 :to="{
@@ -376,12 +371,14 @@ async function ask(append = false) {
           </ul>
         </aside>
         <aside class="ep-card">
-          <div class="ep-kicker">READ THE SOURCE</div>
-          <h2>原文核对</h2>
-          <p class="ep-muted">
-            结果以当前资料库的可用原文为依据。切换课程时会清空本次检索会话。
-          </p>
-          <RouterLink class="ep-button" to="/materials"
+          <div class="ep-kicker">RELIABILITY</div>
+          <h2>回答边界</h2>
+          <ul class="ep-list tutor-guardrails">
+            <li>优先使用当前课程上传资料</li>
+            <li>保留源文件与页码引用核对</li>
+            <li>依据不足时明确说明，切换课程清空会话</li>
+          </ul>
+          <RouterLink class="ep-button tutor-materials-link" to="/materials"
             >打开课程资料</RouterLink
           >
         </aside>
@@ -393,8 +390,8 @@ async function ask(append = false) {
 <style scoped>
 .tutor-layout {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(240px, 1fr);
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 16px;
   align-items: start;
 }
 .tutor-layout .ep-card {
@@ -402,32 +399,47 @@ async function ask(append = false) {
 }
 .tutor-sidebar {
   display: grid;
-  gap: 14px;
+  gap: 16px;
 }
 .tutor-panel {
   padding: 0;
   overflow: hidden;
+  min-height: 600px;
+  display: flex;
+  flex-direction: column;
 }
 .tutor-header {
-  padding: 14px 17px;
+  min-height: 66px;
+  padding: 12px 18px;
 }
 .tutor-header small,
 .tutor-source small {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 5px;
   color: var(--muted);
+  font-size: 11px;
+}
+.tutor-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #2ca583;
 }
 .tutor-messages {
-  height: clamp(315px, 52vh, 565px);
+  flex: 1;
+  min-height: 360px;
+  max-height: 560px;
   overflow: auto;
-  border-block: 1px solid var(--line);
-  padding: 16px;
+  border-block: 1px solid var(--line-soft);
+  padding: 20px;
   background: var(--surface-alt);
 }
 .tutor-message,
 .tutor-user {
   display: flex;
   align-items: start;
-  gap: 8px;
+  gap: 9px;
   margin-bottom: 16px;
 }
 .tutor-user {
@@ -435,64 +447,127 @@ async function ask(append = false) {
 }
 .tutor-user p,
 .tutor-bubble {
-  max-width: min(87%, 720px);
+  max-width: min(82%, 720px);
   margin: 0;
-  padding: 10px 13px;
+  padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
+  border-radius: 3px 11px 11px 11px;
+  background: var(--surface-elevated);
   overflow-wrap: anywhere;
 }
 .tutor-user p {
-  color: white;
+  color: #ffffff;
   border-color: transparent;
   background: var(--accent-fill);
-  border-end-end-radius: 3px;
-}
-.tutor-bubble {
-  border-start-start-radius: 3px;
+  border-radius: 11px 3px 11px 11px;
 }
 .tutor-bubble > p,
 .tutor-excerpt p {
   margin: 0;
   white-space: pre-wrap;
+  line-height: 1.75;
 }
 .tutor-excerpt + .tutor-excerpt {
-  margin-top: 9px;
-  border-top: 1px solid var(--line);
-  padding-top: 9px;
+  margin-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  padding-top: 10px;
 }
 .tutor-excerpt .ep-button {
-  margin-top: 5px;
+  margin-top: 6px;
   white-space: normal;
   text-align: left;
   font-size: 12px;
 }
+.tutor-sources {
+  gap: 0;
+  margin-top: 12px;
+  border-top: 1px solid var(--line-soft);
+}
 .tutor-source {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 8px;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  gap: 9px;
   align-items: center;
+  min-height: 58px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.tutor-source:last-child {
+  border-bottom: 0;
+}
+.tutor-pdf-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 9px;
+  font-weight: 800;
 }
 .tutor-source a {
   text-decoration: none;
+  min-width: 0;
+}
+.tutor-source strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
 }
 .source-valid {
   color: var(--positive);
 }
+.tutor-guardrails {
+  gap: 8px;
+  margin-top: 12px;
+}
+.tutor-guardrails li {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface-alt);
+  color: var(--muted);
+  font-size: 12px;
+}
+.tutor-materials-link {
+  margin-top: 12px;
+}
 .tutor-compose {
-  padding: 13px 16px;
+  padding: 12px 18px 16px;
+  background: var(--surface);
 }
 .tutor-suggestions {
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 .tutor-suggestions button {
-  min-height: 25px;
-  padding: 3px 8px;
+  min-height: 28px;
+  padding: 4px 11px;
+  border-radius: 999px;
   font-size: 11px;
+  color: var(--muted);
+}
+.tutor-form {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-elevated);
+  flex-wrap: nowrap;
 }
 .tutor-form input {
   flex: 1;
+  border: 0;
+  background: transparent;
+  min-height: 34px;
+  padding-inline: 8px;
+}
+.tutor-form input:focus-visible {
+  outline: 0;
+}
+.tutor-form:focus-within {
+  border-color: var(--soft-line);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 @media (max-width: 890px) {
   .tutor-layout {

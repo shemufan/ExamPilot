@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Calendar, Collection, Plus } from "@element-plus/icons-vue";
+import { Calendar, Plus } from "@element-plus/icons-vue";
 import { computed, onMounted, ref } from "vue";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
@@ -52,6 +52,11 @@ const actionError = ref("");
 const actionNotice = ref("");
 
 onMounted(refresh);
+
+function courseCode(course: { id: string; name: string }) {
+  if (/^[a-z0-9]{2,4}$/i.test(course.id)) return course.id.toUpperCase();
+  return course.name.trim().slice(0, 2).toUpperCase();
+}
 
 function formatExamAt(examAt: string | null) {
   if (!examAt) return "待设考试时间";
@@ -259,7 +264,7 @@ async function executeDelete() {
 
     <div class="ep-grid course-grid">
       <article
-        v-for="course in courses"
+        v-for="(course, index) in courses"
         :key="course.id"
         class="ep-card course-card"
         :data-current="selected?.id === course.id"
@@ -302,7 +307,9 @@ async function executeDelete() {
         </template>
         <template v-else>
           <header class="ep-card-head">
-            <span class="ep-metric-icon"><Collection aria-hidden="true" /></span
+            <span class="course-logo" :data-alt="index % 2 === 1">{{
+              courseCode(course)
+            }}</span
             ><span
               v-if="selected?.id === course.id"
               class="ep-badge"
@@ -310,8 +317,20 @@ async function executeDelete() {
               >当前课程</span
             >
           </header>
-          <h2>{{ course.name }}</h2>
-          <p class="ep-muted">{{ course.description || "暂无课程说明。" }}</p>
+          <div class="course-title-block">
+            <span class="course-eyebrow"
+              >{{
+                course.examAt
+                  ? daysToExam(course.examAt) < 0
+                    ? "考试已结束"
+                    : daysToExam(course.examAt) + " 天后考试"
+                  : "待定考试时间"
+              }}
+              · 优先级 {{ course.priority }}/5</span
+            >
+            <h2>{{ course.name }}</h2>
+            <p class="ep-muted">{{ course.description || "暂无课程说明。" }}</p>
+          </div>
           <div class="course-metrics">
             <div>
               <small>考试倒计时</small
@@ -334,19 +353,21 @@ async function executeDelete() {
               ><strong>{{ formatExamAt(course.examAt) }}</strong>
             </div>
           </div>
-          <div class="ep-actions course-actions">
+          <div class="course-primary-actions">
             <RouterLink
               class="ep-button"
               to="/materials"
               @click="select(course.id)"
-              >课程资料</RouterLink
+              >查看资料</RouterLink
             >
             <RouterLink
               class="ep-button"
               to="/assessment"
               @click="select(course.id)"
-              >诊断测评</RouterLink
+              >开始诊断</RouterLink
             >
+          </div>
+          <div class="ep-actions course-secondary-actions">
             <button
               type="button"
               :aria-pressed="selected?.id === course.id"
@@ -391,38 +412,48 @@ async function executeDelete() {
         <div class="ep-kicker">TIMELINE</div>
         <h2>考试时间线</h2>
         <p v-if="!examTimeline.length" class="ep-empty">暂无考试日期。</p>
-        <ol v-else class="ep-list">
+        <ol v-else class="ep-list course-timeline">
           <li
-            v-for="course in examTimeline"
+            v-for="(course, index) in examTimeline"
             :key="course.id"
             class="course-time-row"
           >
-            <span class="ep-metric-icon"><Calendar aria-hidden="true" /></span>
+            <span class="timeline-marker" :data-alt="index % 2 === 1">{{
+              index + 1
+            }}</span>
             <div>
               <strong>{{ course.name }}</strong
               ><small>{{ formatExamAt(course.examAt) }}</small>
             </div>
-            <span
-              v-if="course.examAt && daysToExam(course.examAt) >= 0"
-              class="ep-badge"
-              >{{ daysToExam(course.examAt) }} 天</span
+            <em v-if="course.examAt && daysToExam(course.examAt) >= 0"
+              >{{ daysToExam(course.examAt) }} 天</em
             >
             <span v-else class="ep-badge">已结束</span>
           </li>
         </ol>
       </article>
       <article class="ep-card">
-        <div class="ep-kicker">STUDY PRIORITY</div>
-        <h2>复习安排</h2>
-        <p class="ep-muted">
-          {{
-            examDays === null
-              ? "设置考试日期后可使用考前提醒。"
-              : "最近考试还有 " +
-                examDays +
-                " 天。计划会考虑课程优先级和可用时间。"
-          }}
-        </p>
+        <header class="ep-card-head">
+          <div>
+            <div class="ep-kicker">CONSTRAINTS</div>
+            <h2>联合规划约束</h2>
+          </div>
+          <RouterLink to="/availability">调整</RouterLink>
+        </header>
+        <dl class="constraint-list">
+          <div>
+            <dt>当前规划课程</dt>
+            <dd>{{ courses.length }} 门</dd>
+          </div>
+          <div>
+            <dt>最近考试倒计时</dt>
+            <dd>{{ examDays === null ? "待设置" : examDays + " 天" }}</dd>
+          </div>
+          <div>
+            <dt>日程冲突检查</dt>
+            <dd class="constraint-ok">已开启</dd>
+          </div>
+        </dl>
         <div class="ep-actions">
           <RouterLink class="ep-button" to="/plan">打开复习日历</RouterLink
           ><RouterLink class="ep-button" to="/availability"
@@ -482,19 +513,59 @@ async function executeDelete() {
 
 <style scoped>
 .course-card {
-  border-top: 3px solid var(--soft-line);
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
 }
 .course-card[data-current="true"] {
-  border-top-color: var(--accent);
+  border-color: var(--soft-line);
+  box-shadow: 0 0 0 1px var(--soft-line);
+}
+.course-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 800;
+  color: #4865d4;
+  background: color-mix(in srgb, #4865d4 12%, var(--surface));
+}
+.course-logo[data-alt="true"] {
+  color: #557483;
+  background: color-mix(in srgb, #557483 14%, var(--surface));
+}
+.course-title-block {
+  margin: 16px 0 4px;
+}
+.course-eyebrow {
+  display: block;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
 }
 .course-card h2 {
-  font-size: 19px;
-  margin-top: 10px;
+  font-size: 20px;
+  margin: 6px 0 5px;
+}
+.course-title-block p {
+  min-height: 36px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
 }
 .course-exam {
-  padding-block: 8px;
-  border-block: 1px solid var(--line);
+  margin-top: auto;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--surface-alt);
   color: var(--muted);
+}
+.course-exam strong {
+  color: var(--ink);
+  font-size: 12px;
 }
 #create-course {
   padding: 20px;
@@ -504,47 +575,129 @@ async function executeDelete() {
   align-items: stretch;
 }
 .course-bottom {
-  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
 }
 .course-metrics {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
-  margin: 13px 0;
+  margin: 12px 0;
 }
 .course-metrics > div {
-  border-radius: 7px;
-  padding: 8px 10px;
+  border-radius: 9px;
+  padding: 9px 10px;
   background: var(--surface-alt);
+}
+.course-metrics strong {
+  font-size: 13px;
 }
 .course-metrics small,
 .course-exam small,
 .course-time-row small {
   display: block;
+  font-size: 10px;
   color: var(--muted);
 }
-.course-actions {
-  margin-top: 12px;
+.course-primary-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 14px;
+}
+.course-secondary-actions {
+  margin-top: 8px;
+}
+.course-secondary-actions button {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.course-timeline {
+  gap: 0;
 }
 .course-time-row {
+  position: relative;
+  min-height: 58px;
   display: grid;
-  grid-template-columns: auto 1fr auto;
-  gap: 10px;
+  grid-template-columns: 31px 1fr auto;
+  gap: 11px;
   align-items: center;
-  padding-block: 7px;
-  border-bottom: 1px solid var(--line);
+}
+.course-time-row:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 15px;
+  top: 44px;
+  bottom: -14px;
+  width: 1px;
+  background: var(--line);
+}
+.timeline-marker {
+  width: 31px;
+  height: 31px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 800;
+  z-index: 1;
+  color: #4865d4;
+  background: color-mix(in srgb, #4865d4 12%, var(--surface));
+}
+.timeline-marker[data-alt="true"] {
+  color: #557483;
+  background: color-mix(in srgb, #557483 14%, var(--surface));
+}
+.course-time-row em {
+  color: var(--accent);
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+}
+.constraint-list {
+  margin: 8px 0 14px;
+  display: grid;
+}
+.constraint-list > div {
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.constraint-list > div:last-child {
+  border-bottom: 0;
+}
+.constraint-list dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.constraint-list dd {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+}
+.constraint-ok {
+  color: var(--positive);
 }
 .course-grid .course-new {
-  min-height: 206px;
+  min-height: 290px;
   width: 100%;
   display: grid;
   align-content: center;
   justify-items: center;
-  gap: 5px;
+  gap: 8px;
   border-style: dashed;
+}
+.course-new .ep-metric-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
 }
 .course-new small {
   color: var(--muted);
+  font-size: 12px;
 }
 @media (max-width: 1150px) {
   .course-grid {

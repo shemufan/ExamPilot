@@ -13,8 +13,8 @@ watch(preferences, (next) => {
 });
 const themes = {
   blue: { label: "学习蓝", color: "#315f87" },
-  teal: { label: "沉静青", color: "#187469" },
-  orange: { label: "暖橙", color: "#975116" },
+  teal: { label: "沉静青", color: "#237b73" },
+  orange: { label: "暖橙", color: "#aa6428" },
 } as const;
 const appearances = {
   light: "浅色",
@@ -175,37 +175,42 @@ function save() {
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  padding: 17px 20px 13px;
-  border-bottom: 1px solid var(--line);
+  padding: 19px 21px 14px;
+  border-bottom: 1px solid var(--line-soft);
 }
 .prefs-header h2 {
-  font-size: 19px;
+  font-size: 18px;
 }
 .prefs-header button {
   padding: 4px;
   min-width: 32px;
+  min-height: 32px;
+  border-color: transparent;
+  background: transparent;
 }
 .prefs-header p {
-  margin: 3px 0 0;
+  margin: 4px 0 0;
   font-size: 12px;
 }
 .prefs-form {
-  padding: 16px 20px;
+  padding: 18px 21px 0;
 }
 .prefs-section {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 9px 11px;
+  padding: 10px 12px;
   border-radius: 8px;
-  background: var(--surface-alt);
+  background: var(--canvas);
 }
 .prefs-section small {
   color: var(--muted);
+  font-size: 11px;
 }
 .prefs-section .ep-metric-icon {
-  width: 29px;
-  height: 29px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
 }
 .prefs-grid {
   display: grid;
@@ -215,9 +220,10 @@ function save() {
 .prefs-preview {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 10px 12px;
   border: 1px solid var(--line);
+  background: var(--surface);
   color: var(--muted);
   border-radius: 8px;
   font-size: 12px;
@@ -234,8 +240,10 @@ function save() {
   display: flex;
   align-items: center;
   justify-content: end;
-  gap: 7px;
-  border-top: 1px solid var(--line);
-  padding-top: 11px;
+  gap: 8px;
+  margin: 4px -21px 0;
+  padding: 14px 21px;
+  border-top: 1px solid var(--line-soft);
+  background: var(--surface-alt);
 }
 </style>

@@ -542,7 +542,10 @@ function submit() {
             :key="question.id"
             class="ep-fieldset"
           >
-            <legend>{{ index + 1 }}. {{ question.stem }}</legend>
+            <legend>
+              <span class="question-num">{{ index + 1 }}</span
+              >{{ question.stem }}
+            </legend>
             <ul class="ep-list">
               <li v-for="option in question.options" :key="option.id">
                 <label>
@@ -552,7 +555,8 @@ function submit() {
                     :name="question.id"
                     :value="option.id"
                   />
-                  {{ option.id }}. {{ option.text }}
+                  <i class="option-key" aria-hidden="true">{{ option.id }}</i>
+                  <span>{{ option.text }}</span>
                 </label>
               </li>
             </ul>
@@ -847,17 +851,23 @@ function submit() {
           :key="question.id"
           class="ep-fieldset"
         >
-          <legend>{{ index + 1 }}. {{ question.stem }}</legend>
+          <legend>
+            <span class="question-num">{{ index + 1 }}</span
+            >{{ question.stem }}
+          </legend>
           <ul class="ep-list">
-            <li v-for="(option, index) in question.options" :key="option">
+            <li v-for="(option, optIndex) in question.options" :key="option">
               <label
                 ><input
                   v-model="answers[question.id]"
                   type="radio"
                   :name="question.id"
-                  :value="index"
+                  :value="optIndex"
                 />
-                {{ option }}</label
+                <i class="option-key" aria-hidden="true">{{
+                  String.fromCharCode(65 + optIndex)
+                }}</i>
+                <span>{{ option }}</span></label
               >
             </li>
           </ul>
@@ -956,14 +966,17 @@ function submit() {
 .quiz-layout,
 .result-layout {
   display: grid;
-  grid-template-columns: minmax(0, 3.2fr) minmax(230px, 1fr);
-  gap: 15px;
+  grid-template-columns: minmax(0, 1.55fr) minmax(260px, 0.75fr);
+  gap: 16px;
   align-items: start;
 }
+.quiz-layout {
+  grid-template-columns: minmax(0, 1fr) 260px;
+}
 .result-layout {
-  grid-template-columns: minmax(225px, 1fr) minmax(0, 2.8fr);
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
   align-items: stretch;
-  margin-bottom: 15px;
+  margin-bottom: 16px;
 }
 .assessment-intro-grid .ep-card,
 .quiz-layout .ep-card,
@@ -972,30 +985,51 @@ function submit() {
 }
 .assessment-entry {
   display: grid;
-  grid-template-columns: minmax(145px, 205px) minmax(0, 1fr);
-  gap: 22px;
+  grid-template-columns: minmax(160px, 210px) minmax(0, 1fr);
+  gap: 28px;
   align-items: center;
-  padding: 21px;
-  border-inline-start: 1px solid var(--line);
-  background: linear-gradient(120deg, var(--soft), var(--surface) 48%);
-  margin-bottom: 14px;
+  min-height: 310px;
+  padding: 26px;
+  background: var(--surface);
+  margin-bottom: 16px;
 }
 .assessment-cover {
-  min-height: 205px;
+  position: relative;
+  overflow: hidden;
+  min-height: 236px;
   display: grid;
   place-content: center;
   justify-items: center;
   gap: 12px;
   text-align: center;
-  padding: 14px;
-  border-radius: 13px;
+  padding: 16px;
+  border-radius: 20px;
   color: #fff;
-  background:
-    radial-gradient(ellipse at 25% 22%, #8299f2, transparent 50%),
-    linear-gradient(145deg, #526bd7, #2b3f91);
-  box-shadow:
-    inset 0 0 0 1px #ffffff66,
-    0 10px 21px #1c2a6725;
+  background: radial-gradient(circle at 30% 20%, #8ca1ff, #526de0 58%, #3348a7);
+  box-shadow: 0 20px 44px rgba(65, 87, 194, 0.26);
+}
+.assessment-cover::before,
+.assessment-cover::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.assessment-cover::before {
+  width: 148px;
+  height: 148px;
+}
+.assessment-cover::after {
+  width: 202px;
+  height: 202px;
+}
+.assessment-cover svg,
+.assessment-cover span {
+  position: relative;
+  z-index: 1;
 }
 .assessment-cover svg {
   width: 45px;
@@ -1003,30 +1037,51 @@ function submit() {
 .assessment-cover span {
   font-size: 11px;
   font-weight: 700;
+  letter-spacing: 0.04em;
 }
 .assessment-cover[data-mode="fragment"] {
-  background:
-    radial-gradient(ellipse at 25% 22%, #5aab9d, transparent 50%),
-    linear-gradient(145deg, #217366, #235354);
+  background: radial-gradient(circle at 30% 20%, #6bc2b3, #237b73 58%, #1c4f4d);
+  box-shadow: 0 20px 44px rgba(35, 123, 115, 0.24);
 }
 .assessment-cover[data-mode="sprint"] {
-  background:
-    radial-gradient(ellipse at 25% 22%, #bb7963, transparent 50%),
-    linear-gradient(145deg, #8a4741, #653155);
+  background: radial-gradient(circle at 30% 20%, #d28c74, #974e47 58%, #653155);
+  box-shadow: 0 20px 44px rgba(138, 71, 65, 0.24);
 }
 .assessment-intro-content .ep-actions {
-  margin-top: 12px;
+  margin-top: 14px;
 }
 .quiz-panel .ep-fieldset {
   border: 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-soft);
   border-radius: 0;
   background: transparent;
-  padding: 6px 0 14px;
+  padding: 12px 0 18px;
   scroll-margin-top: 90px;
+}
+.quiz-panel .ep-fieldset legend {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.question-num {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: var(--soft);
+  font-size: 11px;
+  font-weight: 750;
 }
 .quiz-panel .ep-fieldset .ep-list {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+  margin-inline-start: 34px;
 }
 .quiz-actions {
   margin-top: 16px;
@@ -1035,14 +1090,15 @@ function submit() {
   display: grid;
   justify-items: center;
   text-align: center;
+  padding: 26px;
 }
 .score-ring {
-  width: 123px;
-  height: 123px;
+  width: 150px;
+  height: 150px;
   border-radius: 50%;
-  padding: 9px;
-  background: conic-gradient(var(--accent-fill) var(--score), var(--line) 0);
-  margin: 8px auto 12px;
+  padding: 14px;
+  background: conic-gradient(#5f7ae7 var(--score), var(--line-soft) 0);
+  margin: 6px auto 16px;
 }
 .score-ring > div {
   height: 100%;
@@ -1052,7 +1108,7 @@ function submit() {
   place-content: center;
 }
 .score-ring strong {
-  font-size: 31px;
+  font-size: 34px;
   line-height: 1.1;
 }
 .score-ring span {
@@ -1093,17 +1149,50 @@ function submit() {
   background: var(--surface-alt);
 }
 .ep-fieldset label {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 9px;
+  min-height: 50px;
+  gap: 10px;
+  padding: 9px 12px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 10px;
   cursor: pointer;
   background: var(--surface);
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
 }
+.ep-fieldset label input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.option-key {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: var(--surface-alt);
+  color: var(--muted);
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 700;
+}
+.ep-fieldset label:hover,
 .ep-fieldset label:has(input:checked) {
   border-color: var(--soft-line);
   background: var(--soft);
+}
+.ep-fieldset label:has(input:focus-visible) {
+  outline: 3px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  outline-offset: 2px;
+}
+.ep-fieldset label:has(input:checked) .option-key {
+  background: var(--accent-fill);
+  color: #ffffff;
 }
 </style>

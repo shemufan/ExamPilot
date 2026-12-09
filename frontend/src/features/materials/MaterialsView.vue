@@ -1,11 +1,5 @@
 <script setup lang="ts">
-import {
-  Aim,
-  Check,
-  Collection,
-  Document,
-  UploadFilled,
-} from "@element-plus/icons-vue";
+import { Aim, Check, Collection, UploadFilled } from "@element-plus/icons-vue";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { mockEnabled } from "../../api";
@@ -663,116 +657,129 @@ const statuses = {
 
         <article class="ep-card">
           <header class="ep-card-head">
-            <h2>资料列表</h2>
+            <div>
+              <div class="ep-kicker">DOCUMENTS</div>
+              <h2>已上传资料</h2>
+            </div>
             <span class="ep-badge">{{ materials.length }} 份</span>
           </header>
           <p v-if="!materials.length && !loading" class="ep-empty">
             上传课程 PDF 后，可以在这里查看处理状态。
           </p>
-          <ul class="ep-list">
-            <li v-for="item in materials" :key="item.id" class="ep-row-card">
-              <div class="ep-card-head">
-                <span class="ep-row"
-                  ><Document class="ep-icon" aria-hidden="true" /><strong>{{
-                    item.fileName
-                  }}</strong></span
-                ><span class="ep-badge" :data-state="item.status">{{
-                  statuses[item.status]
-                }}</span>
-              </div>
-              <div class="ep-actions">
-                <RouterLink
-                  v-if="item.status === 'ready'"
-                  :to="{ path: '/learning', query: { material: item.id } }"
-                  >打开正文</RouterLink
+          <ul class="ep-list materials-doc-list">
+            <li
+              v-for="item in materials"
+              :key="item.id"
+              class="materials-doc-row"
+            >
+              <span class="pdf-badge" aria-hidden="true">PDF</span>
+              <div class="materials-doc-main">
+                <div class="ep-card-head">
+                  <strong>{{ item.fileName }}</strong
+                  ><span class="ep-badge" :data-state="item.status">{{
+                    statuses[item.status]
+                  }}</span>
+                </div>
+                <small v-if="item.pageCount" class="ep-muted"
+                  >{{ item.pageCount }} 页</small
                 >
-                <a
-                  v-if="!mockEnabled && item.status === 'ready'"
-                  :href="getMaterialPdfUrl(item.id)"
-                  target="_blank"
-                  rel="noopener"
-                  >原 PDF</a
-                >
-                <button
-                  v-if="!mockEnabled && item.status === 'failed'"
-                  type="button"
-                  :disabled="opBusy"
-                  @click="handleReprocess(item)"
-                >
-                  重新处理
-                </button>
-                <button
-                  v-if="!mockEnabled && item.status !== 'deleted'"
-                  type="button"
-                  :disabled="opBusy"
-                  @click="handlePreviewDelete(item.id)"
-                >
-                  删除
-                </button>
+                <div class="ep-actions">
+                  <RouterLink
+                    v-if="item.status === 'ready'"
+                    :to="{ path: '/learning', query: { material: item.id } }"
+                    >打开正文</RouterLink
+                  >
+                  <a
+                    v-if="!mockEnabled && item.status === 'ready'"
+                    :href="getMaterialPdfUrl(item.id)"
+                    target="_blank"
+                    rel="noopener"
+                    >原 PDF</a
+                  >
+                  <button
+                    v-if="!mockEnabled && item.status === 'failed'"
+                    type="button"
+                    :disabled="opBusy"
+                    @click="handleReprocess(item)"
+                  >
+                    重新处理
+                  </button>
+                  <button
+                    v-if="!mockEnabled && item.status !== 'deleted'"
+                    type="button"
+                    :disabled="opBusy"
+                    @click="handlePreviewDelete(item.id)"
+                  >
+                    删除
+                  </button>
+                </div>
               </div>
             </li>
           </ul>
-        </article>
-        <aside v-if="readyMaterial" class="ep-banner materials-choice">
-          <span class="ep-metric-icon"><Aim aria-hidden="true" /></span>
-          <div>
-            <h2>
-              {{
-                decision === "skipped"
-                  ? "已跳过本次诊断"
-                  : decision === "completed"
-                    ? "已有测评记录"
-                    : "资料就绪 · 按需诊断"
-              }}
-            </h2>
-            <p>
-              {{
-                decision === "skipped"
-                  ? "可以继续阅读、生成计划，也可随时回来参加测评。"
-                  : "可以先做测评，也可以先阅读资料。跳过诊断不影响计划确认。"
-              }}
-            </p>
-            <div class="ep-actions">
-              <button
-                v-if="decision !== 'skipped' && decision !== 'completed'"
-                type="button"
-                :disabled="decisionBusy"
-                @click="chooseDiagnostic('deferred')"
-              >
-                先阅读资料
-              </button>
-              <RouterLink
-                v-else
-                class="ep-button"
-                :to="{
-                  path: '/learning',
-                  query: { material: readyMaterial.id },
-                }"
-                >继续阅读</RouterLink
-              >
-              <button
-                v-if="decision !== 'skipped' && decision !== 'completed'"
-                type="button"
-                :disabled="decisionBusy"
-                @click="chooseDiagnostic('skipped')"
-              >
-                暂不参加
-              </button>
-              <RouterLink class="ep-button primary" to="/assessment">{{
-                decision === "completed" ? "查看测评" : "选择诊断"
-              }}</RouterLink>
+          <aside v-if="readyMaterial" class="ep-banner materials-choice">
+            <span class="ep-metric-icon"><Aim aria-hidden="true" /></span>
+            <div>
+              <h3>
+                {{
+                  decision === "skipped"
+                    ? "已跳过本次诊断"
+                    : decision === "completed"
+                      ? "已有测评记录"
+                      : "资料已就绪，下一步由你选择"
+                }}
+              </h3>
+              <p>
+                {{
+                  decision === "skipped"
+                    ? "可以继续阅读、生成计划，也可随时回来参加测评。"
+                    : "可以先阅读资料，也可以按需参加诊断。跳过不影响计划确认。"
+                }}
+              </p>
+              <div class="ep-actions">
+                <button
+                  v-if="decision !== 'skipped' && decision !== 'completed'"
+                  type="button"
+                  :disabled="decisionBusy"
+                  @click="chooseDiagnostic('deferred')"
+                >
+                  先阅读资料
+                </button>
+                <RouterLink
+                  v-else
+                  class="ep-button"
+                  :to="{
+                    path: '/learning',
+                    query: { material: readyMaterial.id },
+                  }"
+                  >继续阅读</RouterLink
+                >
+                <button
+                  v-if="decision !== 'skipped' && decision !== 'completed'"
+                  type="button"
+                  :disabled="decisionBusy"
+                  @click="chooseDiagnostic('skipped')"
+                >
+                  暂不参加
+                </button>
+                <RouterLink class="ep-button primary" to="/assessment">{{
+                  decision === "completed" ? "查看测评" : "参加诊断"
+                }}</RouterLink>
+              </div>
+              <p v-if="decisionError" class="ep-error" role="alert">
+                {{ decisionError }}
+              </p>
             </div>
-            <p v-if="decisionError" class="ep-error" role="alert">
-              {{ decisionError }}
-            </p>
-          </div>
-        </aside>
+          </aside>
+        </article>
       </div>
       <article id="knowledge-review" class="ep-card materials-knowledge">
         <header class="ep-card-head">
-          <h2 class="ep-row">
-            <Collection class="ep-icon" aria-hidden="true" />知识结构审核
-          </h2>
+          <div>
+            <div class="ep-kicker">KNOWLEDGE GRAPH</div>
+            <h2 class="ep-row">
+              <Collection class="ep-icon" aria-hidden="true" />知识结构审核
+            </h2>
+          </div>
           <button
             v-if="!mockEnabled"
             type="button"
@@ -965,29 +972,26 @@ const statuses = {
 <style scoped>
 .materials-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
-  gap: 14px;
+  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+  gap: 16px;
   align-items: start;
 }
 .materials-column {
   display: grid;
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
 }
 .materials-column > .ep-card {
   margin-top: 0;
 }
-.materials-column .ep-banner {
-  margin: 0;
-}
 .materials-drop {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   border: 1px dashed var(--soft-line);
-  padding: 22px 14px;
-  border-radius: 10px;
+  padding: 22px 16px;
+  border-radius: 11px;
   background: var(--surface-alt);
 }
 .materials-drop.is-dragging {
@@ -999,46 +1003,85 @@ const statuses = {
   display: block;
 }
 .materials-drop .ep-metric-icon {
-  width: 43px;
-  height: 43px;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+}
+.materials-doc-list {
+  gap: 0;
+  margin-top: 14px;
+  border-top: 1px solid var(--line-soft);
+}
+.materials-doc-row {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.materials-doc-row:last-child {
+  border-bottom: 0;
+}
+.pdf-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 10px;
+  font-weight: 800;
+}
+.materials-doc-main {
+  min-width: 0;
+}
+.materials-doc-main .ep-actions {
+  margin-top: 7px;
 }
 .materials-choice {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 11px;
+  gap: 12px;
   align-items: start;
-  padding: 14px;
+  padding: 15px;
+  margin-top: 14px;
 }
 .materials-choice p {
   margin: 5px 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 .materials-choice .ep-actions {
   margin-top: 10px;
 }
 .materials-knowledge > .ep-list {
   gap: 0;
+  margin-top: 14px;
 }
 .materials-knowledge-row {
   display: grid;
-  grid-template-columns: 25px minmax(0, 1fr);
+  grid-template-columns: 24px minmax(0, 1fr);
   align-items: start;
-  gap: 10px;
-  padding: 11px 0;
-  border-block-start: 1px solid var(--line);
+  gap: 11px;
+  padding: 13px 0;
+  border-block-start: 1px solid var(--line-soft);
   overflow-wrap: anywhere;
 }
 .review-check {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 23px;
+  height: 23px;
   border: 1px solid var(--line);
   border-radius: 7px;
-  margin-top: 4px;
+  margin-top: 3px;
+  background: var(--surface-alt);
 }
 .review-check[data-checked="true"] {
-  background: var(--positive);
-  color: var(--surface);
+  background: #4dac8f;
+  color: #ffffff;
   border-color: transparent;
 }
 .materials-knowledge-row .ep-actions {

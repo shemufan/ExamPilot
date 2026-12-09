@@ -22,7 +22,7 @@ function jump(id: string) {
 </script>
 <template>
   <aside class="ep-card answer-map">
-    <div class="ep-kicker">ASSESSMENT</div>
+    <div class="ep-kicker">PROGRESS</div>
     <h2 class="ep-row"><Aim class="ep-icon" aria-hidden="true" />答题进度</h2>
     <div class="answer-map-items">
       <button
@@ -69,12 +69,19 @@ function jump(id: string) {
 }
 .answer-map-items button {
   min-width: 0;
-  padding-inline: 3px;
+  aspect-ratio: 1;
+  padding: 0;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  border-color: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
 }
 .answer-map-items button[data-answered="true"] {
-  color: var(--accent);
-  background: var(--soft);
-  border-color: var(--soft-line);
+  color: #ffffff;
+  background: var(--accent-fill);
+  border-color: transparent;
 }
 .answer-map .ep-banner {
   font-size: 12px;

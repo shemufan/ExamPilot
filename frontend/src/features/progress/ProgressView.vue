@@ -77,6 +77,10 @@ const chartScale = computed(() =>
 function courseName(id: string) {
   return courses.value.find((course) => course.id === id)?.name ?? "课程进度";
 }
+function courseCode(id: string) {
+  if (/^[a-z0-9]{2,4}$/i.test(id)) return id.toUpperCase();
+  return courseName(id).trim().slice(0, 2).toUpperCase();
+}
 async function load() {
   if (mockEnabled || loading.value) return;
   loading.value = true;
@@ -176,26 +180,36 @@ onMounted(() => {
       <article class="ep-card">
         <div class="ep-kicker">COURSE PROGRESS</div>
         <h2>必做任务完成情况</h2>
-        <ul class="ep-list">
-          <li v-for="row in display" :key="row.courseId" class="ep-row-card">
-            <div class="ep-card-head">
-              <strong>{{ courseName(row.courseId) }}</strong
-              ><span
-                >{{ row.completedRequiredTaskCount }} /
-                {{ row.requiredTaskCount }}</span
-              >
+        <ul class="ep-list progress-mastery-list">
+          <li
+            v-for="(row, index) in display"
+            :key="row.courseId"
+            class="progress-mastery-row"
+            :data-alt="index % 2 === 1"
+          >
+            <span class="progress-code" :data-alt="index % 2 === 1">{{
+              courseCode(row.courseId)
+            }}</span>
+            <div>
+              <div class="ep-card-head">
+                <strong>{{ courseName(row.courseId) }}</strong
+                ><span
+                  >{{ row.completedRequiredTaskCount }} /
+                  {{ row.requiredTaskCount }}</span
+                >
+              </div>
+              <progress
+                v-if="row.completionPercent !== null"
+                class="ep-meter"
+                :aria-label="courseName(row.courseId) + '必做任务完成率'"
+                :value="row.completionPercent"
+                max="100"
+              />
+              <small v-else class="ep-muted">暂无必做任务</small>
             </div>
-            <progress
-              v-if="row.completionPercent !== null"
-              class="ep-meter"
-              :aria-label="courseName(row.courseId) + '必做任务完成率'"
-              :value="row.completionPercent"
-              max="100"
-            />
-            <small v-else class="ep-muted">暂无必做任务</small>
           </li>
         </ul>
-        <p class="ep-banner">完成率按必做任务计算，按需诊断单独记录。</p>
+        <p class="progress-callout">完成率按必做任务计算，按需诊断单独记录。</p>
       </article>
     </div>
     <div class="ep-grid progress-courses">
@@ -249,16 +263,16 @@ onMounted(() => {
 <style scoped>
 .progress-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.85fr) minmax(250px, 1fr);
-  gap: 14px;
-  margin-bottom: 14px;
+  grid-template-columns: minmax(0, 1.35fr) minmax(270px, 0.65fr);
+  gap: 16px;
+  margin-bottom: 16px;
   align-items: stretch;
 }
 .progress-layout .ep-card {
   margin: 0;
 }
 .chart-panel {
-  min-height: 260px;
+  min-height: 280px;
 }
 .chart-legend {
   display: flex;
@@ -271,18 +285,25 @@ onMounted(() => {
   width: 8px;
   height: 8px;
   border-radius: 2px;
-  background: var(--accent-fill);
+  background: #526de0;
 }
 .chart-legend i:nth-of-type(2) {
-  background: var(--soft-line);
+  background: var(--line);
 }
 .bar-chart {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(75px, 1fr));
   align-items: end;
-  gap: 14px;
-  margin: 22px 0 5px;
-  padding-inline: 10px;
+  gap: 16px;
+  margin: 22px 0 6px;
+  padding: 16px 14px 4px;
+  background: repeating-linear-gradient(
+    to top,
+    var(--line-soft) 0,
+    var(--line-soft) 1px,
+    transparent 1px,
+    transparent 42px
+  );
 }
 .bar-chart li {
   display: grid;
@@ -291,28 +312,68 @@ onMounted(() => {
   text-align: center;
 }
 .bar-pair {
-  height: 145px;
-  min-width: 70px;
+  height: 160px;
+  min-width: 64px;
   display: flex;
   align-items: end;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
   border-bottom: 1px solid var(--line);
 }
 .bar-pair span {
-  width: 23px;
+  width: 16px;
+  min-height: 6px;
   position: relative;
-  border-radius: 4px 4px 0 0;
-  background: var(--accent-fill);
+  border-radius: 5px 5px 2px 2px;
+  background: linear-gradient(#7188ed, #526de0);
 }
 .bar-pair span:nth-child(2) {
-  background: var(--soft-line);
+  background: var(--line);
 }
 .bar-pair small {
   position: absolute;
-  inset: auto 0 calc(100% + 2px);
+  inset: auto -6px calc(100% + 3px);
   font-size: 10px;
   color: var(--muted);
+}
+.progress-mastery-list {
+  gap: 14px;
+  margin-top: 14px;
+}
+.progress-mastery-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.progress-code {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: #4865d4;
+  background: color-mix(in srgb, #4865d4 12%, var(--surface));
+}
+.progress-code[data-alt="true"] {
+  color: #557483;
+  background: color-mix(in srgb, #557483 14%, var(--surface));
+}
+.progress-mastery-row .ep-meter::-webkit-progress-value {
+  background: #5f7ae7;
+}
+.progress-mastery-row[data-alt="true"] .ep-meter::-webkit-progress-value {
+  background: #66889a;
+}
+.progress-callout {
+  margin: 16px 0 0;
+  padding: 11px 12px;
+  border-radius: 9px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 12px;
 }
 .progress-courses {
   align-items: stretch;

@@ -863,29 +863,36 @@ function toggleMark() {
   outline-offset: -2px;
 }
 .reader-sheet {
-  background: var(--surface);
+  max-width: 760px;
+  margin: 0 auto;
+  background: var(--surface-elevated);
   border: 1px solid var(--line);
-  min-height: 550px;
-  padding: clamp(20px, 3vw, 43px);
-  box-shadow: var(--shadow);
+  min-height: 620px;
+  padding: clamp(24px, 3.6vw, 48px) clamp(24px, 4vw, 56px);
+  box-shadow: 0 8px 28px rgba(24, 39, 54, 0.06);
 }
 .reader-sheet-meta {
   color: var(--muted);
   font-size: 11px;
+  letter-spacing: 0.04em;
 }
 .reader-sheet h2 {
-  margin-block: 20px 10px;
-  font-size: clamp(19px, 1.6vw, 26px);
+  margin-block: 22px 12px;
+  font-size: clamp(20px, 1.8vw, 26px);
+  letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
 .reader-text {
-  margin: 16px 0;
-  line-height: 1.95;
+  margin: 18px 0;
+  line-height: 1.92;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .reader-text mark {
-  background: color-mix(in srgb, #e6a235 30%, var(--surface));
+  background: color-mix(in srgb, #e5a93d 22%, var(--surface-elevated));
+  border-bottom: 2px solid #e5a93d;
+  border-radius: 2px;
+  padding: 1px 2px;
   color: var(--ink);
 }
 .reader-mark-hint {
@@ -928,32 +935,43 @@ function toggleMark() {
 }
 .reader-summary-grid {
   display: grid;
-  grid-template-columns: minmax(0, 2.35fr) minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: minmax(0, 1.45fr) minmax(300px, 0.75fr);
+  gap: 16px;
   align-items: stretch;
 }
 .reader-summary-grid .ep-card {
   margin: 0;
 }
+.summary-map {
+  background: radial-gradient(
+    circle at 50% 42%,
+    color-mix(in srgb, var(--accent) 8%, var(--surface)),
+    var(--surface) 64%
+  );
+}
 .map-root {
   width: fit-content;
+  min-width: 190px;
   max-width: 100%;
-  margin: 30px auto 0;
-  padding: 12px 20px;
-  border: 1px solid var(--soft-line);
+  margin: 28px auto 0;
+  padding: 13px 20px;
+  border: 1px solid var(--accent);
   border-radius: 8px;
   background: var(--soft);
   color: var(--accent);
   font-weight: 700;
+  text-align: center;
+  box-shadow: 0 5px 16px rgba(24, 39, 54, 0.05);
   overflow-wrap: anywhere;
 }
 .map-root svg {
   vertical-align: middle;
+  margin-inline-end: 6px;
 }
 .map-branches {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
   align-items: start;
-  padding-top: 24px;
+  padding-top: 28px;
   position: relative;
   margin-top: 0;
 }
@@ -961,12 +979,23 @@ function toggleMark() {
   content: "";
   position: absolute;
   inset: 0 auto auto 50%;
-  height: 24px;
+  height: 14px;
   border-inline-start: 1px solid var(--soft-line);
+}
+.map-branches::after {
+  content: "";
+  position: absolute;
+  top: 14px;
+  left: 12.5%;
+  right: 12.5%;
+  height: 1px;
+  background: var(--line);
 }
 .map-branches li {
   display: grid;
-  gap: 7px;
+  gap: 8px;
+  background: var(--surface);
+  box-shadow: 0 5px 16px rgba(24, 39, 54, 0.04);
 }
 .map-branches button {
   text-align: left;
