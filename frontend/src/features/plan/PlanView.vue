@@ -949,27 +949,27 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
   color: var(--muted);
 }
 .plan-calendar-shell :deep(.fc-daygrid-day) {
-  height: 365px;
+  height: 310px;
 }
 .plan-calendar-shell :deep(.fc-daygrid-day-frame) {
   background: linear-gradient(var(--line-soft) 1px, transparent 1px);
   background-size: 100% 56px;
 }
 .plan-calendar-shell :deep(.fc-daygrid-event) {
-  background: color-mix(in srgb, #5f7ae7 12%, var(--surface));
-  color: color-mix(in srgb, #4058bd 82%, var(--ink));
+  background: color-mix(in srgb, var(--accent-fill) 10%, var(--surface));
+  color: var(--ink);
   border: 0;
-  border-inline-start: 3px solid #5f7ae7;
+  border-inline-start: 3px solid var(--accent-fill);
   border-radius: 6px;
   padding: 0;
 }
 .plan-calendar-shell :deep(.fc-daygrid-event.task-secondary) {
-  background: color-mix(in srgb, #66889a 14%, var(--surface));
-  color: color-mix(in srgb, #466879 80%, var(--ink));
-  border-inline-start-color: #66889a;
+  background: color-mix(in srgb, var(--accent-alt) 12%, var(--surface));
+  color: var(--ink);
+  border-inline-start-color: var(--accent-alt);
 }
 .plan-calendar-shell :deep(.fc-daygrid-event.task-main) {
-  border-inline-start-color: #5f7ae7;
+  border-inline-start-color: var(--accent-fill);
 }
 .plan-calendar-shell :deep(.calendar-task-content) {
   display: grid;
@@ -1026,12 +1026,17 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
   flex-wrap: wrap;
 }
 .plan-calendar-shell :deep(.fc-button) {
-  background: var(--surface-alt);
+  background: var(--surface);
   color: var(--ink);
   border-color: var(--line);
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 11px;
+  box-shadow: none;
 }
 .plan-calendar-shell :deep(.fc-button:hover:not(:disabled)) {
-  background: var(--soft);
+  background: var(--surface-alt);
   color: var(--accent);
   border-color: var(--soft-line);
 }

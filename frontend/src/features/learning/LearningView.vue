@@ -796,7 +796,8 @@ function toggleMark() {
   position: sticky;
   top: 78px;
   overflow: auto;
-  max-height: calc(100dvh - 92px);
+  scrollbar-width: thin;
+  max-height: calc(100dvh - 94px);
   padding: 0;
 }
 .reader-outline header {
@@ -862,14 +863,20 @@ function toggleMark() {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+.reader-toolbar button {
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+}
 .reader-sheet {
   max-width: 760px;
   margin: 0 auto;
   background: var(--surface-elevated);
   border: 1px solid var(--line);
+  border-radius: 4px;
   min-height: 620px;
   padding: clamp(24px, 3.6vw, 48px) clamp(24px, 4vw, 56px);
-  box-shadow: 0 8px 28px rgba(24, 39, 54, 0.06);
+  box-shadow: 0 4px 18px rgba(17, 29, 44, 0.05);
 }
 .reader-sheet-meta {
   color: var(--muted);
@@ -1019,7 +1026,7 @@ function toggleMark() {
   grid-column: 1 / -1;
 }
 .summary-notes {
-  margin-top: 14px;
+  margin-top: 20px;
 }
 @media (max-width: 1210px) {
   .reader-grid {

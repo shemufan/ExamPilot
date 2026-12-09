@@ -264,8 +264,8 @@ onMounted(() => {
 .progress-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(270px, 0.65fr);
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: 18px;
+  margin-bottom: 20px;
   align-items: stretch;
 }
 .progress-layout .ep-card {
@@ -285,7 +285,7 @@ onMounted(() => {
   width: 8px;
   height: 8px;
   border-radius: 2px;
-  background: #526de0;
+  background: var(--accent-fill);
 }
 .chart-legend i:nth-of-type(2) {
   background: var(--line);
@@ -324,8 +324,8 @@ onMounted(() => {
   width: 16px;
   min-height: 6px;
   position: relative;
-  border-radius: 5px 5px 2px 2px;
-  background: linear-gradient(#7188ed, #526de0);
+  border-radius: 4px 4px 1px 1px;
+  background: var(--accent-fill);
 }
 .bar-pair span:nth-child(2) {
   background: var(--line);
@@ -349,28 +349,31 @@ onMounted(() => {
 .progress-code {
   width: 40px;
   height: 40px;
-  border-radius: 11px;
+  border-radius: 9px;
   display: grid;
   place-items: center;
   font-size: 11px;
-  font-weight: 800;
-  color: #4865d4;
-  background: color-mix(in srgb, #4865d4 12%, var(--surface));
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  background: var(--soft);
+  border: 1px solid var(--soft-line);
 }
 .progress-code[data-alt="true"] {
-  color: #557483;
-  background: color-mix(in srgb, #557483 14%, var(--surface));
+  color: var(--accent-alt);
+  background: color-mix(in srgb, var(--accent-alt) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent-alt) 24%, var(--line));
 }
 .progress-mastery-row .ep-meter::-webkit-progress-value {
-  background: #5f7ae7;
+  background: var(--accent-fill);
 }
 .progress-mastery-row[data-alt="true"] .ep-meter::-webkit-progress-value {
-  background: #66889a;
+  background: var(--accent-alt);
 }
 .progress-callout {
   margin: 16px 0 0;
   padding: 11px 12px;
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--warning-soft);
   color: var(--warning);
   font-size: 12px;
@@ -385,11 +388,13 @@ onMounted(() => {
 }
 .progress-stat {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
+  min-height: 96px;
 }
 .progress-course {
-  border-top: 3px solid var(--soft-line);
+  display: grid;
+  gap: 10px;
 }
 .progress-details {
   display: grid;

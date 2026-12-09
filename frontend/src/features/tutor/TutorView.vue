@@ -431,6 +431,7 @@ async function ask(append = false) {
   min-height: 360px;
   max-height: 560px;
   overflow: auto;
+  scrollbar-width: thin;
   border-block: 1px solid var(--line-soft);
   padding: 20px;
   background: var(--surface-alt);
@@ -526,7 +527,8 @@ async function ask(append = false) {
 }
 .tutor-guardrails li {
   padding: 10px 12px;
-  border-radius: 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line-soft);
   background: var(--surface-alt);
   color: var(--muted);
   font-size: 12px;

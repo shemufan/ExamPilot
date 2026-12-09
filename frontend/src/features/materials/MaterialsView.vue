@@ -973,12 +973,13 @@ const statuses = {
 .materials-grid {
   display: grid;
   grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
-  gap: 16px;
+  gap: 18px;
+  margin-top: 16px;
   align-items: start;
 }
 .materials-column {
   display: grid;
-  gap: 16px;
+  gap: 18px;
   min-width: 0;
 }
 .materials-column > .ep-card {
@@ -1089,7 +1090,7 @@ const statuses = {
 }
 .materials-editor,
 .materials-search {
-  margin-top: 14px;
+  margin-top: 20px;
 }
 .materials-editor {
   padding-top: 13px;

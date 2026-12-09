@@ -12,7 +12,7 @@ watch(preferences, (next) => {
   draft.value = { ...next };
 });
 const themes = {
-  blue: { label: "学习蓝", color: "#315f87" },
+  blue: { label: "学习蓝", color: "#2f5c82" },
   teal: { label: "沉静青", color: "#237b73" },
   orange: { label: "暖橙", color: "#aa6428" },
 } as const;

@@ -996,17 +996,21 @@ function submit() {
 .assessment-cover {
   position: relative;
   overflow: hidden;
-  min-height: 236px;
+  min-height: 232px;
   display: grid;
   place-content: center;
   justify-items: center;
   gap: 12px;
   text-align: center;
   padding: 16px;
-  border-radius: 20px;
-  color: #fff;
-  background: radial-gradient(circle at 30% 20%, #8ca1ff, #526de0 58%, #3348a7);
-  box-shadow: 0 20px 44px rgba(65, 87, 194, 0.26);
+  border-radius: 14px;
+  color: #f4f8fc;
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--accent-fill) 90%, #1c3148),
+    color-mix(in srgb, var(--accent-fill) 62%, #132333)
+  );
+  box-shadow: 0 8px 20px rgba(17, 29, 44, 0.12);
 }
 .assessment-cover::before,
 .assessment-cover::after {
@@ -1014,17 +1018,17 @@ function submit() {
   position: absolute;
   inset: 50% auto auto 50%;
   transform: translate(-50%, -50%);
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 50%;
   pointer-events: none;
 }
 .assessment-cover::before {
-  width: 148px;
-  height: 148px;
+  width: 144px;
+  height: 144px;
 }
 .assessment-cover::after {
-  width: 202px;
-  height: 202px;
+  width: 196px;
+  height: 196px;
 }
 .assessment-cover svg,
 .assessment-cover span {
@@ -1032,20 +1036,20 @@ function submit() {
   z-index: 1;
 }
 .assessment-cover svg {
-  width: 45px;
+  width: 42px;
 }
 .assessment-cover span {
   font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-weight: 650;
+  letter-spacing: 0.05em;
 }
 .assessment-cover[data-mode="fragment"] {
-  background: radial-gradient(circle at 30% 20%, #6bc2b3, #237b73 58%, #1c4f4d);
-  box-shadow: 0 20px 44px rgba(35, 123, 115, 0.24);
+  background: linear-gradient(150deg, #276e66, #184445);
+  box-shadow: 0 8px 20px rgba(24, 68, 69, 0.14);
 }
 .assessment-cover[data-mode="sprint"] {
-  background: radial-gradient(circle at 30% 20%, #d28c74, #974e47 58%, #653155);
-  box-shadow: 0 20px 44px rgba(138, 71, 65, 0.24);
+  background: linear-gradient(150deg, #8b4c46, #562c3f);
+  box-shadow: 0 8px 20px rgba(86, 44, 63, 0.14);
 }
 .assessment-intro-content .ep-actions {
   margin-top: 14px;
@@ -1093,11 +1097,14 @@ function submit() {
   padding: 26px;
 }
 .score-ring {
-  width: 150px;
-  height: 150px;
+  width: 148px;
+  height: 148px;
   border-radius: 50%;
-  padding: 14px;
-  background: conic-gradient(#5f7ae7 var(--score), var(--line-soft) 0);
+  padding: 13px;
+  background: conic-gradient(
+    var(--accent-fill) var(--score),
+    var(--line-soft) 0
+  );
   margin: 6px auto 16px;
 }
 .score-ring > div {
@@ -1117,7 +1124,7 @@ function submit() {
 }
 .review-card,
 .assessment-history {
-  margin-top: 14px;
+  margin-top: 20px;
 }
 .review-answer {
   border-inline-start: 3px solid var(--danger);
