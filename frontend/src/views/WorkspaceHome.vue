@@ -522,13 +522,8 @@ onMounted(reloadAll);
           }}{{ user ? `，${user.nickname}` : mockEnabled ? "，X同学" : "" }}
         </h1>
         <p class="intro" v-if="ready">
-          今天<span v-if="previewDraft">的草案</span>有
-          {{ requiredToday.length }} 项复习任务<span
-            v-if="todayTasks.some((task) => task.assessment)"
-            >，另有按需诊断。跳过诊断不影响完成率。</span
-          ><span v-else>。</span>
+          今日 {{ requiredToday.length }} 项必做任务
         </p>
-        <p class="intro" v-else>从当前课程的资料和复习任务开始。</p>
       </div>
       <div class="ep-actions">
         <RouterLink class="ep-button primary home-primary" :to="modeLink"
@@ -616,10 +611,7 @@ onMounted(reloadAll);
     <div class="home-grid home-upper">
       <article class="ep-card home-panel">
         <header class="ep-card-head">
-          <div>
-            <div class="ep-kicker">TODAY</div>
-            <h2>今日复习计划</h2>
-          </div>
+          <h2>今日复习计划</h2>
           <RouterLink to="/plan"
             >查看日历 <ArrowRight class="ep-icon" aria-hidden="true"
           /></RouterLink>
@@ -700,10 +692,7 @@ onMounted(reloadAll);
       </article>
       <article class="ep-card home-panel">
         <header class="ep-card-head">
-          <div>
-            <div class="ep-kicker">WORKFLOW</div>
-            <h2>智能工作流</h2>
-          </div>
+          <h2>学习流程</h2>
           <span
             class="ep-badge home-live-badge"
             :data-state="planVersion || previewDraft ? 'ready' : undefined"
@@ -717,13 +706,6 @@ onMounted(reloadAll);
             }}</span
           >
         </header>
-        <p class="workflow-copy ep-muted">
-          {{
-            selected
-              ? selected.name + " · 查看资料处理、测评和排程的当前状态。"
-              : "选择课程后可以查看学习步骤。"
-          }}
-        </p>
         <ol class="ep-list home-pipeline">
           <li v-for="step in steps" :key="step.label">
             <RouterLink :to="step.path"
@@ -736,24 +718,17 @@ onMounted(reloadAll);
             >
           </li>
         </ol>
-        <p class="workflow-note">
-          <Files class="ep-icon" aria-hidden="true" /><span>{{
-            activeJobs.length
-              ? `后台还有 ${activeJobs.length} 项任务正在处理。`
-              : previewDraft
-                ? "确认草案后，复习安排会应用到本地日历。"
-                : "发布新计划前，可先检查草案与可用时间。"
-          }}</span>
+        <p v-if="activeJobs.length" class="workflow-note">
+          <Files class="ep-icon" aria-hidden="true" /><span
+            >后台有 {{ activeJobs.length }} 项任务处理中</span
+          >
         </p>
       </article>
     </div>
     <div class="home-grid home-lower">
       <article class="ep-card home-panel">
         <header class="ep-card-head">
-          <div>
-            <div class="ep-kicker">COURSES</div>
-            <h2>课程进度</h2>
-          </div>
+          <h2>课程进度</h2>
           <RouterLink to="/courses"
             >管理课程 <ArrowRight class="ep-icon" aria-hidden="true"
           /></RouterLink>
@@ -789,10 +764,7 @@ onMounted(reloadAll);
       </article>
       <article class="ep-card home-panel">
         <header class="ep-card-head">
-          <div>
-            <div class="ep-kicker">FOCUS</div>
-            <h2>需要加强</h2>
-          </div>
+          <h2>需要加强</h2>
           <RouterLink to="/assessment"
             >查看测评 <ArrowRight class="ep-icon" aria-hidden="true"
           /></RouterLink>

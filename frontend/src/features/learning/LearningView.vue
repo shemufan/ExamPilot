@@ -12,21 +12,31 @@ import {
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { mockEnabled } from "../../api";
+import { ApiError } from "../../api/errors";
 import {
+  createMaterialNote,
+  deleteMaterialNote,
   getMaterialPdfUrl,
   getSource,
   listKnowledge,
+  listMaterialNotes,
   listMaterials,
   listPages,
+  updateMaterialNote,
 } from "../materials/data";
 import { useCourses } from "../../workspace/courses";
-import { activeMode, studyModes } from "../../workspace/preferences";
+import {
+  activeMode,
+  studyModes,
+  usePreferences,
+} from "../../workspace/preferences";
 import { browserState } from "../../workspace/storage";
 import type { components } from "../../types/api.generated";
 
 type Schema = components["schemas"];
 const route = useRoute();
 const router = useRouter();
+const { preferences } = usePreferences();
 const {
   courses,
   selected,
@@ -39,6 +49,7 @@ const materials = ref<Schema["Material"][]>([]);
 const activeMaterial = ref<Schema["Material"] | null>(null);
 const pages = ref<Schema["MaterialPage"][]>([]);
 const points = ref<Schema["KnowledgePoint"][]>([]);
+const remoteNotes = ref<Schema["Note"][]>([]);
 const pageNumber = ref(1);
 const tab = ref<"points" | "notes">("points");
 const summaryVisible = ref(false);
@@ -57,9 +68,18 @@ const selection = ref("");
 const content = ref<HTMLElement | null>(null);
 const tabs = {
   points: "关联知识点",
-  notes: "我的重点",
+  notes: "我的笔记",
 } as const;
 const notes = ref<string[]>([]);
+const noteComposerOpen = ref(false);
+const noteQuoteDraft = ref("");
+const noteTextDraft = ref("");
+const editingNoteId = ref("");
+const editingNoteText = ref("");
+const noteBusy = ref(false);
+const noteError = ref("");
+let pendingNoteCreate: { signature: string; key: string } | null = null;
+
 const scale = ref(100);
 const loading = ref(false);
 const error = ref("");
@@ -102,12 +122,18 @@ const pagePoints = computed(() =>
     ),
   ),
 );
+const pageRemoteNotes = computed(() =>
+  remoteNotes.value.filter((item) => item.page === pageNumber.value),
+);
 const noteKey = computed(() => materialId.value + ":" + pageNumber.value);
 const highlight = computed(() => {
   const text = page.value?.text;
-  const excerpt = excerpts.value[noteKey.value];
-  const start = text && excerpt ? text.indexOf(excerpt) : -1;
-  return start >= 0 && text && excerpt
+  if (!text) return null;
+  const excerpt = mockEnabled
+    ? excerpts.value[noteKey.value]
+    : (pageRemoteNotes.value.find((item) => item.quote)?.quote ?? "");
+  const start = excerpt ? text.indexOf(excerpt) : -1;
+  return start >= 0 && excerpt
     ? {
         before: text.slice(0, start),
         excerpt,
@@ -123,6 +149,12 @@ const chapters = computed(() => {
   }
   return Array.from(groups.entries());
 });
+function formatError(cause: unknown, fallback: string) {
+  if (cause instanceof ApiError) {
+    return `${cause.code} · ${cause.message}`;
+  }
+  return cause instanceof Error ? cause.message : fallback;
+}
 function captureSelection() {
   const selectedText = window.getSelection();
   selection.value =
@@ -141,17 +173,32 @@ function openPoint(point: Schema["KnowledgePoint"]) {
   summaryVisible.value = false;
   tab.value = "points";
 }
-function openNote(pageNumber: number) {
-  turnPage(pageNumber);
+function openNote(targetPage: number) {
+  turnPage(targetPage);
   summaryVisible.value = false;
   tab.value = "notes";
 }
-const marked = computed(() => notes.value.includes(noteKey.value));
-const markedPages = computed(() =>
-  pages.value.filter((item) =>
-    notes.value.includes(materialId.value + ":" + item.page),
-  ),
+const marked = computed(() =>
+  mockEnabled
+    ? notes.value.includes(noteKey.value)
+    : pageRemoteNotes.value.length > 0,
 );
+const markedPages = computed(() =>
+  mockEnabled
+    ? pages.value.filter((item) =>
+        notes.value.includes(materialId.value + ":" + item.page),
+      )
+    : pages.value.filter((item) =>
+        remoteNotes.value.some((note) => note.page === item.page),
+      ),
+);
+const noteCount = computed(() =>
+  mockEnabled ? markedPages.value.length : remoteNotes.value.length,
+);
+const readerFontSize = computed(
+  () => `${Math.round((preferences.value.fontSize * scale.value) / 100)}px`,
+);
+
 function changeCourse(id: string) {
   if (id === selected.value?.id) return;
   select(id);
@@ -218,11 +265,15 @@ watch(
     loading.value = Boolean(id);
     pages.value = [];
     points.value = [];
+    remoteNotes.value = [];
     materials.value = [];
     activeMaterial.value = null;
     summaryVisible.value = false;
     error.value = "";
     sourceNotice.value = "";
+    noteError.value = "";
+    noteComposerOpen.value = false;
+    editingNoteId.value = "";
     if (!id) return;
     try {
       let resolvedMaterial =
@@ -238,16 +289,14 @@ watch(
           const source = await getSource(requestedChunk);
           if (!active) return;
           if (!source.valid) {
-            sourceNotice.value =
-              "该原文引用来源已失效（原资料已删除或重新处理），已为你展示当前课程可用资料。";
+            sourceNotice.value = "该引用来源已失效，已切换至当前课程可用资料。";
           } else {
             resolvedMaterial = source.materialId;
             resolvedPage = source.page;
           }
         } catch {
           if (!active) return;
-          sourceNotice.value =
-            "该原文引用来源已不可访问，已为你展示当前课程可用资料。";
+          sourceNotice.value = "该引用来源不可访问，已切换至当前课程可用资料。";
         }
       }
       const ready = (await listMaterials(id)).filter(
@@ -260,18 +309,23 @@ watch(
         : ready[0];
       if (!target) {
         if (resolvedMaterial)
-          error.value =
-            "所请求的资料不在当前课程中，或尚不可阅读。请选择其他资料。";
+          error.value = "所请求的资料不在当前课程中，或尚不可阅读。";
         return;
       }
-      const [nextPages, nextPoints] = await Promise.all([
+      const [nextPages, nextPoints, nextNotes] = await Promise.all([
         listPages(target.id, target.pageCount),
         listKnowledge(id),
+        mockEnabled
+          ? Promise.resolve<Schema["Note"][]>([])
+          : listMaterialNotes(target.id)
+              .then((res) => res.items)
+              .catch(() => []),
       ]);
       if (!active) return;
       activeMaterial.value = target;
       pages.value = nextPages;
       points.value = nextPoints;
+      remoteNotes.value = nextNotes;
       const requested = resolvedPage ?? nextPages[0]?.page;
       pageNumber.value =
         nextPages.find((item) => item.page === requested)?.page ??
@@ -286,7 +340,116 @@ watch(
   },
   { immediate: true },
 );
+
+async function reloadRemoteNotes() {
+  if (mockEnabled || !materialId.value) return;
+  try {
+    const res = await listMaterialNotes(materialId.value);
+    remoteNotes.value = res.items;
+  } catch (cause) {
+    noteError.value = formatError(cause, "无法刷新笔记列表。");
+  }
+}
+
+function openNoteComposer() {
+  noteError.value = "";
+  companionVisible.value = true;
+  tab.value = "notes";
+  noteComposerOpen.value = true;
+  noteQuoteDraft.value = selection.value
+    ? selection.value.slice(0, 400)
+    : (page.value?.text?.trim().slice(0, 120) ?? "");
+  noteTextDraft.value = "";
+  if (selection.value) {
+    selection.value = "";
+    window.getSelection()?.removeAllRanges();
+  }
+}
+
+async function submitRemoteNote() {
+  if (mockEnabled || !materialId.value || noteBusy.value) return;
+  const text = noteTextDraft.value.trim();
+  const quote = noteQuoteDraft.value.trim();
+  if (!text) return;
+  noteBusy.value = true;
+  noteError.value = "";
+  const signature = `${materialId.value}:${pageNumber.value}:${quote}:${text}`;
+  if (pendingNoteCreate?.signature !== signature) {
+    pendingNoteCreate = { signature, key: crypto.randomUUID() };
+  }
+  try {
+    const created = await createMaterialNote(materialId.value, {
+      page: pageNumber.value,
+      quote,
+      text,
+      idempotencyKey: pendingNoteCreate.key,
+    });
+    remoteNotes.value = [created, ...remoteNotes.value];
+    noteComposerOpen.value = false;
+    noteQuoteDraft.value = "";
+    noteTextDraft.value = "";
+    pendingNoteCreate = null;
+  } catch (cause) {
+    noteError.value = formatError(cause, "保存笔记失败。");
+  } finally {
+    noteBusy.value = false;
+  }
+}
+
+function startEditNote(note: Schema["Note"]) {
+  editingNoteId.value = note.id;
+  editingNoteText.value = note.text;
+  noteError.value = "";
+}
+
+async function saveEditNote(note: Schema["Note"]) {
+  if (mockEnabled || noteBusy.value || !editingNoteText.value.trim()) return;
+  noteBusy.value = true;
+  noteError.value = "";
+  try {
+    const updated = await updateMaterialNote(note.id, {
+      revision: note.revision,
+      text: editingNoteText.value.trim(),
+    });
+    remoteNotes.value = remoteNotes.value.map((item) =>
+      item.id === updated.id ? updated : item,
+    );
+    editingNoteId.value = "";
+    editingNoteText.value = "";
+  } catch (cause) {
+    noteError.value = formatError(cause, "更新笔记失败。");
+    if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT") {
+      editingNoteId.value = "";
+      await reloadRemoteNotes();
+    }
+  } finally {
+    noteBusy.value = false;
+  }
+}
+
+async function removeRemoteNote(note: Schema["Note"]) {
+  if (mockEnabled || noteBusy.value) return;
+  noteBusy.value = true;
+  noteError.value = "";
+  try {
+    await deleteMaterialNote(note.id, note.revision);
+    remoteNotes.value = remoteNotes.value.filter((item) => item.id !== note.id);
+    if (editingNoteId.value === note.id) editingNoteId.value = "";
+  } catch (cause) {
+    noteError.value = formatError(cause, "删除笔记失败。");
+    if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT") {
+      await reloadRemoteNotes();
+    }
+  } finally {
+    noteBusy.value = false;
+  }
+}
+
 function toggleMark() {
+  if (!mockEnabled) {
+    openNoteComposer();
+    return;
+  }
   const id = noteKey.value;
   if (selection.value && page.value?.text?.includes(selection.value)) {
     excerpts.value[id] = selection.value;
@@ -311,9 +474,6 @@ function toggleMark() {
   <section aria-labelledby="reader-title">
     <header class="ep-page-head">
       <div>
-        <div class="eyebrow">
-          {{ summaryVisible ? "LEARNING SUMMARY" : "ONLINE LEARNING" }}
-        </div>
         <h1 id="reader-title">
           {{
             summaryVisible && activeMaterial
@@ -321,13 +481,6 @@ function toggleMark() {
               : "在线学习"
           }}
         </h1>
-        <p class="intro">
-          {{
-            summaryVisible
-              ? "按章节回顾已关联知识点，打开原文核对重点标注。"
-              : "在资料正文旁查看关联知识点，标注重点并生成阅读回顾。"
-          }}
-        </p>
       </div>
       <button
         v-if="summaryVisible"
@@ -382,12 +535,9 @@ function toggleMark() {
       <div class="reader-summary-grid">
         <article class="ep-card summary-map">
           <header>
-            <div class="ep-kicker">KNOWLEDGE MAP</div>
             <h2>知识结构图</h2>
           </header>
-          <p v-if="!chapters.length" class="ep-empty">
-            这份资料暂无关联知识点。
-          </p>
+          <p v-if="!chapters.length" class="ep-empty">暂无关联知识点。</p>
           <template v-else>
             <div class="map-root">
               <Connection class="ep-icon" aria-hidden="true" />{{
@@ -414,25 +564,24 @@ function toggleMark() {
           </template>
         </article>
         <article class="ep-card">
-          <div class="ep-kicker">READING REVIEW</div>
           <h2>阅读覆盖</h2>
           <dl class="summary-metrics">
             <div>
-              <dt>查看过的页码</dt>
+              <dt>已读页数</dt>
               <dd>{{ viewedPages }} / {{ pages.length }}</dd>
               <progress
                 class="ep-meter"
-                aria-label="查看过的页码"
+                aria-label="已读页数"
                 :value="viewedPages"
                 :max="pages.length"
               />
             </div>
             <div>
-              <dt>已标注的页码</dt>
+              <dt>已记笔记页数</dt>
               <dd>{{ markedPages.length }} / {{ pages.length }}</dd>
               <progress
                 class="ep-meter"
-                aria-label="已标注的页码"
+                aria-label="已记笔记页数"
                 :value="markedPages.length"
                 :max="pages.length"
               />
@@ -442,44 +591,55 @@ function toggleMark() {
               <dd>{{ materialPoints.length }} 项</dd>
             </div>
           </dl>
-          <p class="ep-banner">
-            阅读覆盖依据当前标签页访问记录。可按知识点返回原文核对。
-          </p>
         </article>
       </div>
       <article class="ep-card summary-notes">
-        <div class="ep-kicker">MY HIGHLIGHTS</div>
-        <h2>我的重点回顾</h2>
-        <p v-if="!markedPages.length" class="ep-empty">
-          暂无重点标注。可以返回正文，选择一段文字或标记整页。
-        </p>
-        <ul v-else class="ep-grid ep-list">
-          <li v-for="item in markedPages" :key="item.page" class="ep-row-card">
-            <button type="button" @click="openNote(item.page)">
-              查看第 {{ item.page }} 页重点
-            </button>
-            <p class="reader-note-text">
-              {{ excerpts[materialId + ":" + item.page] || item.text }}
-            </p>
-          </li>
-        </ul>
+        <h2>我的笔记回顾</h2>
+        <template v-if="mockEnabled">
+          <p v-if="!markedPages.length" class="ep-empty">暂无重点标注。</p>
+          <ul v-else class="ep-grid ep-list">
+            <li
+              v-for="item in markedPages"
+              :key="item.page"
+              class="ep-row-card"
+            >
+              <button type="button" @click="openNote(item.page)">
+                第 {{ item.page }} 页
+              </button>
+              <p class="reader-note-text">
+                {{ excerpts[materialId + ":" + item.page] || item.text }}
+              </p>
+            </li>
+          </ul>
+        </template>
+        <template v-else>
+          <p v-if="!remoteNotes.length" class="ep-empty">暂无笔记。</p>
+          <ul v-else class="ep-grid ep-list">
+            <li
+              v-for="note in remoteNotes"
+              :key="note.id"
+              class="ep-row-card ep-fields"
+            >
+              <button type="button" @click="openNote(note.page)">
+                第 {{ note.page }} 页
+              </button>
+              <blockquote v-if="note.quote" class="reader-note-quote">
+                {{ note.quote }}
+              </blockquote>
+              <p class="reader-note-text">{{ note.text }}</p>
+            </li>
+          </ul>
+        </template>
       </article>
     </template>
     <template v-else-if="page && activeMaterial">
       <div class="ep-card reader-context">
         <div class="ep-row">
           <span class="reader-mode-dot" :data-mode="activeMode"></span
-          ><strong>{{ studyModes[activeMode].label }}</strong
-          ><small>{{
-            activeMode === "fragment"
-              ? "快速回顾重点"
-              : activeMode === "sprint"
-                ? "优先复习"
-                : "对照正文学习"
-          }}</small>
+          ><strong>{{ studyModes[activeMode].label }}</strong>
         </div>
         <div class="reader-progress">
-          <span>阅读位置 {{ pageIndex + 1 }}/{{ pages.length }}</span
+          <span>{{ pageIndex + 1 }} / {{ pages.length }}</span
           ><progress
             class="ep-meter"
             aria-label="阅读位置"
@@ -493,7 +653,7 @@ function toggleMark() {
           aria-controls="reader-companion"
           @click="companionVisible = !companionVisible"
         >
-          {{ companionVisible ? "收起阅读助手" : "展开阅读助手" }}
+          {{ companionVisible ? "收起侧栏" : "展开侧栏" }}
         </button>
       </div>
       <div
@@ -504,7 +664,7 @@ function toggleMark() {
           <header class="ep-row">
             <Collection class="ep-icon" aria-hidden="true" />
             <div>
-              <h2>资料目录</h2>
+              <h2>目录</h2>
               <small>{{ activeMaterial.fileName }}</small>
             </div>
           </header>
@@ -516,20 +676,17 @@ function toggleMark() {
                 @click="turnPage(item.page)"
               >
                 <span
-                  ><strong>第 {{ item.page }} 页</strong
-                  ><small>{{
-                    item.parsed ? "已解析正文" : "原文待提取"
-                  }}</small></span
+                  ><strong>第 {{ item.page }} 页</strong></span
                 >
                 <Star
                   v-if="markedPages.includes(item)"
                   class="ep-icon"
-                  aria-label="已标注"
+                  aria-label="已有笔记"
                 />
                 <CircleCheck
                   v-else-if="visited[materialId]?.includes(item.page)"
                   class="ep-icon read-icon"
-                  aria-label="已打开"
+                  aria-label="已读"
                 />
               </button>
             </li>
@@ -578,36 +735,35 @@ function toggleMark() {
             <div class="reader-sheet">
               <div class="ep-card-head reader-sheet-meta">
                 <span>{{ selected?.name }}</span
-                ><span>PAGE {{ page.page }} / {{ pages.length }}</span>
+                ><span>P.{{ page.page }} / {{ pages.length }}</span>
               </div>
-              <h2>
-                {{ pagePoints[0]?.title ?? "第 " + page.page + " 页正文" }}
-              </h2>
-              <div class="ep-card-head">
-                <span class="ep-muted reader-mark-hint">{{
-                  selection
-                    ? "已选中文本，可保存为本页重点"
-                    : "可选取正文片段或标注整页"
-                }}</span>
+              <div class="ep-card-head reader-sheet-head">
+                <h2>
+                  {{ pagePoints[0]?.title ?? "第 " + page.page + " 页" }}
+                </h2>
                 <button
                   type="button"
-                  :aria-pressed="marked && !selection"
+                  :aria-pressed="mockEnabled ? marked && !selection : false"
                   @mousedown.prevent
                   @click="toggleMark"
                 >
                   <Star class="ep-icon" aria-hidden="true" />{{
-                    selection
-                      ? "标注选中文本"
-                      : marked
-                        ? "已标注为重点"
-                        : "标注为重点"
+                    !mockEnabled
+                      ? selection
+                        ? "摘录并记笔记"
+                        : "记笔记"
+                      : selection
+                        ? "标注选中文本"
+                        : marked
+                          ? "已标注"
+                          : "标注重点"
                   }}
                 </button>
               </div>
               <div
                 ref="content"
                 class="reader-text"
-                :style="{ fontSize: scale + '%' }"
+                :style="{ fontSize: readerFontSize }"
                 @pointerup="captureSelection"
                 @keyup="captureSelection"
               >
@@ -620,16 +776,13 @@ function toggleMark() {
               </div>
               <div v-if="pageIndex === pages.length - 1" class="reader-finish">
                 <CircleCheck class="ep-icon" aria-hidden="true" />
-                <div>
-                  <strong>已到资料末页</strong
-                  ><small>查看知识结构图与个人重点。</small>
-                </div>
+                <strong>已到末页</strong>
                 <button
                   class="primary"
                   type="button"
                   @click="summaryVisible = true"
                 >
-                  查看学习总结
+                  学习总结
                 </button>
               </div>
             </div>
@@ -643,7 +796,7 @@ function toggleMark() {
               <ArrowLeft class="ep-icon" aria-hidden="true" />上一页
             </button>
             <label
-              >跳转到
+              >跳至
               <select
                 class="ep-control"
                 :value="pageNumber"
@@ -688,17 +841,10 @@ function toggleMark() {
                 aria-hidden="true"
               />{{ label
               }}<span class="ep-badge">{{
-                id === "points" ? pagePoints.length : markedPages.length
+                id === "points" ? pagePoints.length : noteCount
               }}</span>
             </button>
           </div>
-          <p class="ep-banner companion-context">
-            {{
-              tab === "points"
-                ? `第 ${page.page} 页 · 关联知识点`
-                : "当前资料 · 我的重点"
-            }}
-          </p>
           <template v-if="tab === 'points'">
             <p v-if="!pagePoints.length" class="ep-empty">
               本页暂无关联知识点。
@@ -719,49 +865,169 @@ function toggleMark() {
             </ul>
           </template>
           <template v-else>
-            <p v-if="!markedPages.length" class="ep-empty">
-              当前资料暂无重点标注。可从正文标注本页或保存选中文本。
+            <p v-if="noteError" class="ep-error" role="alert">
+              {{ noteError }}
             </p>
-            <ul v-else class="ep-list">
-              <li
-                v-for="item in markedPages"
-                :key="item.page"
-                class="ep-row-card"
+            <div v-if="!mockEnabled" class="reader-note-actions">
+              <button
+                type="button"
+                class="primary"
+                :disabled="noteBusy"
+                @click="openNoteComposer"
               >
-                <button type="button" @click="openNote(item.page)">
-                  <Star class="ep-icon" aria-hidden="true" />查看第
-                  {{ item.page }} 页重点
+                + 记第 {{ pageNumber }} 页笔记
+              </button>
+            </div>
+            <form
+              v-if="!mockEnabled && noteComposerOpen"
+              class="ep-row-card ep-fields reader-note-form"
+              @submit.prevent="submitRemoteNote"
+            >
+              <label
+                >摘录（可选）<input
+                  v-model="noteQuoteDraft"
+                  maxlength="500"
+                  placeholder="可选中正文自动带入"
+              /></label>
+              <label
+                >笔记内容<textarea
+                  v-model="noteTextDraft"
+                  rows="3"
+                  maxlength="1000"
+                  placeholder="记录本页要点或疑问"
+                  required
+                />
+              </label>
+              <div class="ep-actions">
+                <button
+                  type="submit"
+                  class="primary"
+                  :disabled="noteBusy || !noteTextDraft.trim()"
+                >
+                  {{ noteBusy ? "保存中…" : "保存" }}
                 </button>
-                <p v-if="item.text" class="reader-note-text">
-                  {{ excerpts[materialId + ":" + item.page] || item.text }}
-                </p>
-              </li>
-            </ul>
+                <button
+                  type="button"
+                  :disabled="noteBusy"
+                  @click="noteComposerOpen = false"
+                >
+                  取消
+                </button>
+              </div>
+            </form>
+            <template v-if="mockEnabled">
+              <p v-if="!markedPages.length" class="ep-empty">暂无重点标注。</p>
+              <ul v-else class="ep-list">
+                <li
+                  v-for="item in markedPages"
+                  :key="item.page"
+                  class="ep-row-card"
+                >
+                  <button type="button" @click="openNote(item.page)">
+                    <Star class="ep-icon" aria-hidden="true" />第
+                    {{ item.page }} 页
+                  </button>
+                  <p v-if="item.text" class="reader-note-text">
+                    {{ excerpts[materialId + ":" + item.page] || item.text }}
+                  </p>
+                </li>
+              </ul>
+            </template>
+            <template v-else>
+              <p
+                v-if="!remoteNotes.length && !noteComposerOpen"
+                class="ep-empty"
+              >
+                暂无笔记。
+              </p>
+              <ul v-else class="ep-list">
+                <li
+                  v-for="note in remoteNotes"
+                  :key="note.id"
+                  class="ep-row-card ep-fields"
+                >
+                  <div class="ep-card-head">
+                    <button
+                      type="button"
+                      class="note-page-btn"
+                      @click="openNote(note.page)"
+                    >
+                      第 {{ note.page }} 页
+                    </button>
+                    <div class="ep-actions note-ops">
+                      <button
+                        type="button"
+                        class="note-op-btn"
+                        :disabled="noteBusy"
+                        @click="startEditNote(note)"
+                      >
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        class="note-op-btn note-op-danger"
+                        :disabled="noteBusy"
+                        @click="removeRemoteNote(note)"
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </div>
+                  <blockquote v-if="note.quote" class="reader-note-quote">
+                    {{ note.quote }}
+                  </blockquote>
+                  <form
+                    v-if="editingNoteId === note.id"
+                    class="ep-fields"
+                    @submit.prevent="saveEditNote(note)"
+                  >
+                    <textarea
+                      v-model="editingNoteText"
+                      rows="3"
+                      maxlength="1000"
+                      required
+                    />
+                    <div class="ep-actions">
+                      <button
+                        type="submit"
+                        class="primary"
+                        :disabled="noteBusy || !editingNoteText.trim()"
+                      >
+                        保存
+                      </button>
+                      <button
+                        type="button"
+                        :disabled="noteBusy"
+                        @click="editingNoteId = ''"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </form>
+                  <p v-else class="reader-note-text">{{ note.text }}</p>
+                </li>
+              </ul>
+            </template>
           </template>
           <button
             class="reader-summary-link"
             type="button"
             @click="summaryVisible = true"
           >
-            <DataAnalysis class="ep-icon" aria-hidden="true" />查看学习回顾
+            <DataAnalysis class="ep-icon" aria-hidden="true" />学习回顾
           </button>
         </aside>
       </div>
     </template>
     <article v-else class="ep-card">
-      <h2>{{ selected ? "当前课程暂无可阅读资料" : "先选择一门课程" }}</h2>
-      <p class="ep-muted">
-        {{
-          selected
-            ? "资料处理完成后，可以在这里阅读正文。"
-            : "选择课程后可以打开其中已处理完成的资料。"
-        }}
-      </p>
-      <RouterLink
-        class="ep-button primary"
-        :to="selected ? '/materials' : '/courses'"
-        >{{ selected ? "查看课程资料" : "前往课程与考试" }}</RouterLink
-      >
+      <h2>{{ selected ? "暂无可阅读资料" : "请先选择课程" }}</h2>
+      <div class="ep-actions">
+        <RouterLink
+          class="ep-button primary"
+          :to="selected ? '/materials' : '/courses'"
+          >{{ selected ? "去上传资料" : "前往课程与考试" }}</RouterLink
+        >
+      </div>
     </article>
   </section>
 </template>
@@ -812,15 +1078,15 @@ function toggleMark() {
 }
 .reader-grid {
   display: grid;
-  grid-template-columns: minmax(136px, 220px) minmax(0, 1fr) minmax(
-      258px,
-      320px
+  grid-template-columns: minmax(136px, 210px) minmax(0, 1fr) minmax(
+      270px,
+      336px
     );
   gap: 12px;
   align-items: start;
 }
 .reader-grid.reader-expanded {
-  grid-template-columns: minmax(136px, 220px) minmax(0, 1fr);
+  grid-template-columns: minmax(136px, 210px) minmax(0, 1fr);
 }
 .reader-grid .ep-card {
   margin: 0;
@@ -835,7 +1101,7 @@ function toggleMark() {
   padding: 0;
 }
 .reader-outline header {
-  padding: 15px 13px;
+  padding: 14px 13px;
   flex-wrap: nowrap;
   border-bottom: 1px solid var(--line);
 }
@@ -859,12 +1125,7 @@ function toggleMark() {
   justify-content: space-between;
   text-align: left;
   border-color: transparent;
-  min-height: 43px;
-}
-.reader-outline button small {
-  display: block;
-  color: var(--muted);
-  font-weight: 400;
+  min-height: 38px;
 }
 .reader-outline button[aria-current="page"] {
   color: var(--accent);
@@ -907,25 +1168,27 @@ function toggleMark() {
   margin: 0 auto;
   background: var(--surface-elevated);
   border: 1px solid var(--line);
-  border-radius: 4px;
-  min-height: 620px;
-  padding: clamp(24px, 3.6vw, 48px) clamp(24px, 4vw, 56px);
+  border-radius: 6px;
+  min-height: 600px;
+  padding: clamp(24px, 3.6vw, 46px) clamp(24px, 4vw, 54px);
   box-shadow: 0 4px 18px rgba(17, 29, 44, 0.05);
 }
 .reader-sheet-meta {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 11.5px;
   letter-spacing: 0.04em;
 }
-.reader-sheet h2 {
-  margin-block: 22px 12px;
-  font-size: clamp(20px, 1.8vw, 26px);
+.reader-sheet-head {
+  margin-block: 18px 12px;
+}
+.reader-sheet-head h2 {
+  font-size: clamp(19px, 1.7vw, 24px);
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
 }
 .reader-text {
-  margin: 18px 0;
-  line-height: 1.92;
+  margin: 16px 0;
+  line-height: 1.9;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -936,9 +1199,6 @@ function toggleMark() {
   padding: 1px 2px;
   color: var(--ink);
 }
-.reader-mark-hint {
-  font-size: 11px;
-}
 .reader-finish {
   display: grid;
   grid-template-columns: auto 1fr auto;
@@ -948,31 +1208,67 @@ function toggleMark() {
   padding-top: 15px;
   border-top: 1px solid var(--line);
 }
-.reader-finish small {
-  display: block;
-  color: var(--muted);
-}
 .reader-companion {
-  padding: 11px;
+  padding: 12px;
 }
 .reader-companion .ep-tabs button {
   flex: 1;
   font-size: 12px;
 }
 .reader-companion .ep-tabs .ep-badge {
-  padding-inline: 4px;
+  padding-inline: 5px;
 }
-.companion-context {
+.reader-note-actions {
+  margin-top: 12px;
+}
+.reader-note-actions button {
+  width: 100%;
+}
+.reader-note-form {
+  margin-top: 10px;
+}
+.reader-note-quote {
+  margin: 0;
+  padding: 6px 10px;
+  border-inline-start: 2px solid var(--accent);
+  background: var(--surface);
+  color: var(--muted);
   font-size: 12px;
+  line-height: 1.5;
+}
+.note-page-btn {
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.note-ops {
+  gap: 4px;
+}
+.note-op-btn {
+  min-height: 26px;
+  padding: 2px 7px;
+  font-size: 11.5px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.note-op-btn:hover:not(:disabled) {
+  background: var(--surface);
+  color: var(--ink);
+}
+.note-op-danger:hover:not(:disabled) {
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 .reader-companion .reader-summary-link {
   margin-top: 12px;
+  width: 100%;
 }
 .reader-note-text {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
 }
 .reader-summary-grid {
   display: grid;
@@ -983,26 +1279,18 @@ function toggleMark() {
 .reader-summary-grid .ep-card {
   margin: 0;
 }
-.summary-map {
-  background: radial-gradient(
-    circle at 50% 42%,
-    color-mix(in srgb, var(--accent) 8%, var(--surface)),
-    var(--surface) 64%
-  );
-}
 .map-root {
   width: fit-content;
   min-width: 190px;
   max-width: 100%;
-  margin: 28px auto 0;
-  padding: 13px 20px;
-  border: 1px solid var(--accent);
+  margin: 24px auto 0;
+  padding: 12px 20px;
+  border: 1px solid var(--soft-line);
   border-radius: 8px;
   background: var(--soft);
   color: var(--accent);
   font-weight: 700;
   text-align: center;
-  box-shadow: 0 5px 16px rgba(24, 39, 54, 0.05);
   overflow-wrap: anywhere;
 }
 .map-root svg {
@@ -1036,7 +1324,6 @@ function toggleMark() {
   display: grid;
   gap: 8px;
   background: var(--surface);
-  box-shadow: 0 5px 16px rgba(24, 39, 54, 0.04);
 }
 .map-branches button {
   text-align: left;
@@ -1064,7 +1351,7 @@ function toggleMark() {
 }
 @media (max-width: 1210px) {
   .reader-grid {
-    grid-template-columns: 135px minmax(0, 1fr) 245px;
+    grid-template-columns: 135px minmax(0, 1fr) 260px;
   }
 }
 @media (max-width: 980px) {

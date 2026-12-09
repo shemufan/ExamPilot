@@ -45,14 +45,6 @@ const remoteResult = ref<Schema["AssessmentResult"] | null>(null);
 const remoteMastery = ref<Schema["Mastery"][]>([]);
 const knowledgeTitles = ref<Record<string, string>>({});
 const eligiblePointCount = ref<number | null>(null);
-const modeDescription = computed(
-  () =>
-    ({
-      focus: "先检查当前理解，再决定接下来复习哪些内容。",
-      fragment: "用短测验检查几个重点，也可以直接开始阅读。",
-      sprint: "临考前按需复测，集中复习测量结果中暴露的问题。",
-    })[activeMode.value],
-);
 const selfScores = ref<Record<string, string>>({});
 const feedbackReasons = ref<Record<string, string>>({});
 const generateKind = ref<Schema["AssessmentKind"]>("diagnostic");
@@ -407,6 +399,26 @@ async function handleSaveSelfAssessment(
   }
 }
 
+const selfAssessmentPresets = [
+  { label: "薄弱", score: 25 },
+  { label: "一般", score: 55 },
+  { label: "掌握", score: 80 },
+  { label: "熟练", score: 95 },
+] as const;
+
+function pickSelfPreset(pointId: string, score: number) {
+  selfScores.value[pointId] = String(score);
+}
+
+function numericSelfScore(pointId: string, fallback: number | null) {
+  const raw = selfScores.value[pointId]?.trim();
+  if (raw !== undefined && raw !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) return Math.min(100, Math.max(0, parsed));
+  }
+  return fallback ?? 0;
+}
+
 const assessmentKinds: Record<Schema["AssessmentKind"], string> = {
   diagnostic: "诊断测评",
   retest: "复测",
@@ -461,7 +473,6 @@ function submit() {
   <section aria-labelledby="assessment-title">
     <header class="ep-page-head">
       <div>
-        <div class="eyebrow">ASSESSMENT STUDIO</div>
         <h1 id="assessment-title">
           {{
             remoteResult || (mockEnabled && status === "result")
@@ -471,7 +482,6 @@ function submit() {
                 : "诊断测评"
           }}
         </h1>
-        <p class="intro">{{ modeDescription }}</p>
       </div>
       <div class="ep-actions">
         <button
@@ -530,9 +540,6 @@ function submit() {
               decisionLabels[selected.diagnosticDecision]
             }}</span>
           </header>
-          <p class="ep-muted">
-            诊断由你决定，暂缓或跳过后仍可阅读资料并安排计划。
-          </p>
           <div class="ep-actions">
             <button
               type="button"
@@ -579,8 +586,7 @@ function submit() {
             <RouterLink to="/consents">模型授权</RouterLink>
           </form>
           <p v-if="eligiblePointCount === 0" class="ep-hint">
-            当前课程暂无关联有效讲义来源的可出题知识点，请先在「课程资料」上传并解析
-            PDF，或为知识点绑定资料来源。
+            暂无带 PDF 来源的知识点，请先上传并解析课程资料。
           </p>
         </div>
       </article>
@@ -667,7 +673,6 @@ function submit() {
             </div>
           </article>
           <article class="ep-card">
-            <div class="ep-kicker">MASTERY</div>
             <h2>知识点测量结果</h2>
             <p v-if="!remoteResult.masteryUpdates.length" class="ep-empty">
               本次未产生新的知识点测量记录。
@@ -738,14 +743,11 @@ function submit() {
         </article>
         <article class="ep-card ep-fields review-card">
           <h2>
-            测评结果 · 得分 {{ remoteResult.score ?? "待评估" }}（{{
+            测评结果 · {{ remoteResult.score ?? "待评估" }} 分（{{
               remoteResult.correctCount
             }}
             / {{ remoteResult.validQuestionCount }}）
           </h2>
-          <p class="ep-hint">
-            本次交卷仅记录测量结果，不自动改写当前正式计划。
-          </p>
           <ul class="ep-list">
             <li
               v-for="qr in remoteResult.questionResults"
@@ -843,49 +845,118 @@ function submit() {
         </article>
 
         <article class="ep-card">
-          <h2>知识点掌握与自评</h2>
-          <p v-if="!remoteMastery.length && !loading">暂无掌握记录。</p>
-          <ul class="ep-list">
+          <div class="ep-card-head">
+            <h2>知识点掌握与自评</h2>
+            <span v-if="remoteMastery.length" class="ep-badge"
+              >{{ remoteMastery.length }} 项</span
+            >
+          </div>
+          <p v-if="!remoteMastery.length && !loading" class="ep-empty">
+            暂无掌握记录。
+          </p>
+          <ul v-else class="ep-list mastery-list">
             <li
               v-for="item in remoteMastery"
               :key="item.knowledgePointId"
-              class="ep-row-card ep-fields"
+              class="ep-row-card mastery-card"
             >
-              <div>
+              <div class="ep-card-head">
                 <strong>{{
                   knowledgeTitles[item.knowledgePointId] ??
                   "知识点 " + item.knowledgePointId
                 }}</strong>
-                · 测验均分：{{ item.measuredScore ?? "未测量" }} · 当前自评：{{
-                  item.selfAssessment ?? "未自评"
-                }}
-                · 规划依据：{{
-                  planningBasisLabels[item.planningBasis] ?? item.planningBasis
-                }}
+                <div class="mastery-badges">
+                  <span
+                    class="ep-badge"
+                    :data-state="
+                      item.measuredScore !== null ? 'ready' : undefined
+                    "
+                    >测验
+                    {{
+                      item.measuredScore === null
+                        ? "未测量"
+                        : item.measuredScore + " 分"
+                    }}</span
+                  >
+                  <span class="ep-badge"
+                    >自评
+                    {{
+                      item.selfAssessment === null
+                        ? "未自评"
+                        : item.selfAssessment + " 分"
+                    }}</span
+                  >
+                  <span class="ep-badge">{{
+                    planningBasisLabels[item.planningBasis] ??
+                    item.planningBasis
+                  }}</span>
+                </div>
               </div>
-              <div class="ep-actions">
+              <div class="mastery-presets" role="group" aria-label="快捷自评">
+                <button
+                  v-for="preset in selfAssessmentPresets"
+                  :key="preset.score"
+                  type="button"
+                  class="mastery-preset-btn"
+                  :aria-pressed="
+                    selfScores[item.knowledgePointId]?.trim() ===
+                    String(preset.score)
+                  "
+                  :disabled="remoteBusy"
+                  @click="pickSelfPreset(item.knowledgePointId, preset.score)"
+                >
+                  {{ preset.label }} {{ preset.score }}
+                </button>
+              </div>
+              <div class="mastery-slider-row">
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="5"
+                  class="mastery-range"
+                  :aria-label="
+                    (knowledgeTitles[item.knowledgePointId] ?? '知识点') +
+                    '掌握度滑块'
+                  "
+                  :value="
+                    numericSelfScore(item.knowledgePointId, item.selfAssessment)
+                  "
+                  :disabled="remoteBusy"
+                  @input="
+                    selfScores[item.knowledgePointId] = (
+                      $event.target as HTMLInputElement
+                    ).value
+                  "
+                />
                 <input
                   v-model="selfScores[item.knowledgePointId]"
                   type="number"
                   min="0"
                   max="100"
-                  class="ep-control"
-                  placeholder="自评 0-100"
+                  class="ep-control mastery-num"
+                  aria-label="自评分数"
+                  placeholder="0-100"
                 />
                 <button
                   type="button"
-                  :disabled="remoteBusy"
+                  class="primary mastery-save-btn"
+                  :disabled="
+                    remoteBusy ||
+                    !(selfScores[item.knowledgePointId]?.trim() ?? '')
+                  "
                   @click="handleSaveSelfAssessment(item)"
                 >
-                  保存自评
+                  保存
                 </button>
                 <button
                   v-if="item.selfAssessment !== null"
                   type="button"
+                  class="mastery-clear-btn"
                   :disabled="remoteBusy"
                   @click="handleSaveSelfAssessment(item, true)"
                 >
-                  清除自评
+                  清除
                 </button>
               </div>
             </li>
@@ -938,7 +1009,6 @@ function submit() {
         </div>
       </article>
       <aside class="ep-card">
-        <div class="ep-kicker">HISTORY</div>
         <h2>测评历史</h2>
         <p
           v-if="demoAttempts[selected.id]?.measuredScore != null"
@@ -1308,5 +1378,69 @@ function submit() {
 .ep-fieldset label:has(input:checked) .option-key {
   background: var(--accent-fill);
   color: #ffffff;
+}
+.mastery-list {
+  gap: 12px;
+}
+.mastery-card {
+  display: grid;
+  gap: 10px;
+}
+.mastery-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mastery-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mastery-preset-btn {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+  background: var(--surface);
+}
+.mastery-preset-btn[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--accent);
+  border-color: var(--soft-line);
+}
+.mastery-slider-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mastery-range {
+  flex: 1 1 130px;
+  min-width: 110px;
+  accent-color: var(--accent-fill);
+  cursor: pointer;
+}
+.mastery-num {
+  width: 78px;
+  min-height: 32px;
+  padding: 4px 8px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.mastery-save-btn,
+.mastery-clear-btn {
+  min-height: 32px;
+  padding: 4px 12px;
+  font-size: 12.5px;
+}
+.mastery-clear-btn {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.mastery-clear-btn:hover:not(:disabled) {
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 </style>

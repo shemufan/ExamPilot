@@ -477,9 +477,7 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
   <section aria-labelledby="plan-title">
     <header class="ep-page-head">
       <div>
-        <div class="eyebrow">STUDY PLAN</div>
         <h1 id="plan-title">复习计划与日历</h1>
-        <p class="intro">按课程和可用时间安排复习，按需诊断不计入必做任务。</p>
       </div>
       <div class="ep-actions">
         <button type="button" :disabled="busy || loading" @click="generate">
@@ -679,10 +677,7 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
           class="ep-card plan-version-card"
         >
           <header class="ep-card-head">
-            <div>
-              <div class="ep-kicker">HISTORY</div>
-              <h2>计划版本</h2>
-            </div>
+            <h2>计划版本</h2>
             <span class="ep-badge" :data-state="remote ? 'ready' : undefined">{{
               remote ? "生效中 V" + remote.versionNumber : "待发布"
             }}</span>

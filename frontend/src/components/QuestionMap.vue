@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Aim, InfoFilled } from "@element-plus/icons-vue";
+import { Aim } from "@element-plus/icons-vue";
 import { computed } from "vue";
 const props = defineProps<{
   questions: { id: string }[];
@@ -22,7 +22,6 @@ function jump(id: string) {
 </script>
 <template>
   <aside class="ep-card answer-map">
-    <div class="ep-kicker">PROGRESS</div>
     <h2 class="ep-row"><Aim class="ep-icon" aria-hidden="true" />答题进度</h2>
     <div class="answer-map-items">
       <button
@@ -50,9 +49,6 @@ function jump(id: string) {
       :value="answered"
       :max="questions.length"
     />
-    <p class="ep-banner ep-row">
-      <InfoFilled class="ep-icon" aria-hidden="true" />答完所有题目即可提交。
-    </p>
   </aside>
 </template>
 <style scoped>

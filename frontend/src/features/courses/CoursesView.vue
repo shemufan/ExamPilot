@@ -220,9 +220,7 @@ async function executeDelete() {
   <section aria-labelledby="course-title">
     <header class="ep-page-head">
       <div>
-        <div class="eyebrow">COURSES &amp; EXAMS</div>
         <h1 id="course-title">课程与考试</h1>
-        <p class="intro">管理考试日期和优先级，选择接下来要复习的课程。</p>
       </div>
       <button
         class="primary"
@@ -435,7 +433,6 @@ async function executeDelete() {
     </div>
     <div class="ep-grid course-bottom">
       <article class="ep-card">
-        <div class="ep-kicker">TIMELINE</div>
         <h2>考试时间线</h2>
         <p v-if="!examTimeline.length" class="ep-empty">暂无考试日期。</p>
         <ol v-else class="ep-list course-timeline">
@@ -460,10 +457,7 @@ async function executeDelete() {
       </article>
       <article class="ep-card">
         <header class="ep-card-head">
-          <div>
-            <div class="ep-kicker">CONSTRAINTS</div>
-            <h2>联合规划约束</h2>
-          </div>
+          <h2>联合规划约束</h2>
           <RouterLink to="/availability">调整</RouterLink>
         </header>
         <dl class="constraint-list">

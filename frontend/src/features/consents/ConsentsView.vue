@@ -167,17 +167,10 @@ async function revoke(id: string) {
   <section aria-labelledby="consents-title">
     <header class="ep-page-head">
       <div>
-        <div class="eyebrow">MODEL CONSENTS</div>
         <h1 id="consents-title">模型授权管理</h1>
-        <p class="intro">
-          外部模型调用前须由本人显式授予课程范围与数据类别权限，授权随时可撤销。
-        </p>
       </div>
     </header>
-    <p v-if="mockEnabled" class="ep-banner">
-      当前为本地 Mock 模式；真实模型授权对接后端
-      <code>/api/model-consents</code>，不会在 Mock 中伪造授权。
-    </p>
+    <p v-if="mockEnabled" class="ep-banner">当前为本地演示模式。</p>
     <p v-if="loading" class="ep-banner" role="status">正在加载授权记录…</p>
     <p v-if="error" class="ep-error" role="alert">
       {{ error }}

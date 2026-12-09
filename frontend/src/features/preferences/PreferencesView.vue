@@ -94,12 +94,8 @@ async function save() {
           :id="embedded ? 'dialog-preferences-title' : 'preferences-title'"
           >偏好设置</component
         >
-        <p class="ep-muted">
-          {{
-            !mockEnabled && user
-              ? `已关联账号云端偏好（修订 r${revision}），主题强调色保存在当前浏览器。`
-              : "设置学习场景和显示方式，未登录或本地演示时保存在当前浏览器。"
-          }}
+        <p v-if="!mockEnabled && user" class="ep-muted">
+          云端同步 · 修订 r{{ revision }}
         </p>
       </div>
       <button
@@ -133,10 +129,7 @@ async function save() {
       </p>
       <div class="prefs-section">
         <span class="ep-metric-icon"><Aim aria-hidden="true" /></span>
-        <div>
-          <h3>学习模式</h3>
-          <small>决定首页推荐、阅读助手和诊断入口。</small>
-        </div>
+        <h3>学习模式</h3>
       </div>
       <div class="prefs-grid">
         <label
@@ -168,10 +161,7 @@ async function save() {
             :is="draft.appearance === 'dark' ? Moon : Sunny"
             aria-hidden="true"
         /></span>
-        <div>
-          <h3>显示外观</h3>
-          <small>独立于学习模式，可随时调整。</small>
-        </div>
+        <h3>显示外观</h3>
       </div>
       <div class="prefs-grid">
         <label
@@ -213,10 +203,7 @@ async function save() {
       </div>
       <div class="prefs-section">
         <span class="ep-metric-icon"><Timer aria-hidden="true" /></span>
-        <div>
-          <h3>排程设置</h3>
-          <small>学习时段与每日上限用于生成复习计划。</small>
-        </div>
+        <h3>排程设置</h3>
       </div>
       <RouterLink
         to="/availability"
