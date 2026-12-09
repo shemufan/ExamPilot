@@ -4711,7 +4711,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 分页返回当前账号在该资料下的笔记，以及符合筛选条件的总数。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -4751,7 +4751,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回新建笔记。同一幂等键和载荷重放原创建结果。 */
       201: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -4829,7 +4829,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回更新后的笔记及当前修订号。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];

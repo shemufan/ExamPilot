@@ -193,6 +193,8 @@ class MaterialService:
             expires_at=expires,
         )
         warnings = ["关联知识点的部分来源可能失效。"] if snapshot.impact.knowledge_point_ids else []
+        if snapshot.impact.note_ids:
+            warnings.append(f"将同时删除 {len(snapshot.impact.note_ids)} 条个人笔记。")
         return DeletePreview(
             resource_type="material",
             resource_id=material_id,

@@ -3273,7 +3273,7 @@
       "x-api-id": "API-61"
       "x-requirements": "Design §7.3.5 · 扩展"
       "x-priority": "UI-extension"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "UI-extension"
       "security":
@@ -3300,7 +3300,7 @@
             "maximum": 50
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "分页返回当前账号在该资料下的笔记，以及符合筛选条件的总数。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -3331,7 +3331,7 @@
       "x-api-id": "API-62"
       "x-requirements": "Design §7.3.5 · 扩展"
       "x-priority": "UI-extension"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "UI-extension"
       "security":
@@ -3351,7 +3351,7 @@
           "$ref": "#/components/parameters/CsrfToken"
       "responses":
         "201":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回新建笔记。同一幂等键和载荷重放原创建结果。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -3391,7 +3391,7 @@
       "x-api-id": "API-63"
       "x-requirements": "Design §7.3.5 · 扩展"
       "x-priority": "UI-extension"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "UI-extension"
       "security":
@@ -3411,7 +3411,7 @@
           "$ref": "#/components/parameters/CsrfToken"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回更新后的笔记及当前修订号。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -3450,7 +3450,7 @@
       "x-api-id": "API-64"
       "x-requirements": "Design §7.3.5 · 扩展"
       "x-priority": "UI-extension"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "UI-extension"
       "security":

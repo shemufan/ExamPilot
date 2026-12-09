@@ -11,6 +11,7 @@ from app.infrastructure.db.models import (  # noqa: F401
     idempotency,
     job,
     material,
+    material_note,
     material_result,
     model_consent,
     plan,

@@ -30,6 +30,7 @@ class CourseDeletePreviewService:
             impact_hash=impact.fingerprint(),
             expires_at=expires_at,
         )
+        warnings = [f"将同时删除 {len(impact.note_ids)} 条个人笔记。"] if impact.note_ids else []
         return DeletePreview(
             resource_type=claims.resource_type,
             resource_id=claims.resource_id,
@@ -37,5 +38,5 @@ class CourseDeletePreviewService:
             expires_at=expires_at,
             counts=snapshot.counts(),
             affected_task_keys=sorted(impact.affected_task_keys),
-            warnings=[],
+            warnings=warnings,
         )

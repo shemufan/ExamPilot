@@ -24,6 +24,7 @@ from app.application.services.assessments_mastery.assessments import AssessmentS
 from app.application.services.health import HealthService
 from app.application.services.jobs import JobService
 from app.application.services.materials_knowledge.course_questions import CourseQuestionService
+from app.application.services.materials_knowledge.material_notes import MaterialNoteService
 from app.application.services.materials_knowledge.materials import MaterialService
 from app.application.services.model_consents import ModelConsentService
 from app.application.services.overview import OverviewService
@@ -116,6 +117,10 @@ def get_model_consent_service(request: Request) -> ModelConsentService:
 
 def get_material_service(request: Request) -> MaterialService:
     return request.app.state.runtime.materials
+
+
+def get_material_note_service(request: Request) -> MaterialNoteService:
+    return request.app.state.runtime.material_notes
 
 
 def get_course_question_service(request: Request) -> CourseQuestionService:

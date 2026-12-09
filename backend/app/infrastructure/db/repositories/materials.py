@@ -41,6 +41,7 @@ from app.infrastructure.db.models.course import CourseRow
 from app.infrastructure.db.models.idempotency import IdempotencyRow
 from app.infrastructure.db.models.job import JobRow
 from app.infrastructure.db.models.material import MaterialRow
+from app.infrastructure.db.models.material_note import MaterialNoteRow
 from app.infrastructure.db.models.material_result import (
     KnowledgeEditRow,
     KnowledgePointRow,
@@ -174,7 +175,14 @@ async def material_delete_impact(database: AsyncSession, ids: Sequence[str]) -> 
             KnowledgeSourceRow.current.is_(True),
         )
     )
-    return DeleteImpact(material_ids=tuple(sorted(ids)), knowledge_point_ids=tuple(sorted(points)))
+    note_ids = await database.scalars(
+        select(MaterialNoteRow.id).where(MaterialNoteRow.material_id.in_(ids))
+    )
+    return DeleteImpact(
+        material_ids=tuple(sorted(ids)),
+        knowledge_point_ids=tuple(sorted(points)),
+        note_ids=tuple(sorted(note_ids)),
+    )
 
 
 async def _material_delete_snapshot(
@@ -327,6 +335,13 @@ async def invalidate_materials(database: AsyncSession, ids: Sequence[str], now: 
         )
     )
     await database.execute(delete(MaterialPageRow).where(MaterialPageRow.material_id.in_(ids)))
+    await database.execute(delete(MaterialNoteRow).where(MaterialNoteRow.material_id.in_(ids)))
+    await database.execute(
+        delete(IdempotencyRow).where(
+            IdempotencyRow.method == "POST",
+            IdempotencyRow.path.in_([f"/api/materials/{material_id}/notes" for material_id in ids]),
+        )
+    )
     await database.execute(
         update(MaterialChunkRow)
         .where(MaterialChunkRow.material_id.in_(ids))
