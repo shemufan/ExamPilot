@@ -2,7 +2,10 @@
 import { onMounted, ref } from "vue";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
+import { useCourses } from "../../workspace/courses";
 import { useSession } from "../../workspace/session";
+
+const { refresh: refreshCourses } = useCourses();
 
 const {
   user,
@@ -60,6 +63,7 @@ async function submitLogin() {
     });
     password.value = "";
     newNickname.value = res.user.nickname;
+    void refreshCourses();
     notice.value = `已登录为 ${res.user.nickname}。`;
   } catch (cause) {
     error.value = formatError(cause, "登录失败。");
@@ -196,7 +200,7 @@ async function handleLogout() {
         </header>
         <form class="ep-fields" @submit.prevent="submitNickname">
           <label
-            >显示昵称<input v-model="newNickname" maxlength="40" required
+            >显示昵称<input v-model="newNickname" maxlength="50" required
           /></label>
           <div class="ep-actions">
             <button
@@ -277,11 +281,13 @@ async function handleLogout() {
         @submit.prevent="submitLogin"
       >
         <label
-          >用户名<input
+          >用户名（3–32 位字母/数字/下划线）<input
             v-model="username"
             autocomplete="username"
             placeholder="请输入用户名"
-            maxlength="40"
+            minlength="3"
+            maxlength="32"
+            pattern="[A-Za-z0-9_]+"
             required
         /></label>
         <label
@@ -303,19 +309,20 @@ async function handleLogout() {
       </form>
       <form v-else class="ep-fields" @submit.prevent="submitRegister">
         <label
-          >用户名（3–40 位字母、数字、下划线或短横线）<input
+          >用户名（3–32 位字母/数字/下划线）<input
             v-model="username"
             autocomplete="username"
             placeholder="例如：exam_student"
             minlength="3"
-            maxlength="40"
+            maxlength="32"
+            pattern="[A-Za-z0-9_]+"
             required
         /></label>
         <label
           >昵称<input
             v-model="nickname"
             placeholder="用于工作区展示的称呼"
-            maxlength="40"
+            maxlength="50"
             required
         /></label>
         <label

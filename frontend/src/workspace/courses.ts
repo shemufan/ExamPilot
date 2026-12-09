@@ -100,6 +100,7 @@ watch(
       clearCourses();
     }
   },
+  { flush: "sync" },
 );
 
 export function useCourses() {
