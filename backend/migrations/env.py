@@ -14,6 +14,7 @@ from app.infrastructure.db.models import (  # noqa: F401
     material_result,
     model_consent,
     plan,
+    preferences,
     session,
 )
 from app.infrastructure.db.session import Base, configure_event_loop, create_database_engine

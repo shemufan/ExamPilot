@@ -15,6 +15,7 @@ from app.application.services.accounts_courses.course_detail import CourseDetail
 from app.application.services.accounts_courses.course_listing import CourseListingService
 from app.application.services.accounts_courses.course_update import CourseUpdateService
 from app.application.services.accounts_courses.login import LoginService
+from app.application.services.accounts_courses.preferences import PreferencesService
 from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.assessments_mastery.assessments import AssessmentService
 from app.application.services.health import HealthService
@@ -36,6 +37,7 @@ from app.infrastructure.db.repositories.materials import PostgresMaterials
 from app.infrastructure.db.repositories.model_consents import PostgresModelConsentRepository
 from app.infrastructure.db.repositories.overview import PostgresOverview
 from app.infrastructure.db.repositories.plans import PostgresPlans
+from app.infrastructure.db.repositories.preferences import PostgresPreferences
 from app.infrastructure.db.repositories.sessions import PostgresSessionRepository
 from app.infrastructure.db.repositories.users import PostgresUserRepository
 from app.infrastructure.db.session import (
@@ -59,6 +61,7 @@ class Runtime:
     account_session: AccountSessionService
     availability_read: AvailabilityReadService
     availability_write: AvailabilityWriteService
+    preferences: PreferencesService
     course_creation: CourseCreationService
     course_delete: CourseDeleteService
     course_delete_preview: CourseDeletePreviewService
@@ -106,6 +109,7 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
         ),
         availability_read=AvailabilityReadService(availability),
         availability_write=AvailabilityWriteService(availability),
+        preferences=PreferencesService(PostgresPreferences(sessions)),
         course_creation=CourseCreationService(courses),
         course_delete=CourseDeleteService(courses),
         course_delete_preview=CourseDeletePreviewService(courses, delete_preview_signer),
