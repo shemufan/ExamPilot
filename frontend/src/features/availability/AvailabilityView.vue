@@ -29,7 +29,15 @@ const impactReasons = ref<string[]>([]);
 
 function toIsoMinutes(localValue: string) {
   if (!localValue) return "";
-  return localValue.length === 16 ? `${localValue}:00+08:00` : localValue;
+  if (/(?:[+-]\d{2}:\d{2}|Z)$/.test(localValue)) return localValue;
+  const match = localValue.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/);
+  return match ? `${match[1]}:00+08:00` : localValue;
+}
+
+function defaultPlanningStartLocal() {
+  const nextHour = new Date(Date.now() + 3600000);
+  nextHour.setMinutes(0, 0, 0);
+  return toLocalInput(nextHour.toISOString());
 }
 
 function toLocalInput(iso: string | null) {
@@ -77,7 +85,8 @@ async function load() {
     const data = await getAvailability();
     revision.value = data.revision;
     timezone.value = data.timezone || "Asia/Shanghai";
-    planningStartLocal.value = toLocalInput(data.planningStartAt);
+    planningStartLocal.value =
+      toLocalInput(data.planningStartAt) || defaultPlanningStartLocal();
     dailyLimitMinutes.value =
       data.dailyLimitMinutes > 0 ? data.dailyLimitMinutes : 180;
     weeklySlots.value = data.weeklySlots.map((slot) => ({ ...slot }));

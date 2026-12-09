@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../src/api/errors";
 import {
+  confirmDeleteSubmission,
+  previewDeleteSubmission,
   saveSelfAssessment,
   submitQuestionFeedback,
 } from "../../src/features/assessment/api";
@@ -195,5 +197,76 @@ describe("assessment and plan real API write contracts", () => {
       "k_f1",
     );
     expect(fbRes.result.questionResults[0].isCorrect).toBeNull();
+  });
+
+  it("supports two-step assessment submission deletion (API-57 / API-58)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            user: { id: "u1", username: "s1", nickname: "同学", revision: 1 },
+            csrfToken: "csrf_del",
+            idleTimeoutSeconds: 1800,
+            absoluteTimeoutSeconds: 86400,
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            resourceType: "submission",
+            resourceId: "sub_1",
+            deleteToken: "del_tok_1",
+            expiresAt: "2026-12-09T09:30:00Z",
+            counts: {
+              materials: 0,
+              knowledgePoints: 0,
+              assessments: 0,
+              affectedTasks: 1,
+            },
+            warnings: ["已发布计划不会被自动重写。"],
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            deleted: true,
+            resourceType: "submission",
+            resourceId: "sub_1",
+            counts: {
+              materials: 0,
+              knowledgePoints: 0,
+              assessments: 0,
+              affectedTasks: 1,
+            },
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await loginAccount({ username: "s1", password: "Password123!" });
+
+    const preview = await previewDeleteSubmission("assess_1", "sub_1");
+    expect(preview.deleteToken).toBe("del_tok_1");
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      "/api/assessments/assess_1/submissions/sub_1/delete-preview",
+    );
+
+    const res = await confirmDeleteSubmission(
+      "assess_1",
+      "sub_1",
+      preview.deleteToken,
+      "idem_del_1",
+    );
+    expect(res.deleted).toBe(true);
+    expect(fetchMock.mock.calls[2][0]).toBe(
+      "/api/assessments/assess_1/submissions/sub_1",
+    );
+    const deleteHeaders = new Headers(fetchMock.mock.calls[2][1].headers);
+    expect(deleteHeaders.get("X-CSRF-Token")).toBe("csrf_del");
+    expect(deleteHeaders.get("X-Delete-Token")).toBe("del_tok_1");
+    expect(deleteHeaders.get("Idempotency-Key")).toBe("idem_del_1");
   });
 });

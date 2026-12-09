@@ -29,9 +29,13 @@ async function runCheck(target: "api" | "database") {
 
 <template>
   <section aria-labelledby="page-title">
-    <div class="eyebrow">工作区设置</div>
-    <h1 id="page-title">服务状态</h1>
-    <p class="intro">检查工作区与 API、数据库的连接状态。</p>
+    <header class="ep-page-head">
+      <div>
+        <div class="eyebrow">SERVICE HEALTH</div>
+        <h1 id="page-title">服务状态</h1>
+        <p class="intro">检查工作区与 API、数据库的连接状态。</p>
+      </div>
+    </header>
     <ElCard shadow="never">
       <div class="card-heading">
         <h2>连接检查</h2>

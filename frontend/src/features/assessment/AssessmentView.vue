@@ -11,10 +11,12 @@ import { browserState } from "../../workspace/storage";
 import type { components } from "../../types/api.generated";
 import { getJob, listKnowledge } from "../materials/data";
 import {
+  confirmDeleteSubmission,
   generateAssessment,
   getAssessment,
   getAssessmentResult,
   listMastery,
+  previewDeleteSubmission,
   saveSelfAssessment,
   setDiagnosticDecision,
   submitAssessment,
@@ -66,6 +68,8 @@ const pendingJobStatus = ref("");
 const remoteBusy = ref(false);
 const remoteNotice = ref("");
 const remoteError = ref("");
+const submissionDeletePreview = ref<Schema["DeletePreview"] | null>(null);
+const submissionDeleteKey = ref("");
 const loading = ref(false);
 const reload = ref(0);
 const title = computed(
@@ -107,6 +111,8 @@ watch(
     remoteResult.value = null;
     remoteAssessment.value = null;
     remoteAnswers.value = {};
+    submissionDeletePreview.value = null;
+    submissionDeleteKey.value = "";
   },
   { immediate: true },
 );
@@ -316,6 +322,48 @@ async function handleQuestionFeedback(questionId: string) {
     remoteNotice.value = "已提交问题题反馈并重算有效得分。";
   } catch (cause) {
     remoteError.value = formatError(cause, "反馈提交失败。");
+  } finally {
+    remoteBusy.value = false;
+  }
+}
+
+async function handlePreviewDeleteSubmission() {
+  if (!remoteResult.value || remoteBusy.value) return;
+  remoteBusy.value = true;
+  remoteError.value = "";
+  try {
+    submissionDeletePreview.value = await previewDeleteSubmission(
+      remoteResult.value.assessmentId,
+      remoteResult.value.submissionId,
+    );
+    submissionDeleteKey.value = crypto.randomUUID();
+  } catch (cause) {
+    remoteError.value = formatError(cause, "无法获取删除作答记录影响预览。");
+  } finally {
+    remoteBusy.value = false;
+  }
+}
+
+async function handleConfirmDeleteSubmission() {
+  if (!remoteResult.value || !submissionDeletePreview.value || remoteBusy.value)
+    return;
+  remoteBusy.value = true;
+  remoteError.value = "";
+  try {
+    await confirmDeleteSubmission(
+      remoteResult.value.assessmentId,
+      remoteResult.value.submissionId,
+      submissionDeletePreview.value.deleteToken,
+      submissionDeleteKey.value,
+    );
+    submissionDeletePreview.value = null;
+    submissionDeleteKey.value = "";
+    remoteResult.value = null;
+    remoteNotice.value =
+      "已删除本次作答记录并重算测量指标，当前正式计划保持不变。";
+    reload.value++;
+  } catch (cause) {
+    remoteError.value = formatError(cause, "删除作答记录失败。");
   } finally {
     remoteBusy.value = false;
   }
@@ -596,9 +644,18 @@ function submit() {
               {{ remoteResult.correctCount }} /
               {{ remoteResult.validQuestionCount }} 道有效题答对
             </p>
-            <RouterLink class="ep-button primary" to="/learning"
-              >开始复习</RouterLink
-            >
+            <div class="ep-actions">
+              <RouterLink class="ep-button primary" to="/learning"
+                >开始复习</RouterLink
+              >
+              <button
+                type="button"
+                :disabled="remoteBusy"
+                @click="handlePreviewDeleteSubmission"
+              >
+                删除作答记录
+              </button>
+            </div>
           </article>
           <article class="ep-card">
             <div class="ep-kicker">MASTERY</div>
@@ -633,6 +690,43 @@ function submit() {
             </p>
           </article>
         </div>
+        <article
+          v-if="submissionDeletePreview"
+          class="ep-card ep-fields review-card"
+          role="alert"
+        >
+          <h2>确认删除本次作答记录</h2>
+          <p>
+            将删除该次提交并按剩余有效作答重算知识点掌握度，影响计划任务
+            {{ submissionDeletePreview.counts.affectedTasks }}
+            项（不会自动改写当前正式计划）。
+          </p>
+          <ul v-if="submissionDeletePreview.warnings.length" class="ep-list">
+            <li
+              v-for="warning in submissionDeletePreview.warnings"
+              :key="warning"
+            >
+              {{ warning }}
+            </li>
+          </ul>
+          <div class="ep-actions">
+            <button
+              class="primary"
+              type="button"
+              :disabled="remoteBusy"
+              @click="handleConfirmDeleteSubmission"
+            >
+              确认删除记录
+            </button>
+            <button
+              type="button"
+              :disabled="remoteBusy"
+              @click="submissionDeletePreview = null"
+            >
+              取消
+            </button>
+          </div>
+        </article>
         <article class="ep-card ep-fields review-card">
           <h2>
             测评结果 · 得分 {{ remoteResult.score ?? "待评估" }}（{{

@@ -32,6 +32,17 @@ export const CONSENT_PURPOSE_LABELS: Record<Schema["ConsentPurpose"], string> =
     course_question: "课程资料问答（P1）",
   };
 
+export const CONSENT_CATEGORY_LABELS: Record<Schema["DataCategory"], string> = {
+  course_text: "课程讲义正文",
+  source_metadata: "资料页码与文件元信息",
+  knowledge_summary: "知识点摘要",
+  mastery_summary: "掌握度汇总",
+  exam_schedule: "考试时间安排",
+  availability: "可用学习时间",
+  task_progress: "任务完成进度",
+  user_question: "用户提问内容",
+};
+
 export async function listConsents(status?: Schema["ConsentStatus"]) {
   const query = status ? `?status=${encodeURIComponent(status)}` : "";
   return (await apiClient.get<Schema["ConsentList"]>(`/model-consents${query}`))

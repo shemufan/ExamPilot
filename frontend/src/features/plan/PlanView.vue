@@ -327,7 +327,7 @@ async function adjustRemoteFirstTask(event: Event) {
     const startDate = Number.isNaN(Date.parse(task.startAt))
       ? task.startAt.slice(0, 10)
       : shanghaiDateFormat.format(new Date(task.startAt));
-    const normalizedTime = time.length === 5 ? `${time}:00` : time;
+    const normalizedTime = `${time.slice(0, 5)}:00`;
     const fixedStartAt = `${startDate}T${normalizedTime}+08:00`;
     remoteDraft.value = await patchPlanDraft(
       remoteDraft.value.draftId,

@@ -276,6 +276,7 @@ export async function uploadDocuments(
   idempotencyKey: string,
 ) {
   if (mockEnabled || !files.length) throw new Error("请选择需要上传的 PDF。");
+  if (files.length > 5) throw new Error("每次最多上传 5 份 PDF。");
   for (const file of files) {
     if (!file.size || file.size > 20 * 1024 * 1024)
       throw new Error("每份 PDF 必须非空且不超过 20 MiB。");

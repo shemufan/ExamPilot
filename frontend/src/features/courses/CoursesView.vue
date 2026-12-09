@@ -76,12 +76,8 @@ function formatExamAt(examAt: string | null) {
 function toIsoExam(localValue: string): string | null {
   if (!localValue) return null;
   if (/(?:[+-]\d{2}:\d{2}|Z)$/.test(localValue)) return localValue;
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(localValue)) {
-    return `${localValue}:00+08:00`;
-  }
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(localValue)) {
-    return `${localValue}+08:00`;
-  }
+  const match = localValue.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/);
+  if (match) return `${match[1]}:00+08:00`;
   return localValue;
 }
 

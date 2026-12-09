@@ -5,6 +5,7 @@ import { ApiError } from "../../api/errors";
 import type { components } from "../../types/api.generated";
 import { useCourses } from "../../workspace/courses";
 import {
+  CONSENT_CATEGORY_LABELS,
   CONSENT_DATA_CATEGORIES,
   CONSENT_PURPOSE_LABELS,
   createConsent,
@@ -104,6 +105,42 @@ async function grant() {
   }
 }
 
+const statusLabels: Record<Schema["ConsentStatus"], string> = {
+  active: "生效中",
+  revoked: "已撤销",
+  expired: "已过期",
+};
+
+const durationPresets = [
+  { label: "1 小时", seconds: 3600 },
+  { label: "6 小时", seconds: 21600 },
+  { label: "24 小时", seconds: 86400 },
+] as const;
+
+function formatCourseNames(ids: string[]) {
+  return ids
+    .map(
+      (id) =>
+        courses.value.find((course) => course.id === id)?.name ??
+        id.slice(0, 8),
+    )
+    .join("、");
+}
+
+function formatExpiry(iso: string) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+}
+
 async function revoke(id: string) {
   if (mockEnabled || busy.value) return;
   busy.value = true;
@@ -128,22 +165,27 @@ async function revoke(id: string) {
 
 <template>
   <section aria-labelledby="consents-title">
-    <h1 id="consents-title">模型授权管理</h1>
-    <p class="intro">
-      外部模型调用前须由本人显式授予课程范围与数据类别权限，随时可撤销。
-    </p>
-    <p v-if="mockEnabled" class="ep-hint">
+    <header class="ep-page-head">
+      <div>
+        <div class="eyebrow">MODEL CONSENTS</div>
+        <h1 id="consents-title">模型授权管理</h1>
+        <p class="intro">
+          外部模型调用前须由本人显式授予课程范围与数据类别权限，授权随时可撤销。
+        </p>
+      </div>
+    </header>
+    <p v-if="mockEnabled" class="ep-banner">
       当前为本地 Mock 模式；真实模型授权对接后端
       <code>/api/model-consents</code>，不会在 Mock 中伪造授权。
     </p>
-    <p v-if="loading" role="status">正在加载授权记录…</p>
+    <p v-if="loading" class="ep-banner" role="status">正在加载授权记录…</p>
     <p v-if="error" class="ep-error" role="alert">
       {{ error }}
       <button v-if="!mockEnabled" type="button" @click="load">重试</button>
     </p>
-    <p v-if="notice" role="status">{{ notice }}</p>
+    <p v-if="notice" class="ep-banner" role="status">{{ notice }}</p>
 
-    <div v-if="!mockEnabled" class="ep-grid">
+    <div v-if="!mockEnabled" class="ep-grid consents-grid">
       <form class="ep-card ep-fields" @submit.prevent="grant">
         <h2>新建外部模型授权</h2>
         <label
@@ -157,40 +199,62 @@ async function revoke(id: string) {
             </option>
           </select></label
         >
-        <div>
-          <p>
+        <div class="consent-group">
+          <strong class="consent-label">
             授权课程（{{
               multiCourseAllowed ? "可多选 1–10 门" : "本用途限选 1 门"
-            }}）：
+            }}）
+          </strong>
+          <p v-if="!courses.length" class="ep-empty">
+            还没有课程。<RouterLink to="/courses">先去创建课程</RouterLink>
           </p>
-          <p v-if="!courses.length" class="ep-hint">请先创建课程。</p>
-          <ul class="ep-list">
+          <ul v-else class="ep-list consent-course-list">
             <li v-for="course in courses" :key="course.id">
-              <label>
+              <label class="consent-course-option">
                 <input
                   :type="multiCourseAllowed ? 'checkbox' : 'radio'"
                   name="consent-course"
                   :checked="selectedCourseIds.includes(course.id)"
                   @change="toggleCourse(course.id)"
                 />
-                {{ course.name }}
+                <span>{{ course.name }}</span>
               </label>
             </li>
           </ul>
         </div>
-        <div>
-          <p>本用途固定提交的数据类别：</p>
-          <p class="ep-hint">{{ requiredCategories.join("、") }}</p>
+        <div class="consent-group">
+          <strong class="consent-label">本用途发送的数据类别</strong>
+          <div class="consent-tags">
+            <span
+              v-for="cat in requiredCategories"
+              :key="cat"
+              class="ep-badge"
+              >{{ CONSENT_CATEGORY_LABELS[cat] ?? cat }}</span
+            >
+          </div>
         </div>
-        <label
-          >有效期（秒，60–86400）<input
-            v-model.number="expiresInSeconds"
-            type="number"
-            min="60"
-            max="86400"
-            required
-        /></label>
-        <label>
+        <div class="consent-group">
+          <label
+            >有效期（秒，60–86400）<input
+              v-model.number="expiresInSeconds"
+              type="number"
+              min="60"
+              max="86400"
+              required
+          /></label>
+          <div class="ep-actions consent-presets">
+            <button
+              v-for="preset in durationPresets"
+              :key="preset.seconds"
+              type="button"
+              :aria-pressed="expiresInSeconds === preset.seconds"
+              @click="expiresInSeconds = preset.seconds"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+        </div>
+        <label class="consent-confirm">
           <input v-model="explicitAgree" type="checkbox" />
           我已确认上述用途、课程范围和数据类别，同意发起本次外部模型授权
         </label>
@@ -204,26 +268,131 @@ async function revoke(id: string) {
       </form>
 
       <article class="ep-card">
-        <h2>已有授权记录</h2>
-        <p v-if="!consents.length && !loading">暂无授权记录。</p>
-        <ul class="ep-list">
-          <li v-for="item in consents" :key="item.id" class="ep-card">
-            <strong>{{ CONSENT_PURPOSE_LABELS[item.purpose] }}</strong> ·
-            <span class="ep-badge">{{ item.status }}</span>
-            <div>课程：{{ item.courseIds.join("、") }}</div>
-            <div>数据类别：{{ item.dataCategories.join("、") }}</div>
-            <div>过期时间：{{ item.expiresAt }}</div>
-            <button
-              v-if="item.status === 'active'"
-              type="button"
-              :disabled="busy"
-              @click="revoke(item.id)"
-            >
-              撤销授权
-            </button>
+        <header class="ep-card-head">
+          <h2>已有授权记录</h2>
+          <span class="ep-badge">{{ consents.length }} 条</span>
+        </header>
+        <p v-if="!consents.length && !loading" class="ep-empty">
+          暂无授权记录。完成左侧授权后即可上传资料、生成测评或规划。
+        </p>
+        <ul v-else class="ep-list consent-record-list">
+          <li
+            v-for="item in consents"
+            :key="item.id"
+            class="consent-record-row"
+          >
+            <div class="ep-card-head">
+              <strong>{{ CONSENT_PURPOSE_LABELS[item.purpose] }}</strong>
+              <span
+                class="ep-badge"
+                :data-state="item.status === 'active' ? 'ready' : undefined"
+                >{{ statusLabels[item.status] ?? item.status }}</span
+              >
+            </div>
+            <p class="consent-meta">
+              课程：{{ formatCourseNames(item.courseIds) }} · 过期时间：{{
+                formatExpiry(item.expiresAt)
+              }}
+            </p>
+            <p class="consent-meta">
+              数据类别：{{
+                item.dataCategories
+                  .map((cat) => CONSENT_CATEGORY_LABELS[cat] ?? cat)
+                  .join("、")
+              }}
+            </p>
+            <div v-if="item.status === 'active'" class="ep-actions">
+              <button
+                type="button"
+                class="consent-revoke"
+                :disabled="busy"
+                @click="revoke(item.id)"
+              >
+                撤销授权
+              </button>
+            </div>
           </li>
         </ul>
       </article>
     </div>
   </section>
 </template>
+
+<style scoped>
+.consents-grid {
+  align-items: start;
+}
+.consent-group {
+  display: grid;
+  gap: 8px;
+}
+.consent-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.consent-course-list {
+  margin: 0;
+  gap: 6px;
+}
+.consent-course-option {
+  padding: 9px 11px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface-alt);
+  cursor: pointer;
+}
+.consent-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.consent-presets button {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+.consent-presets button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--accent);
+  border-color: var(--soft-line);
+}
+.consent-confirm {
+  padding: 11px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface-alt);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.consent-record-list {
+  gap: 0;
+  margin-top: 14px;
+  border-top: 1px solid var(--line-soft);
+}
+.consent-record-row {
+  display: grid;
+  gap: 6px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.consent-record-row:last-child {
+  border-bottom: 0;
+}
+.consent-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.consent-revoke {
+  min-height: 30px;
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--line));
+}
+.consent-revoke:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+</style>
