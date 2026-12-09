@@ -2,6 +2,7 @@ from app.application.ports.contracts import WorkflowPorts
 from app.application.schemas.internal import (
     AssessmentResult,
     AssessmentWorkflowRequest,
+    CourseQuestionResult,
     InitialPlanWorkflowRequest,
     JobContext,
     MaterialResult,
@@ -39,14 +40,13 @@ def _validate_request(ctx: JobContext, request: WorkflowRequest, kind: str) -> W
     request = strict_dto(request, expected)
     if ctx.kind != request.kind:
         raise WorkflowIssue("INTERNAL_ERROR", "工作流类型与任务上下文不一致。")
-    if isinstance(request, QuestionWorkflowRequest):
-        raise WorkflowIssue("INTERNAL_ERROR", "课程问答工作流尚未启用。")
-
     allowed_courses = set(ctx.allowed_course_ids)
     if isinstance(request, MaterialWorkflowRequest):
         in_scope = len(allowed_courses) == 1 and request.material_id == ctx.allowed_material_id
     elif isinstance(request, AssessmentWorkflowRequest):
         in_scope = request.course_id in allowed_courses
+    elif isinstance(request, QuestionWorkflowRequest):
+        in_scope = allowed_courses == {request.course_id}
     else:
         in_scope = allowed_courses.issuperset(request.course_ids)
     if not in_scope:
@@ -63,6 +63,10 @@ def _route(request: WorkflowRequest):
         from .assessment_generation import assessment_graph
 
         return assessment_graph, AssessmentResult
+    if isinstance(request, QuestionWorkflowRequest):
+        from .course_question import question_graph
+
+        return question_graph, CourseQuestionResult
     from .plan_generation import plan_graph
 
     return plan_graph, PlanDraftResult

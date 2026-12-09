@@ -55,14 +55,12 @@ from app.application.workflows.dispatcher import run_workflow
         ),
         (
             job_context("course_question"),
-            QuestionWorkflowRequest(kind="course_question", course_id="course_01", question="题目"),
+            QuestionWorkflowRequest(kind="course_question", course_id="other", question="题目"),
             "load_scope",
         ),
     ],
 )
-def test_dispatcher_refuses_invalid_scope_or_unsupported_job_before_ports(
-    ctx, workflow_request, stage
-):
+def test_dispatcher_refuses_invalid_scope_or_job_kind_before_ports(ctx, workflow_request, stage):
     ports = FakeWorkflowPorts()
     result = asyncio.run(run_workflow(ctx, workflow_request, ports))
 

@@ -19,6 +19,7 @@ from app.application.services.accounts_courses.registration import RegistrationS
 from app.application.services.assessments_mastery.assessments import AssessmentService
 from app.application.services.health import HealthService
 from app.application.services.jobs import JobService
+from app.application.services.materials_knowledge.course_questions import CourseQuestionService
 from app.application.services.materials_knowledge.materials import MaterialService
 from app.application.services.model_consents import ModelConsentService
 from app.application.services.overview import OverviewService
@@ -28,6 +29,7 @@ from app.domain.delete_previews import DELETE_PREVIEW_KEY_BYTES, DeletePreviewSi
 from app.infrastructure.db.repositories.account_sessions import PostgresAccountSessionRepository
 from app.infrastructure.db.repositories.assessments import PostgresAssessments
 from app.infrastructure.db.repositories.availability import PostgresAvailabilityRepository
+from app.infrastructure.db.repositories.course_questions import PostgresCourseQuestions
 from app.infrastructure.db.repositories.courses import PostgresCourseRepository
 from app.infrastructure.db.repositories.jobs import PostgresJobs
 from app.infrastructure.db.repositories.materials import PostgresMaterials
@@ -66,6 +68,7 @@ class Runtime:
     model_consents: ModelConsentService
     materials: MaterialService
     jobs: JobService
+    course_questions: CourseQuestionService
     assessments: AssessmentService
     plans: PlanService
     overview: OverviewService
@@ -117,6 +120,7 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
             LocalMaterialEmbedding(config.embedding_model_path),
         ),
         jobs=JobService(PostgresJobs(sessions)),
+        course_questions=CourseQuestionService(PostgresCourseQuestions(sessions)),
         assessments=AssessmentService(PostgresAssessments(sessions, delete_preview_signer)),
         plans=PlanService(PostgresPlans(sessions)),
         overview=OverviewService(PostgresOverview(sessions)),

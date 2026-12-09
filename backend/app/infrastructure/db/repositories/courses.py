@@ -27,6 +27,7 @@ from app.infrastructure.db.models.assessment import (
     SubmissionRow,
 )
 from app.infrastructure.db.models.course import CourseRow
+from app.infrastructure.db.models.course_question import CourseQuestionRow
 from app.infrastructure.db.models.idempotency import IdempotencyRow
 from app.infrastructure.db.models.job import JobRow
 from app.infrastructure.db.models.material import MaterialRow
@@ -308,8 +309,14 @@ class PostgresCourseRepository:
                         },
                     )
                 await invalidate_materials(database, snapshot.impact.material_ids, now)
-                job_ids = select(AssessmentJobRow.job_id).where(
-                    AssessmentJobRow.course_id == row.id
+                job_ids = (
+                    select(AssessmentJobRow.job_id)
+                    .where(AssessmentJobRow.course_id == row.id)
+                    .union_all(
+                        select(CourseQuestionRow.job_id).where(
+                            CourseQuestionRow.course_id == row.id
+                        )
+                    )
                 )
                 await database.execute(
                     update(JobRow)
@@ -330,6 +337,9 @@ class PostgresCourseRepository:
                 )
                 await database.execute(
                     delete(AssessmentRow).where(AssessmentRow.course_id == row.id)
+                )
+                await database.execute(
+                    delete(CourseQuestionRow).where(CourseQuestionRow.course_id == row.id)
                 )
                 for assessment_id in snapshot.impact.assessment_ids:
                     await database.execute(

@@ -4401,7 +4401,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 答疑任务已受理，可通过返回的 jobId 查询进度。 */
       202: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -4433,7 +4433,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回已发布的课程答复及引用状态。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
