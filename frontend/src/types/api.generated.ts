@@ -4637,7 +4637,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回当前账号的偏好。首次读取返回默认值及 revision 0。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];
@@ -4675,7 +4675,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 契约响应；当前尚未实现该业务接口。 */
+      /** @description 返回保存后的完整偏好及当前修订号。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];

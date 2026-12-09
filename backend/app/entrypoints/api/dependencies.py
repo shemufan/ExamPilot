@@ -18,6 +18,7 @@ from app.application.services.accounts_courses.course_detail import CourseDetail
 from app.application.services.accounts_courses.course_listing import CourseListingService
 from app.application.services.accounts_courses.course_update import CourseUpdateService
 from app.application.services.accounts_courses.login import LoginService
+from app.application.services.accounts_courses.preferences import PreferencesService
 from app.application.services.accounts_courses.registration import RegistrationService
 from app.application.services.assessments_mastery.assessments import AssessmentService
 from app.application.services.health import HealthService
@@ -79,6 +80,10 @@ def get_availability_read_service(request: Request) -> AvailabilityReadService:
 
 def get_availability_write_service(request: Request) -> AvailabilityWriteService:
     return request.app.state.runtime.availability_write
+
+
+def get_preferences_service(request: Request) -> PreferencesService:
+    return request.app.state.runtime.preferences
 
 
 def get_course_creation_service(request: Request) -> CourseCreationService:
