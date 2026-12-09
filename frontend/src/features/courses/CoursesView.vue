@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { Calendar, Collection, Plus } from "@element-plus/icons-vue";
+import { computed, onMounted, ref } from "vue";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
 import type { components } from "../../types/api.generated";
-import { useCourses, type Course } from "../../workspace/courses";
+import { daysToExam, useCourses, type Course } from "../../workspace/courses";
 import {
   confirmDeleteCourse,
   createCourse,
@@ -24,6 +25,13 @@ const {
   examDays,
 } = useCourses();
 
+const createDialog = ref<HTMLDialogElement | null>(null);
+const examTimeline = computed(() =>
+  courses.value
+    .filter((course) => course.examAt)
+    .slice()
+    .sort((a, b) => Date.parse(a.examAt ?? "") - Date.parse(b.examAt ?? "")),
+);
 const name = ref("");
 const description = ref("");
 const exam = ref("");
@@ -62,7 +70,14 @@ function formatExamAt(examAt: string | null) {
 
 function toIsoExam(localValue: string): string | null {
   if (!localValue) return null;
-  return localValue.length === 16 ? `${localValue}:00+08:00` : localValue;
+  if (/(?:[+-]\d{2}:\d{2}|Z)$/.test(localValue)) return localValue;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(localValue)) {
+    return `${localValue}:00+08:00`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(localValue)) {
+    return `${localValue}+08:00`;
+  }
+  return localValue;
 }
 
 function toLocalInput(examAt: string | null) {
@@ -80,6 +95,7 @@ async function add() {
     addExample(name.value, exam.value);
     name.value = "";
     exam.value = "";
+    createDialog.value?.close();
     return;
   }
   if (busy.value || !name.value.trim()) return;
@@ -102,6 +118,7 @@ async function add() {
     await refresh();
     select(created.id);
     actionNotice.value = `已创建课程「${created.name}」。`;
+    createDialog.value?.close();
   } catch (cause) {
     actionError.value = formatError(cause, "创建课程失败。");
   } finally {
@@ -184,16 +201,33 @@ async function executeDelete() {
 
 <template>
   <section aria-labelledby="course-title">
-    <h1 id="course-title">课程与考试</h1>
-    <p class="intro">切换当前课程，管理课程信息、考试安排与倒计时。</p>
+    <header class="ep-page-head">
+      <div>
+        <div class="eyebrow">COURSES &amp; EXAMS</div>
+        <h1 id="course-title">课程与考试</h1>
+        <p class="intro">管理考试日期和优先级，选择接下来要复习的课程。</p>
+      </div>
+      <button
+        class="primary"
+        type="button"
+        aria-haspopup="dialog"
+        @click="
+          actionError = '';
+          createDialog?.showModal();
+        "
+      >
+        <Plus class="ep-icon" aria-hidden="true" />添加课程
+      </button>
+    </header>
     <p v-if="loading" role="status">正在加载课程…</p>
     <p v-if="error" class="ep-error" role="alert">
       {{ error }} <button type="button" @click="refresh">重试</button>
     </p>
     <p v-if="actionError" class="ep-error" role="alert">{{ actionError }}</p>
     <p v-if="actionNotice" role="status">{{ actionNotice }}</p>
-    <p v-if="!loading && !error && !courses.length">暂无课程。</p>
-    <p v-if="examDays !== null">最近考试还有 {{ examDays }} 天</p>
+    <p v-if="!loading && !error && !courses.length" class="ep-empty">
+      还没有课程。添加后即可为它整理资料和复习计划。
+    </p>
 
     <article v-if="deletePreview" class="ep-card ep-fields" role="alert">
       <h2>确认删除课程影响预览</h2>
@@ -223,13 +257,18 @@ async function executeDelete() {
       </div>
     </article>
 
-    <div class="ep-grid">
-      <article v-for="course in courses" :key="course.id" class="ep-card">
+    <div class="ep-grid course-grid">
+      <article
+        v-for="course in courses"
+        :key="course.id"
+        class="ep-card course-card"
+        :data-current="selected?.id === course.id"
+      >
         <template v-if="editingId === course.id && !mockEnabled">
           <form class="ep-fields" @submit.prevent="saveEdit">
             <h2>编辑课程（r{{ editRevision }}）</h2>
             <label
-              >课程名称<input v-model="editName" maxlength="80" required
+              >课程名称<input v-model="editName" maxlength="120" required
             /></label>
             <label
               >课程说明<textarea
@@ -262,13 +301,52 @@ async function executeDelete() {
           </form>
         </template>
         <template v-else>
+          <header class="ep-card-head">
+            <span class="ep-metric-icon"><Collection aria-hidden="true" /></span
+            ><span
+              v-if="selected?.id === course.id"
+              class="ep-badge"
+              data-state="ready"
+              >当前课程</span
+            >
+          </header>
           <h2>{{ course.name }}</h2>
-          <p>{{ course.description || "暂无课程说明。" }}</p>
-          <p>
-            {{ formatExamAt(course.examAt) }}
-            · 优先级 {{ course.priority }}
-          </p>
-          <div class="ep-actions">
+          <p class="ep-muted">{{ course.description || "暂无课程说明。" }}</p>
+          <div class="course-metrics">
+            <div>
+              <small>考试倒计时</small
+              ><strong v-if="course.examAt">{{
+                daysToExam(course.examAt) < 0
+                  ? "已结束"
+                  : daysToExam(course.examAt) + " 天"
+              }}</strong
+              ><strong v-else>待定</strong>
+            </div>
+            <div>
+              <small>复习优先级</small
+              ><strong>{{ course.priority }} / 5</strong>
+            </div>
+          </div>
+          <div class="course-exam ep-row">
+            <Calendar aria-hidden="true" class="ep-icon" />
+            <div>
+              <small>考试时间</small
+              ><strong>{{ formatExamAt(course.examAt) }}</strong>
+            </div>
+          </div>
+          <div class="ep-actions course-actions">
+            <RouterLink
+              class="ep-button"
+              to="/materials"
+              @click="select(course.id)"
+              >课程资料</RouterLink
+            >
+            <RouterLink
+              class="ep-button"
+              to="/assessment"
+              @click="select(course.id)"
+              >诊断测评</RouterLink
+            >
             <button
               type="button"
               :aria-pressed="selected?.id === course.id"
@@ -295,9 +373,79 @@ async function executeDelete() {
           </div>
         </template>
       </article>
-      <form class="ep-card ep-fields" @submit.prevent="add">
-        <h2>{{ mockEnabled ? "添加演示课程" : "创建课程" }}</h2>
-        <label>课程名称<input v-model="name" maxlength="80" required /></label>
+      <button
+        type="button"
+        class="ep-card course-new"
+        aria-haspopup="dialog"
+        @click="
+          actionError = '';
+          createDialog?.showModal();
+        "
+      >
+        <span class="ep-metric-icon"><Plus aria-hidden="true" /></span
+        ><strong>添加新课程</strong><small>新建课程与考试安排</small>
+      </button>
+    </div>
+    <div class="ep-grid course-bottom">
+      <article class="ep-card">
+        <div class="ep-kicker">TIMELINE</div>
+        <h2>考试时间线</h2>
+        <p v-if="!examTimeline.length" class="ep-empty">暂无考试日期。</p>
+        <ol v-else class="ep-list">
+          <li
+            v-for="course in examTimeline"
+            :key="course.id"
+            class="course-time-row"
+          >
+            <span class="ep-metric-icon"><Calendar aria-hidden="true" /></span>
+            <div>
+              <strong>{{ course.name }}</strong
+              ><small>{{ formatExamAt(course.examAt) }}</small>
+            </div>
+            <span
+              v-if="course.examAt && daysToExam(course.examAt) >= 0"
+              class="ep-badge"
+              >{{ daysToExam(course.examAt) }} 天</span
+            >
+            <span v-else class="ep-badge">已结束</span>
+          </li>
+        </ol>
+      </article>
+      <article class="ep-card">
+        <div class="ep-kicker">STUDY PRIORITY</div>
+        <h2>复习安排</h2>
+        <p class="ep-muted">
+          {{
+            examDays === null
+              ? "设置考试日期后可使用考前提醒。"
+              : "最近考试还有 " +
+                examDays +
+                " 天。计划会考虑课程优先级和可用时间。"
+          }}
+        </p>
+        <div class="ep-actions">
+          <RouterLink class="ep-button" to="/plan">打开复习日历</RouterLink
+          ><RouterLink class="ep-button" to="/availability"
+            >配置可用时间</RouterLink
+          >
+        </div>
+      </article>
+    </div>
+    <dialog
+      ref="createDialog"
+      class="ep-dialog"
+      aria-labelledby="course-create-title"
+      @close="actionError = ''"
+      @click.self="createDialog?.close()"
+    >
+      <form id="create-course" class="ep-fields" @submit.prevent="add">
+        <h2 id="course-create-title">
+          {{ mockEnabled ? "添加演示课程" : "创建课程" }}
+        </h2>
+        <p v-if="actionError" class="ep-error" role="alert">
+          {{ actionError }}
+        </p>
+        <label>课程名称<input v-model="name" maxlength="120" required /></label>
         <label v-if="!mockEnabled"
           >课程说明（可选）<textarea
             v-model="description"
@@ -316,10 +464,97 @@ async function executeDelete() {
             max="5"
             required
         /></label>
-        <button type="submit" class="primary" :disabled="busy || !name.trim()">
-          {{ busy ? "正在提交…" : "添加课程" }}
-        </button>
+        <div class="ep-actions">
+          <button type="button" :disabled="busy" @click="createDialog?.close()">
+            取消</button
+          ><button
+            type="submit"
+            class="primary"
+            :disabled="busy || !name.trim()"
+          >
+            {{ busy ? "正在提交…" : "添加课程" }}
+          </button>
+        </div>
       </form>
-    </div>
+    </dialog>
   </section>
 </template>
+
+<style scoped>
+.course-card {
+  border-top: 3px solid var(--soft-line);
+}
+.course-card[data-current="true"] {
+  border-top-color: var(--accent);
+}
+.course-card h2 {
+  font-size: 19px;
+  margin-top: 10px;
+}
+.course-exam {
+  padding-block: 8px;
+  border-block: 1px solid var(--line);
+  color: var(--muted);
+}
+#create-course {
+  padding: 20px;
+}
+.course-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+}
+.course-bottom {
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+}
+.course-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 13px 0;
+}
+.course-metrics > div {
+  border-radius: 7px;
+  padding: 8px 10px;
+  background: var(--surface-alt);
+}
+.course-metrics small,
+.course-exam small,
+.course-time-row small {
+  display: block;
+  color: var(--muted);
+}
+.course-actions {
+  margin-top: 12px;
+}
+.course-time-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding-block: 7px;
+  border-bottom: 1px solid var(--line);
+}
+.course-grid .course-new {
+  min-height: 206px;
+  width: 100%;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 5px;
+  border-style: dashed;
+}
+.course-new small {
+  color: var(--muted);
+}
+@media (max-width: 1150px) {
+  .course-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 730px) {
+  .course-grid,
+  .course-bottom {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

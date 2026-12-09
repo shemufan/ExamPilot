@@ -1,8 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import FullCalendar from "@fullcalendar/vue3";
 import dayGrid from "@fullcalendar/daygrid";
-import type { CalendarOptions } from "@fullcalendar/core";
+import type { CalendarOptions, DatesSetArg } from "@fullcalendar/core";
+import {
+  Calendar,
+  Check,
+  Refresh,
+  Timer,
+  Warning,
+} from "@element-plus/icons-vue";
 import zhCn from "@fullcalendar/core/locales/zh-cn";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
@@ -36,7 +44,9 @@ import {
 } from "./demo";
 
 type Schema = components["schemas"];
-const { courses, refresh: loadCourses } = useCourses();
+const { courses, select, refresh: loadCourses } = useCourses();
+const router = useRouter();
+const expandedTasks = ref(false);
 const remote = ref<Schema["PlanVersion"] | null>(null);
 const remoteDraft = ref<Schema["PlanDraft"] | null>(null);
 const remoteVersions = ref<Schema["PlanVersionSummary"][]>([]);
@@ -86,16 +96,108 @@ const visible = computed(() => {
   return confirmedTasks.value;
 });
 
+const hasDraft = computed(() =>
+  mockEnabled ? !!draft.value : !!remoteDraft.value,
+);
+const canPublish = computed(
+  () =>
+    !busy.value &&
+    (mockEnabled
+      ? !!draft.value && !issues.value.length
+      : !!remoteDraft.value?.canConfirm && !remoteDraft.value.stale),
+);
+const calendarRange = ref<{ start: number; end: number } | null>(null);
+function generate() {
+  if (mockEnabled) createDraft();
+  else void startRemoteDraft(remote.value ? "replan" : "initial");
+}
+function publish() {
+  if (!canPublish.value) return;
+  if (mockEnabled) confirm();
+  else void handleConfirmRemoteDraft();
+}
+async function openCalendarTask(key: string) {
+  const task = visible.value.find((item) => item.key === key);
+  if (!task) return;
+  const isDiagnostic = mockEnabled
+    ? task.key.startsWith("diagnostic-")
+    : (showDraft.value && remoteDraft.value
+        ? remoteDraft.value.tasks
+        : (viewingHistory.value ?? remote.value)?.tasks
+      )?.find((item) => item.taskKey === key)?.kind === "optional_diagnostic";
+  if (isDiagnostic) {
+    select(task.courseId);
+    void router.push("/assessment");
+    return;
+  }
+  expandedTasks.value = true;
+  await nextTick();
+  const row = document.getElementById("plan-task-" + key);
+  row?.scrollIntoView({ block: "nearest" });
+  row?.focus({ preventScroll: true });
+}
+const weekSummary = computed(() => {
+  const range = calendarRange.value;
+  const tasks = range
+    ? visible.value.filter(
+        (task) =>
+          Date.parse(task.start) >= range.start &&
+          Date.parse(task.start) < range.end,
+      )
+    : [];
+  const required = tasks.filter((task) => task.required);
+  const finished = required.filter((task) => task.done).length;
+  return {
+    count: tasks.length,
+    required: required.length,
+    finished,
+    percent: required.length
+      ? Math.round((finished / required.length) * 100)
+      : null,
+    minutes: Math.round(
+      tasks.reduce(
+        (total, task) =>
+          total + (Date.parse(task.end) - Date.parse(task.start)) / 60000,
+        0,
+      ),
+    ),
+  };
+});
+function updateCalendarRange({ start, end }: DatesSetArg) {
+  calendarRange.value = { start: start.valueOf(), end: end.valueOf() };
+}
 const calendar = computed<CalendarOptions>(() => ({
   plugins: [dayGrid],
   initialView: "dayGridWeek",
   locale: zhCn,
+  firstDay: 0,
   height: "auto",
+  datesSet: updateCalendarRange,
+  headerToolbar: { left: "prev,title,next", center: "", right: "today" },
+  eventTimeFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
   events: visible.value.map((item) => ({
     id: item.key,
     title: item.title,
     start: item.start,
     end: item.end,
+    classNames: [
+      item.done
+        ? "task-done"
+        : item.required
+          ? "task-required"
+          : "task-optional",
+      courses.value.findIndex((course) => course.id === item.courseId) % 2 === 1
+        ? "task-secondary"
+        : "task-main",
+    ],
+    extendedProps: {
+      course:
+        courses.value.find((course) => course.id === item.courseId)?.name ?? "",
+      minutes: Math.round(
+        (Date.parse(item.end) - Date.parse(item.start)) / 60000,
+      ),
+      done: item.done,
+    },
   })),
 }));
 
@@ -208,6 +310,10 @@ async function startRemoteDraft(mode: "initial" | "replan" | "manual") {
   }
 }
 
+const shanghaiDateFormat = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Asia/Shanghai",
+});
+
 async function adjustRemoteFirstTask(event: Event) {
   if (!remoteDraft.value || busy.value) return;
   const task = remoteDraft.value.tasks.find(
@@ -218,7 +324,11 @@ async function adjustRemoteFirstTask(event: Event) {
   busy.value = true;
   error.value = "";
   try {
-    const fixedStartAt = `${task.startAt.slice(0, 10)}T${time}:00+08:00`;
+    const startDate = Number.isNaN(Date.parse(task.startAt))
+      ? task.startAt.slice(0, 10)
+      : shanghaiDateFormat.format(new Date(task.startAt));
+    const normalizedTime = time.length === 5 ? `${time}:00` : time;
+    const fixedStartAt = `${startDate}T${normalizedTime}+08:00`;
     remoteDraft.value = await patchPlanDraft(
       remoteDraft.value.draftId,
       remoteDraft.value.revision,
@@ -342,18 +452,53 @@ const executionStateLabels = {
   needs_adjustment: "需调整",
   unavailable: "不可用",
 };
+const taskStatusLabels: Record<Schema["TaskStatus"], string> = {
+  not_started: "未开始",
+  in_progress: "进行中",
+  completed: "已完成",
+};
+const versionStatusLabels: Record<Schema["PlanVersionStatus"], string> = {
+  active: "生效中",
+  superseded: "已替代",
+};
+const draftModeLabels: Record<Schema["PlanMode"], string> = {
+  initial: "初次规划",
+  replan: "重规划",
+  manual_adjustment: "手动改期",
+};
+const feasibilityLabels: Record<Schema["Feasibility"], string> = {
+  feasible: "可行",
+  not_found: "未找到可行解",
+  proven_insufficient: "可用时间不足",
+};
 </script>
 
 <template>
   <section aria-labelledby="plan-title">
-    <h1 id="plan-title">复习计划与日历</h1>
-    <p class="intro">
-      {{
-        mockEnabled
-          ? "本地计划需显式确认。草案有冲突时继续显示已应用任务。"
-          : "当前计划以服务端返回的版本为准；草案须显式确认后发布，冲突或失败保留原计划。"
-      }}
-    </p>
+    <header class="ep-page-head">
+      <div>
+        <div class="eyebrow">STUDY PLAN</div>
+        <h1 id="plan-title">复习计划与日历</h1>
+        <p class="intro">按课程和可用时间安排复习，按需诊断不计入必做任务。</p>
+      </div>
+      <div class="ep-actions">
+        <button type="button" :disabled="busy || loading" @click="generate">
+          <Refresh class="ep-icon" aria-hidden="true" />{{
+            mockEnabled || remote ? "重新规划" : "生成计划草案"
+          }}</button
+        ><button
+          v-if="hasDraft"
+          type="button"
+          class="primary"
+          :disabled="busy || (showDraft && !canPublish)"
+          @click="showDraft ? publish() : (showDraft = true)"
+        >
+          <Check class="ep-icon" aria-hidden="true" />{{
+            showDraft ? "批准并应用计划" : "查看待确认草案"
+          }}
+        </button>
+      </div>
+    </header>
     <p v-if="loading" role="status">正在查看当前计划…</p>
     <p v-if="pendingJobStatus" role="status">
       计划生成状态 · {{ pendingJobStatus }}
@@ -363,232 +508,556 @@ const executionStateLabels = {
       {{ error }} <button type="button" @click="refresh">重试</button>
     </p>
 
-    <article v-if="!mockEnabled" class="ep-card ep-fields">
-      <h2>正式计划与草案操作</h2>
-      <div class="ep-actions">
-        <button
-          v-if="!remote"
-          class="primary"
-          type="button"
-          :disabled="busy"
-          @click="startRemoteDraft('initial')"
-        >
-          生成初次计划草案
-        </button>
-        <template v-else>
-          <button
-            class="primary"
-            type="button"
-            :disabled="busy"
-            @click="startRemoteDraft('replan')"
+    <div
+      v-if="mockEnabled ? draft : remoteDraft"
+      class="ep-banner ep-card-head plan-pending"
+    >
+      <div class="ep-row">
+        <Warning class="ep-icon" aria-hidden="true" />
+        <div>
+          <strong>计划草案等待确认</strong><br /><small
+            >请检查任务和可用时间。确认前继续使用当前生效安排。</small
           >
-            生成重规划草案
-          </button>
-          <button
-            type="button"
-            :disabled="busy"
-            @click="startRemoteDraft('manual')"
-          >
-            手动改期草案
-          </button>
-        </template>
-        <button
-          v-if="remoteDraft"
-          type="button"
-          :aria-pressed="showDraft"
-          @click="showDraft = !showDraft"
-        >
-          {{ showDraft ? "查看当前计划" : "查看待确认草案" }}
-        </button>
-        <RouterLink to="/availability">配置可用时间</RouterLink>
-        <RouterLink to="/consents">模型授权</RouterLink>
-      </div>
-
-      <label v-if="remoteVersions.length">
-        查看计划版本
-        <select
-          class="ep-control"
-          :value="viewingHistory?.id ?? ''"
-          @change="inspectVersion(($event.target as HTMLSelectElement).value)"
-        >
-          <option value="">
-            当前生效版本{{ remote ? `（V${remote.versionNumber}）` : "" }}
-          </option>
-          <option v-for="ver in remoteVersions" :key="ver.id" :value="ver.id">
-            V{{ ver.versionNumber }} · {{ ver.status }} ·
-            {{ ver.confirmedAt.slice(0, 16) }}
-          </option>
-        </select>
-      </label>
-
-      <div v-if="remoteDraft" class="ep-card ep-fields">
-        <h3>
-          待确认草案 · {{ remoteDraft.mode }} · 可行性：{{
-            remoteDraft.feasibility
-          }}
-          <span v-if="remoteDraft.stale" class="ep-badge">已过期</span>
-        </h3>
-        <label>
-          调整第一项未完成必做任务开始时间
-          <input type="time" :disabled="busy" @change="adjustRemoteFirstTask" />
-        </label>
-        <div v-if="remoteDraft.conflicts.length" class="ep-error" role="alert">
-          <strong>排程冲突（不可发布）：</strong>
-          <ul class="ep-list">
-            <li v-for="(conflict, idx) in remoteDraft.conflicts" :key="idx">
-              {{ conflict.code }} · {{ conflict.date ?? "全局" }} · 任务：{{
-                conflict.taskKeys.join("、")
-              }}
-            </li>
-          </ul>
-        </div>
-        <div v-if="remoteDraft.unscheduledTasks.length">
-          <strong>未排入任务：</strong>
-          <ul class="ep-list">
-            <li
-              v-for="item in remoteDraft.unscheduledTasks"
-              :key="item.taskKey"
-            >
-              {{ item.title }}（{{ item.reasonCode }}：{{ item.reason }}）
-            </li>
-          </ul>
-        </div>
-        <div v-if="remoteDraft.diff.length">
-          <strong>与现行计划差异：</strong>
-          <ul class="ep-list">
-            <li v-for="diff in remoteDraft.diff" :key="diff.taskKey">
-              {{ diff.taskKey }} · {{ diff.change }} · {{ diff.reason }}
-            </li>
-          </ul>
-        </div>
-        <div class="ep-actions">
-          <button
-            class="primary"
-            type="button"
-            :disabled="busy || !remoteDraft.canConfirm || remoteDraft.stale"
-            @click="handleConfirmRemoteDraft"
-          >
-            确认并发布正式计划
-          </button>
-          <button
-            type="button"
-            :disabled="busy"
-            @click="handleRejectRemoteDraft"
-          >
-            放弃草案
-          </button>
         </div>
       </div>
-    </article>
-
-    <article v-if="mockEnabled" class="ep-card">
-      <h2>本地演示</h2>
-      <div class="ep-actions">
-        <button type="button" @click="createDraft">生成计划草案</button>
-        <button
-          v-if="draft"
-          type="button"
-          :aria-pressed="showDraft"
-          @click="showDraft = !showDraft"
-        >
-          {{ showDraft ? "查看当前计划" : "查看计划草案" }}
-        </button>
-        <span v-if="version">已应用版本 V{{ version }}</span>
-      </div>
-      <div v-if="draft" class="ep-fields">
-        <label
-          >每日可学习分钟数<input
-            v-model.number="dailyMinutes"
-            type="number"
-            min="15"
-            max="720"
-        /></label>
-        <label
-          >调整第一项未完成任务的开始时间<input
-            type="time"
-            @change="adjustFirst"
-        /></label>
-        <ul v-if="issues.length" class="ep-error" role="alert">
-          <li v-for="message in issues" :key="message">{{ message }}</li>
-        </ul>
-        <div class="ep-actions">
-          <button
-            class="primary"
-            type="button"
-            :disabled="issues.length > 0"
-            @click="confirm"
-          >
-            确认并应用草案
-          </button>
-          <button type="button" @click="reject">放弃草案</button>
-        </div>
-      </div>
-    </article>
-
-    <article class="ep-card">
-      <h2>
-        {{
-          showDraft && (mockEnabled ? draft : remoteDraft)
-            ? "待确认计划草案"
-            : viewingHistory
-              ? `历史计划 V${viewingHistory.versionNumber}`
-              : remote
-                ? `当前计划 V${remote.versionNumber}`
-                : "当前计划"
-        }}
-      </h2>
-      <p v-if="!visible.length && !loading">暂无任务。</p>
-      <FullCalendar :options="calendar" />
-      <ul
-        v-if="!mockEnabled && !showDraft && !viewingHistory && remote"
-        class="ep-list"
+      <a href="#plan-controls" class="ep-button" @click="showDraft = true"
+        >查看草案设置 →</a
       >
-        <li v-for="task in remote.tasks" :key="task.taskKey" class="ep-actions">
-          <span>
-            {{ task.title }} · {{ task.required ? "必做" : "可选" }} ·
-            {{ task.status }}（剩余 {{ task.remainingMinutes }} 分钟）
-          </span>
-          <span v-if="task.executionState !== 'valid'" class="ep-badge">
-            {{ executionStateLabels[task.executionState] }}
-          </span>
-          <template
-            v-if="
-              task.executionState === 'valid' && task.status !== 'completed'
+    </div>
+    <div class="plan-layout">
+      <article class="ep-card plan-calendar">
+        <h2 class="ep-row">
+          <Calendar class="ep-icon" aria-hidden="true" />
+          {{
+            showDraft && (mockEnabled ? draft : remoteDraft)
+              ? "待确认计划草案"
+              : viewingHistory
+                ? `历史计划 V${viewingHistory.versionNumber}`
+                : remote
+                  ? `当前计划 V${remote.versionNumber}`
+                  : "当前计划"
+          }}
+        </h2>
+        <div class="plan-calendar-shell">
+          <FullCalendar :options="calendar">
+            <template #eventContent="event">
+              <button
+                class="calendar-task-content"
+                type="button"
+                @click="openCalendarTask(event.event.id)"
+              >
+                <small
+                  >{{ event.timeText }} ·
+                  {{ event.event.extendedProps.minutes }} 分钟</small
+                ><strong>{{ event.event.title }}</strong
+                ><small
+                  >{{ event.event.extendedProps.course
+                  }}<span v-if="event.event.extendedProps.done">
+                    · 已完成</span
+                  ></small
+                >
+              </button>
+            </template>
+          </FullCalendar>
+        </div>
+        <p v-if="!visible.length && !loading" class="ep-empty">
+          暂无任务。生成并确认草案后，复习安排将显示在日历上。
+        </p>
+        <details
+          v-if="visible.length"
+          class="plan-task-details"
+          :open="expandedTasks"
+          @toggle="expandedTasks = ($event.target as HTMLDetailsElement).open"
+        >
+          <summary>任务详情与完成记录 · {{ visible.length }} 项</summary>
+          <ul
+            v-if="!mockEnabled && !showDraft && !viewingHistory && remote"
+            class="ep-list"
+          >
+            <li
+              v-for="task in remote.tasks"
+              :key="task.taskKey"
+              :id="'plan-task-' + task.taskKey"
+              tabindex="-1"
+              class="ep-actions ep-row-card"
+            >
+              <span>
+                {{ task.title }} · {{ task.required ? "必做" : "可选" }} ·
+                {{ taskStatusLabels[task.status] ?? task.status }}（剩余
+                {{ task.remainingMinutes }} 分钟）
+              </span>
+              <span v-if="task.executionState !== 'valid'" class="ep-badge">
+                {{ executionStateLabels[task.executionState] }}
+              </span>
+              <template
+                v-if="
+                  task.executionState === 'valid' && task.status !== 'completed'
+                "
+              >
+                <button
+                  v-if="task.status === 'not_started'"
+                  type="button"
+                  :disabled="busy"
+                  @click="handleRemoteTaskProgress(task, 'in_progress')"
+                >
+                  标为进行中
+                </button>
+                <button
+                  type="button"
+                  :disabled="busy"
+                  @click="handleRemoteTaskProgress(task, 'completed')"
+                >
+                  标为已完成
+                </button>
+              </template>
+            </li>
+          </ul>
+          <ul v-else class="ep-list">
+            <li
+              v-for="item in visible"
+              :key="item.key"
+              :id="'plan-task-' + item.key"
+              tabindex="-1"
+              class="ep-row-card"
+            >
+              {{ item.title }} · {{ item.required ? "必做" : "可选" }}
+              <label
+                v-if="mockEnabled && (!showDraft || !draft) && item.required"
+                ><input v-model="item.done" type="checkbox" /> 标为完成</label
+              >
+              <span v-else-if="item.done"> · 已完成</span>
+              <span
+                v-if="item.executionState && item.executionState !== 'valid'"
+                class="ep-badge"
+              >
+                {{ executionStateLabels[item.executionState] }}
+              </span>
+            </li>
+          </ul>
+        </details>
+      </article>
+      <div class="plan-sidebar">
+        <article class="ep-card plan-week">
+          <header class="ep-card-head">
+            <h2 class="ep-row">
+              <Timer class="ep-icon" aria-hidden="true" />本周负荷
+            </h2>
+          </header>
+          <div
+            class="plan-ring"
+            :style="{ '--completion': (weekSummary.percent ?? 0) + '%' }"
+            role="img"
+            :aria-label="
+              '本周计划 ' +
+              weekSummary.minutes +
+              ' 分钟，必做完成率 ' +
+              (weekSummary.percent ?? 0) +
+              '%'
             "
           >
+            <div>
+              <strong>{{ (weekSummary.minutes / 60).toFixed(1) }}h</strong
+              ><span>计划时长</span>
+            </div>
+          </div>
+          <dl>
+            <dt>日期范围</dt>
+            <dd>当前日历周</dd>
+            <dt>排定任务</dt>
+            <dd>{{ weekSummary.count }} 项</dd>
+            <dt>必做任务完成</dt>
+            <dd>{{ weekSummary.finished }} / {{ weekSummary.required }}</dd>
+          </dl>
+        </article>
+        <article
+          v-if="!mockEnabled"
+          id="plan-controls"
+          class="ep-card ep-fields"
+        >
+          <header class="ep-card-head">
+            <h2>计划版本</h2>
+            <span class="ep-badge">{{
+              remote ? "生效中 V" + remote.versionNumber : "待发布"
+            }}</span>
+          </header>
+          <div class="ep-actions">
             <button
-              v-if="task.status === 'not_started'"
+              v-if="!remote"
+              class="primary"
               type="button"
               :disabled="busy"
-              @click="handleRemoteTaskProgress(task, 'in_progress')"
+              @click="startRemoteDraft('initial')"
             >
-              标为进行中
+              生成初次计划草案
             </button>
+            <template v-else>
+              <button
+                class="primary"
+                type="button"
+                :disabled="busy"
+                @click="startRemoteDraft('replan')"
+              >
+                生成重规划草案
+              </button>
+              <button
+                type="button"
+                :disabled="busy"
+                @click="startRemoteDraft('manual')"
+              >
+                手动改期草案
+              </button>
+            </template>
             <button
+              v-if="remoteDraft"
               type="button"
-              :disabled="busy"
-              @click="handleRemoteTaskProgress(task, 'completed')"
+              :aria-pressed="showDraft"
+              @click="showDraft = !showDraft"
             >
-              标为已完成
+              {{ showDraft ? "查看当前计划" : "查看待确认草案" }}
             </button>
-          </template>
-        </li>
-      </ul>
-      <ul v-else class="ep-list">
-        <li v-for="item in visible" :key="item.key">
-          {{ item.title }} · {{ item.required ? "必做" : "可选" }}
-          <label v-if="mockEnabled && (!showDraft || !draft) && item.required"
-            ><input v-model="item.done" type="checkbox" /> 标为完成</label
-          >
-          <span v-else-if="item.done"> · 已完成</span>
-          <span
-            v-if="item.executionState && item.executionState !== 'valid'"
-            class="ep-badge"
-          >
-            {{ executionStateLabels[item.executionState] }}
-          </span>
-        </li>
-      </ul>
-    </article>
+            <RouterLink to="/availability">配置可用时间</RouterLink>
+            <RouterLink to="/consents">模型授权</RouterLink>
+          </div>
+
+          <label v-if="remoteVersions.length">
+            查看计划版本
+            <select
+              class="ep-control"
+              :value="viewingHistory?.id ?? ''"
+              @change="
+                inspectVersion(($event.target as HTMLSelectElement).value)
+              "
+            >
+              <option value="">
+                当前生效版本{{ remote ? `（V${remote.versionNumber}）` : "" }}
+              </option>
+              <option
+                v-for="ver in remoteVersions"
+                :key="ver.id"
+                :value="ver.id"
+              >
+                V{{ ver.versionNumber }} ·
+                {{ versionStatusLabels[ver.status] ?? ver.status }} ·
+                {{ ver.confirmedAt.slice(0, 16) }}
+              </option>
+            </select>
+          </label>
+
+          <div v-if="remoteDraft" class="ep-card ep-fields">
+            <h3>
+              待确认草案 ·
+              {{ draftModeLabels[remoteDraft.mode] ?? remoteDraft.mode }} ·
+              可行性：{{
+                feasibilityLabels[remoteDraft.feasibility] ??
+                remoteDraft.feasibility
+              }}
+              <span v-if="remoteDraft.stale" class="ep-badge">已过期</span>
+            </h3>
+            <label>
+              调整第一项未完成必做任务开始时间
+              <input
+                type="time"
+                :disabled="busy"
+                @change="adjustRemoteFirstTask"
+              />
+            </label>
+            <div
+              v-if="remoteDraft.conflicts.length"
+              class="ep-error"
+              role="alert"
+            >
+              <strong>排程冲突（不可发布）：</strong>
+              <ul class="ep-list">
+                <li v-for="(conflict, idx) in remoteDraft.conflicts" :key="idx">
+                  {{ conflict.code }} · {{ conflict.date ?? "全局" }} · 任务：{{
+                    conflict.taskKeys.join("、")
+                  }}
+                </li>
+              </ul>
+            </div>
+            <div v-if="remoteDraft.unscheduledTasks.length">
+              <strong>未排入任务：</strong>
+              <ul class="ep-list">
+                <li
+                  v-for="item in remoteDraft.unscheduledTasks"
+                  :key="item.taskKey"
+                >
+                  {{ item.title }}（{{ item.reasonCode }}：{{ item.reason }}）
+                </li>
+              </ul>
+            </div>
+            <div v-if="remoteDraft.diff.length">
+              <strong>与现行计划差异：</strong>
+              <ul class="ep-list">
+                <li v-for="diff in remoteDraft.diff" :key="diff.taskKey">
+                  {{ diff.taskKey }} · {{ diff.change }} · {{ diff.reason }}
+                </li>
+              </ul>
+            </div>
+            <div class="ep-actions">
+              <button
+                class="primary"
+                type="button"
+                :disabled="busy || !remoteDraft.canConfirm || remoteDraft.stale"
+                @click="handleConfirmRemoteDraft"
+              >
+                确认并发布正式计划
+              </button>
+              <button
+                type="button"
+                :disabled="busy"
+                @click="handleRejectRemoteDraft"
+              >
+                放弃草案
+              </button>
+            </div>
+          </div>
+        </article>
+
+        <article v-if="mockEnabled" id="plan-controls" class="ep-card">
+          <header class="ep-card-head">
+            <h2>计划版本</h2>
+            <span class="ep-badge">{{
+              version ? "已应用 V" + version : "待确认"
+            }}</span>
+          </header>
+          <div class="ep-actions">
+            <button
+              v-if="draft"
+              type="button"
+              :aria-pressed="showDraft"
+              @click="showDraft = !showDraft"
+            >
+              {{ showDraft ? "查看当前计划" : "查看计划草案" }}
+            </button>
+            <span v-if="version">已应用版本 V{{ version }}</span>
+          </div>
+          <div v-if="draft" class="ep-fields">
+            <label
+              >每日可学习分钟数<input
+                v-model.number="dailyMinutes"
+                type="number"
+                min="15"
+                max="720"
+            /></label>
+            <label
+              >调整第一项未完成任务的开始时间<input
+                type="time"
+                @change="adjustFirst"
+            /></label>
+            <ul v-if="issues.length" class="ep-error" role="alert">
+              <li v-for="message in issues" :key="message">{{ message }}</li>
+            </ul>
+            <div class="ep-actions">
+              <button
+                class="primary"
+                type="button"
+                :disabled="issues.length > 0"
+                @click="confirm"
+              >
+                确认并应用草案
+              </button>
+              <button type="button" @click="reject">放弃草案</button>
+            </div>
+          </div>
+        </article>
+      </div>
+    </div>
   </section>
 </template>
+
+<style scoped>
+.plan-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2.8fr) minmax(245px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.plan-layout > *,
+.plan-sidebar {
+  min-width: 0;
+}
+.plan-sidebar .ep-actions {
+  align-items: stretch;
+}
+.plan-sidebar .ep-actions button {
+  justify-content: flex-start;
+}
+.plan-sidebar .ep-card {
+  margin-top: 0;
+}
+.plan-sidebar {
+  display: grid;
+  gap: 12px;
+}
+#plan-controls {
+  scroll-margin-top: 80px;
+}
+.plan-pending {
+  border-color: color-mix(in srgb, var(--warning) 28%, var(--line));
+  border-inline-start-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 8%, var(--surface));
+  color: var(--ink);
+  margin-bottom: 12px;
+}
+.plan-calendar-shell {
+  overflow-x: auto;
+  margin-top: 12px;
+}
+.plan-calendar-shell :deep(.fc) {
+  min-width: 470px;
+  --fc-border-color: var(--line);
+  --fc-today-bg-color: var(--soft);
+  --fc-page-bg-color: var(--surface);
+  --fc-neutral-bg-color: var(--surface-alt);
+}
+.plan-calendar-shell :deep(.fc-toolbar) {
+  margin-bottom: 12px;
+}
+.plan-calendar-shell :deep(.fc-toolbar-chunk) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.plan-calendar-shell :deep(.fc-toolbar-title) {
+  font-size: 16px;
+}
+.plan-calendar-shell :deep(.fc-col-header-cell) {
+  background: var(--surface-alt);
+  padding: 4px 0;
+}
+.plan-calendar-shell :deep(.fc-col-header-cell-cushion) {
+  color: var(--muted);
+}
+.plan-calendar-shell :deep(.fc-daygrid-day) {
+  height: 365px;
+}
+.plan-calendar-shell :deep(.fc-daygrid-event) {
+  background: var(--soft);
+  color: var(--accent);
+  border: 1px solid var(--soft-line);
+  border-radius: 6px;
+  padding: 4px;
+}
+.plan-calendar-shell :deep(.fc-daygrid-event.task-secondary) {
+  background: color-mix(in srgb, #66889a 13%, var(--surface));
+  color: var(--ink);
+  border-inline-start-color: #66889a;
+}
+.plan-calendar-shell :deep(.fc-daygrid-event.task-main) {
+  border-inline-start-color: #5f7ae7;
+}
+.plan-calendar-shell :deep(.fc-daygrid-event) {
+  border-inline-start-width: 3px;
+  padding: 0;
+}
+.plan-calendar-shell :deep(.calendar-task-content) {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  width: 100%;
+  min-height: 61px;
+  padding: 6px;
+  border: 0;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  white-space: normal;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.calendar-task-content small {
+  font-size: 10px;
+  font-weight: 500;
+}
+.plan-task-details {
+  margin-top: 14px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+.plan-task-details summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.plan-calendar-shell :deep(.fc-daygrid-event.task-optional) {
+  background: color-mix(in srgb, var(--warning) 10%, var(--surface));
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 24%, var(--line));
+}
+.plan-calendar-shell :deep(.fc-daygrid-event.task-done) {
+  background: color-mix(in srgb, var(--positive) 10%, var(--surface));
+  color: var(--positive);
+  border-inline-start-color: var(--positive);
+}
+.plan-calendar-shell :deep(.fc-event-title) {
+  white-space: normal;
+}
+.plan-calendar-shell :deep(.fc-daygrid-event-dot) {
+  display: none;
+}
+.plan-calendar-shell :deep(.fc-daygrid-dot-event .fc-event-title) {
+  flex-basis: 100%;
+}
+.plan-calendar-shell :deep(.fc-daygrid-dot-event) {
+  flex-wrap: wrap;
+}
+.plan-calendar-shell :deep(.fc-button) {
+  background: var(--surface-alt);
+  color: var(--ink);
+  border-color: var(--line);
+}
+.plan-calendar-shell :deep(.fc-button:hover:not(:disabled)) {
+  background: var(--soft);
+  color: var(--accent);
+  border-color: var(--soft-line);
+}
+.plan-week {
+  display: grid;
+  gap: 6px;
+}
+.plan-ring {
+  width: 126px;
+  height: 126px;
+  margin: 9px auto 6px;
+  padding: 7px;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--accent-fill) var(--completion),
+    var(--line) 0
+  );
+}
+.plan-ring > div {
+  height: 100%;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.plan-ring strong {
+  font-size: 22px;
+  line-height: 1.15;
+}
+.plan-ring span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.plan-week dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  margin-block: 2px;
+}
+.plan-week dt {
+  color: var(--muted);
+}
+.plan-week dd {
+  margin: 0;
+  font-weight: 700;
+}
+@media (max-width: 1040px) {
+  .plan-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

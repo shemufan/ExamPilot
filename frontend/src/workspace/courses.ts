@@ -13,6 +13,12 @@ const selectedId = browserState(
   "",
   mockEnabled ? "localStorage" : undefined,
 );
+function demoExam(days: number) {
+  const date = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Asia/Shanghai",
+  }).format(new Date(Date.now() + days * 86400000));
+  return date + "T09:00:00+08:00";
+}
 const courses = browserState<Course[]>(
   "ep-demo-courses",
   mockEnabled
@@ -21,7 +27,7 @@ const courses = browserState<Course[]>(
           id: "os",
           name: "操作系统",
           description: "进程同步、信号量和死锁",
-          examAt: null,
+          examAt: demoExam(12),
           priority: 5,
           revision: 1,
           diagnosticDecision: "undecided",
@@ -30,7 +36,7 @@ const courses = browserState<Course[]>(
           id: "cn",
           name: "计算机网络",
           description: "可靠传输、滑动窗口和拥塞控制",
-          examAt: null,
+          examAt: demoExam(17),
           priority: 4,
           revision: 1,
           diagnosticDecision: "undecided",

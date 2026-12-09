@@ -1,13 +1,15 @@
 <script setup lang="ts">
+import { Aim, CircleCheck, Document, Timer } from "@element-plus/icons-vue";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import QuestionMap from "../../components/QuestionMap.vue";
 import { apiClient, mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
 import { useCourses } from "../../workspace/courses";
 import { activeMode } from "../../workspace/preferences";
 import { browserState } from "../../workspace/storage";
 import type { components } from "../../types/api.generated";
-import { getJob } from "../materials/data";
+import { getJob, listKnowledge } from "../materials/data";
 import {
   generateAssessment,
   getAssessment,
@@ -21,7 +23,7 @@ import {
 import { chooseDemo, demoAttempts, questionsByCourse, scoreDemo } from "./demo";
 
 type Schema = components["schemas"];
-const { selected, refresh, error: courseError } = useCourses();
+const { courses, selected, select, refresh, error: courseError } = useCourses();
 const router = useRouter();
 const status = ref<"intro" | "answering" | "result">("intro");
 const answers = ref<Record<string, number>>({});
@@ -39,10 +41,26 @@ const remoteAssessment = ref<Schema["Assessment"] | null>(null);
 const remoteAnswers = ref<Record<string, Schema["OptionId"]>>({});
 const remoteResult = ref<Schema["AssessmentResult"] | null>(null);
 const remoteMastery = ref<Schema["Mastery"][]>([]);
+const knowledgeTitles = ref<Record<string, string>>({});
+const modeDescription = computed(
+  () =>
+    ({
+      focus: "先检查当前理解，再决定接下来复习哪些内容。",
+      fragment: "用短测验检查几个重点，也可以直接开始阅读。",
+      sprint: "临考前按需复测，集中复习测量结果中暴露的问题。",
+    })[activeMode.value],
+);
 const selfScores = ref<Record<string, string>>({});
 const feedbackReasons = ref<Record<string, string>>({});
 const generateKind = ref<Schema["AssessmentKind"]>("diagnostic");
 const generateCount = ref(5);
+watch(
+  activeMode,
+  (mode) => {
+    generateCount.value = mode === "fragment" ? 2 : 5;
+  },
+  { immediate: true },
+);
 const pendingJobId = ref("");
 const pendingJobStatus = ref("");
 const remoteBusy = ref(false);
@@ -79,11 +97,13 @@ function formatError(cause: unknown, fallback: string) {
 
 onMounted(refresh);
 watch(
-  attemptKey,
+  () => (mockEnabled ? attemptKey.value : selected.value?.id),
   (key) => {
-    const saved = attempts.value[key];
+    const saved = key && mockEnabled ? attempts.value[key] : undefined;
     status.value = saved?.status ?? "intro";
     answers.value = { ...saved?.answers };
+    pendingJobId.value = "";
+    remoteNotice.value = "";
     remoteResult.value = null;
     remoteAssessment.value = null;
     remoteAnswers.value = {};
@@ -113,16 +133,21 @@ watch(
     remoteError.value = "";
     remoteList.value = [];
     remoteMastery.value = [];
+    knowledgeTitles.value = {};
     try {
-      const [data, masteryItems] = await Promise.all([
+      const [data, masteryItems, points] = await Promise.all([
         apiClient.get<Schema["AssessmentList"]>(
           "/courses/" + encodeURIComponent(id) + "/assessments",
         ),
         listMastery(id).catch(() => []),
+        listKnowledge(id).catch(() => []),
       ]);
       if (!active) return;
       remoteList.value = data.items;
       remoteMastery.value = masteryItems;
+      knowledgeTitles.value = Object.fromEntries(
+        points.map((point) => [point.id, point.title]),
+      );
       const nextScores: Record<string, string> = {};
       for (const item of masteryItems) {
         nextScores[item.knowledgePointId] =
@@ -333,6 +358,16 @@ const assessmentKinds: Record<Schema["AssessmentKind"], string> = {
   diagnostic: "诊断测评",
   retest: "复测",
 };
+const assessmentStatuses: Record<Schema["AssessmentStatus"], string> = {
+  ready: "待作答",
+  submitted: "已提交",
+  deleted: "已删除",
+};
+const planningBasisLabels: Record<Schema["PlanningBasis"], string> = {
+  measurement: "测评测量",
+  self_assessment: "学习者自评",
+  unknown: "未测量",
+};
 const decisionLabels: Record<Schema["DiagnosticDecision"], string> = {
   undecided: "尚未选择",
   deferred: "已暂缓",
@@ -361,6 +396,9 @@ function submit() {
   demoAttempts[selected.value.id] = {
     decision: "completed",
     measuredScore: result.value.score,
+    missedQuestionIds: questions.value
+      .filter((question) => answers.value[question.id] !== question.answer)
+      .map((question) => question.id),
   };
   status.value = "result";
 }
@@ -368,10 +406,47 @@ function submit() {
 
 <template>
   <section aria-labelledby="assessment-title">
-    <h1 id="assessment-title">诊断测评</h1>
-    <p class="intro">
-      {{ selected?.name ?? "暂无课程" }} · {{ title }}。诊断可暂缓或跳过。
-    </p>
+    <header class="ep-page-head">
+      <div>
+        <div class="eyebrow">ASSESSMENT STUDIO</div>
+        <h1 id="assessment-title">
+          {{
+            remoteResult || (mockEnabled && status === "result")
+              ? "诊断结果"
+              : remoteAssessment || (mockEnabled && status === "answering")
+                ? selected?.name + " · " + title
+                : "诊断测评"
+          }}
+        </h1>
+        <p class="intro">{{ modeDescription }}</p>
+      </div>
+      <div class="ep-actions">
+        <button
+          v-if="!mockEnabled && remoteResult"
+          type="button"
+          @click="remoteResult = null"
+        >
+          返回测评中心
+        </button>
+        <label v-if="courses.length" class="ep-course-select"
+          >当前课程
+          <select
+            class="ep-control"
+            :value="selected?.id"
+            :disabled="remoteBusy"
+            @change="select(($event.target as HTMLSelectElement).value)"
+          >
+            <option
+              v-for="course in courses"
+              :key="course.id"
+              :value="course.id"
+            >
+              {{ course.name }}
+            </option>
+          </select>
+        </label>
+      </div>
+    </header>
     <p v-if="courseError" class="ep-error" role="alert">{{ courseError }}</p>
 
     <template v-if="!mockEnabled">
@@ -385,164 +460,259 @@ function submit() {
         <button type="button" @click="reload++">重试</button>
       </p>
 
-      <article v-if="selected" class="ep-card ep-fields">
-        <h2>
-          诊断参与选择 · 当前状态：{{
-            decisionLabels[selected.diagnosticDecision]
-          }}
-        </h2>
-        <div class="ep-actions">
-          <button
-            type="button"
-            :disabled="remoteBusy"
-            @click="saveRemoteDecision('deferred')"
-          >
-            先阅读资料（暂缓）
-          </button>
-          <button
-            type="button"
-            :disabled="remoteBusy"
-            @click="saveRemoteDecision('skipped')"
-          >
-            暂不参加（跳过）
-          </button>
-          <button
-            type="button"
-            :disabled="remoteBusy"
-            @click="saveRemoteDecision('undecided')"
-          >
-            重置选择
-          </button>
+      <article
+        v-if="selected && !remoteAssessment && !remoteResult"
+        class="ep-card assessment-entry"
+      >
+        <div class="assessment-cover" :data-mode="activeMode">
+          <Aim aria-hidden="true" /><span>ExamPilot · {{ title }}</span>
         </div>
-        <form class="ep-actions" @submit.prevent="handleGenerateAssessment">
-          <select v-model="generateKind" class="ep-control">
-            <option value="diagnostic">诊断测评</option>
-            <option value="retest">复测</option>
-          </select>
-          <input
-            v-model.number="generateCount"
-            type="number"
-            min="1"
-            max="20"
-            class="ep-control"
-            aria-label="题量"
-          />
-          <button class="primary" type="submit" :disabled="remoteBusy">
-            生成新测评
-          </button>
-          <RouterLink to="/consents">模型授权</RouterLink>
-        </form>
+        <div class="ep-fields">
+          <header class="ep-card-head">
+            <div class="ep-row">
+              <span class="ep-metric-icon"><Aim aria-hidden="true" /></span>
+              <h2>{{ title }}</h2>
+            </div>
+            <span class="ep-badge">{{
+              decisionLabels[selected.diagnosticDecision]
+            }}</span>
+          </header>
+          <p class="ep-muted">
+            诊断由你决定，暂缓或跳过后仍可阅读资料并安排计划。
+          </p>
+          <div class="ep-actions">
+            <button
+              type="button"
+              :disabled="remoteBusy"
+              @click="saveRemoteDecision('deferred')"
+            >
+              先阅读资料（暂缓）
+            </button>
+            <button
+              type="button"
+              :disabled="remoteBusy"
+              @click="saveRemoteDecision('skipped')"
+            >
+              暂不参加（跳过）
+            </button>
+            <button
+              type="button"
+              :disabled="remoteBusy"
+              @click="saveRemoteDecision('undecided')"
+            >
+              重置选择
+            </button>
+          </div>
+          <form class="ep-actions" @submit.prevent="handleGenerateAssessment">
+            <select
+              v-model="generateKind"
+              class="ep-control"
+              aria-label="测评类型"
+            >
+              <option value="diagnostic">诊断测评</option>
+              <option value="retest">复测</option>
+            </select>
+            <input
+              v-model.number="generateCount"
+              type="number"
+              min="1"
+              max="20"
+              class="ep-control"
+              aria-label="题量"
+            />
+            <button class="primary" type="submit" :disabled="remoteBusy">
+              生成新测评
+            </button>
+            <RouterLink to="/consents">模型授权</RouterLink>
+          </form>
+        </div>
       </article>
 
-      <form
-        v-if="remoteAssessment"
-        class="ep-card"
-        @submit.prevent="handleSubmitRemote"
-      >
-        <h2>
-          正在作答 · {{ assessmentKinds[remoteAssessment.kind] }}（{{
-            remoteAssessment.questionCount
-          }}
-          题）
-        </h2>
-        <fieldset
-          v-for="question in remoteAssessment.questions"
-          :key="question.id"
-          class="ep-fieldset"
-        >
-          <legend>{{ question.stem }}</legend>
-          <ul class="ep-list">
-            <li v-for="option in question.options" :key="option.id">
-              <label>
-                <input
-                  v-model="remoteAnswers[question.id]"
-                  type="radio"
-                  :name="question.id"
-                  :value="option.id"
+      <div v-if="remoteAssessment" class="quiz-layout">
+        <form class="ep-card quiz-panel" @submit.prevent="handleSubmitRemote">
+          <h2>
+            正在作答 · {{ assessmentKinds[remoteAssessment.kind] }}（{{
+              remoteAssessment.questionCount
+            }}
+            题）
+          </h2>
+          <fieldset
+            v-for="(question, index) in remoteAssessment.questions"
+            :id="'remote-question-' + question.id"
+            :key="question.id"
+            class="ep-fieldset"
+          >
+            <legend>{{ index + 1 }}. {{ question.stem }}</legend>
+            <ul class="ep-list">
+              <li v-for="option in question.options" :key="option.id">
+                <label>
+                  <input
+                    v-model="remoteAnswers[question.id]"
+                    type="radio"
+                    :name="question.id"
+                    :value="option.id"
+                  />
+                  {{ option.id }}. {{ option.text }}
+                </label>
+              </li>
+            </ul>
+          </fieldset>
+          <div class="ep-actions">
+            <button
+              class="primary"
+              type="submit"
+              :disabled="remoteBusy || !allRemoteAnswered"
+            >
+              提交答卷
+            </button>
+            <button type="button" @click="remoteAssessment = null">取消</button>
+          </div>
+        </form>
+        <QuestionMap
+          :questions="remoteAssessment.questions"
+          :answers="remoteAnswers"
+          prefix="remote-question-"
+        />
+      </div>
+
+      <template v-if="remoteResult">
+        <div class="result-layout">
+          <article class="ep-card result-score">
+            <div
+              class="score-ring"
+              :style="{ '--score': (remoteResult.score ?? 0) + '%' }"
+            >
+              <div>
+                <strong>{{ remoteResult.score ?? "—" }}</strong
+                ><span>测评得分</span>
+              </div>
+            </div>
+            <h2>测评已提交</h2>
+            <p>
+              {{ remoteResult.correctCount }} /
+              {{ remoteResult.validQuestionCount }} 道有效题答对
+            </p>
+            <RouterLink class="ep-button primary" to="/learning"
+              >开始复习</RouterLink
+            >
+          </article>
+          <article class="ep-card">
+            <div class="ep-kicker">MASTERY</div>
+            <h2>知识点测量结果</h2>
+            <p v-if="!remoteResult.masteryUpdates.length" class="ep-empty">
+              本次未产生新的知识点测量记录。
+            </p>
+            <ul v-else class="ep-list">
+              <li
+                v-for="item in remoteResult.masteryUpdates"
+                :key="item.knowledgePointId"
+                class="ep-row-card"
+              >
+                <div class="ep-card-head">
+                  <strong>{{
+                    knowledgeTitles[item.knowledgePointId] ??
+                    "知识点 " + item.knowledgePointId
+                  }}</strong
+                  ><span>{{ item.measuredScore ?? "待评估" }}</span>
+                </div>
+                <progress
+                  v-if="item.measuredScore !== null"
+                  class="ep-meter"
+                  aria-label="知识点测量分数"
+                  :value="item.measuredScore"
+                  max="100"
                 />
-                {{ option.id }}. {{ option.text }}
-              </label>
+              </li>
+            </ul>
+            <p class="ep-banner">
+              已记录本次测量，复习计划仍按当前有效版本执行。
+            </p>
+          </article>
+        </div>
+        <article class="ep-card ep-fields review-card">
+          <h2>
+            测评结果 · 得分 {{ remoteResult.score ?? "待评估" }}（{{
+              remoteResult.correctCount
+            }}
+            / {{ remoteResult.validQuestionCount }}）
+          </h2>
+          <p class="ep-hint">
+            本次交卷仅记录测量结果，不自动改写当前正式计划。
+          </p>
+          <ul class="ep-list">
+            <li
+              v-for="qr in remoteResult.questionResults"
+              :key="qr.questionId"
+              class="ep-row-card ep-fields"
+            >
+              <div>
+                已选 {{ qr.selectedOptionId }} · 正确 {{ qr.correctOptionId }} ·
+                <strong>{{
+                  qr.isCorrect === null
+                    ? "待复核/排除计分"
+                    : qr.isCorrect
+                      ? "正确"
+                      : "错误"
+                }}</strong>
+              </div>
+              <p>{{ qr.explanation }}</p>
+              <div v-for="source in qr.sources" :key="source.chunkId">
+                <RouterLink
+                  v-if="source.valid"
+                  :to="{
+                    path: '/learning',
+                    query: { material: source.materialId, page: source.page },
+                  }"
+                  >{{ source.fileName }} · P.{{ source.page }}</RouterLink
+                >
+                <span v-else>来源已失效 · P.{{ source.page }}</span>
+              </div>
+              <div v-if="qr.validity === 'valid'" class="ep-actions">
+                <input
+                  v-model="feedbackReasons[qr.questionId]"
+                  class="ep-control"
+                  placeholder="题目有歧义？填写原因反馈"
+                />
+                <button
+                  type="button"
+                  :disabled="
+                    remoteBusy || !feedbackReasons[qr.questionId]?.trim()
+                  "
+                  @click="handleQuestionFeedback(qr.questionId)"
+                >
+                  提交题目反馈
+                </button>
+              </div>
             </li>
           </ul>
-        </fieldset>
-        <div class="ep-actions">
-          <button
-            class="primary"
-            type="submit"
-            :disabled="remoteBusy || !allRemoteAnswered"
-          >
-            提交答卷
-          </button>
-          <button type="button" @click="remoteAssessment = null">取消</button>
-        </div>
-      </form>
+        </article>
+      </template>
 
-      <article v-if="remoteResult" class="ep-card ep-fields">
-        <h2>
-          测评结果 · 得分 {{ remoteResult.score ?? "待评估" }}（{{
-            remoteResult.correctCount
-          }}
-          / {{ remoteResult.validQuestionCount }}）
-        </h2>
-        <p class="ep-hint">本次交卷仅记录测量结果，不自动改写当前正式计划。</p>
-        <ul class="ep-list">
-          <li
-            v-for="qr in remoteResult.questionResults"
-            :key="qr.questionId"
-            class="ep-card ep-fields"
-          >
-            <div>
-              已选 {{ qr.selectedOptionId }} · 正确 {{ qr.correctOptionId }} ·
-              <strong>{{
-                qr.isCorrect === null
-                  ? "待复核/排除计分"
-                  : qr.isCorrect
-                    ? "正确"
-                    : "错误"
-              }}</strong>
-            </div>
-            <p>{{ qr.explanation }}</p>
-            <div v-for="source in qr.sources" :key="source.chunkId">
-              <RouterLink
-                v-if="source.valid"
-                :to="{
-                  path: '/learning',
-                  query: { material: source.materialId, page: source.page },
-                }"
-                >{{ source.fileName }} · P.{{ source.page }}</RouterLink
-              >
-              <span v-else>来源已失效 · P.{{ source.page }}</span>
-            </div>
-            <div v-if="qr.validity === 'valid'" class="ep-actions">
-              <input
-                v-model="feedbackReasons[qr.questionId]"
-                class="ep-control"
-                placeholder="题目有歧义？填写原因反馈"
-              />
-              <button
-                type="button"
-                :disabled="
-                  remoteBusy || !feedbackReasons[qr.questionId]?.trim()
-                "
-                @click="handleQuestionFeedback(qr.questionId)"
-              >
-                反馈问题题
-              </button>
-            </div>
-          </li>
-        </ul>
+      <article v-if="!selected && !courseError && !loading" class="ep-card">
+        <h2>先选择一门课程</h2>
+        <p class="ep-muted">题目和测量记录按课程保留。</p>
+        <RouterLink class="ep-button primary" to="/courses"
+          >前往课程与考试</RouterLink
+        >
       </article>
-
-      <div class="ep-grid">
+      <div
+        v-if="selected && !remoteAssessment"
+        class="ep-grid assessment-history"
+      >
         <article class="ep-card">
           <h2>测评历史</h2>
           <p v-if="!remoteList.length && !remoteError && !loading">
             暂无可查看测评。
           </p>
           <ul class="ep-list">
-            <li v-for="item in remoteList" :key="item.id">
+            <li
+              v-for="item in remoteList"
+              :key="item.id"
+              class="ep-row-card ep-card-head"
+            >
               {{ assessmentKinds[item.kind] ?? item.kind }} ·
-              {{ item.questionCount }} 题 · {{ item.status }}
+              {{ item.questionCount }} 题 ·
+              {{ assessmentStatuses[item.status] ?? item.status }}
               <button
                 v-if="item.status === 'ready'"
                 type="button"
@@ -562,20 +732,24 @@ function submit() {
         </article>
 
         <article class="ep-card">
-          <h2>知识点掌握与自评（CR-04）</h2>
+          <h2>知识点掌握与自评</h2>
           <p v-if="!remoteMastery.length && !loading">暂无掌握记录。</p>
           <ul class="ep-list">
             <li
               v-for="item in remoteMastery"
               :key="item.knowledgePointId"
-              class="ep-card ep-fields"
+              class="ep-row-card ep-fields"
             >
               <div>
-                知识点 {{ item.knowledgePointId }} · 测验均分：{{
-                  item.measuredScore ?? "未测量"
+                <strong>{{
+                  knowledgeTitles[item.knowledgePointId] ??
+                  "知识点 " + item.knowledgePointId
+                }}</strong>
+                · 测验均分：{{ item.measuredScore ?? "未测量" }} · 当前自评：{{
+                  item.selfAssessment ?? "未自评"
                 }}
-                · 当前自评：{{ item.selfAssessment ?? "未自评" }} · 规划依据：{{
-                  item.planningBasis
+                · 规划依据：{{
+                  planningBasisLabels[item.planningBasis] ?? item.planningBasis
                 }}
               </div>
               <div class="ep-actions">
@@ -609,90 +783,327 @@ function submit() {
       </div>
     </template>
 
-    <article
+    <div
       v-else-if="selected && questions.length && status === 'intro'"
-      class="ep-card"
+      class="assessment-intro-grid"
     >
-      <h2>{{ title }}</h2>
-      <p>
-        {{ questions.length }} 道演示题 · 约
-        {{ questions.length === 2 ? 3 : 5 }} 分钟
-      </p>
-      <p v-if="demoAttempts[selected.id]?.decision === 'deferred'">
-        已暂缓诊断，可先阅读资料，随时回来参加。
-      </p>
-      <p v-else-if="demoAttempts[selected.id]?.decision === 'skipped'">
-        本次已跳过，仍可再次参加。
-      </p>
-      <div class="ep-actions">
-        <button type="button" @click="decide('deferred')">先阅读资料</button>
-        <button type="button" @click="decide('skipped')">暂不参加</button>
-        <button class="primary" type="button" @click="decide('participating')">
-          参加{{ title }}
-        </button>
+      <article class="ep-card assessment-entry">
+        <div class="assessment-cover" :data-mode="activeMode">
+          <Aim aria-hidden="true" /><span>ExamPilot · {{ title }}</span>
+        </div>
+        <div class="assessment-intro-content">
+          <header class="ep-card-head">
+            <div class="ep-row">
+              <span class="ep-metric-icon"><Aim aria-hidden="true" /></span>
+              <h2>{{ title }}</h2>
+            </div>
+            <span class="ep-badge">按需参加</span>
+          </header>
+          <p class="ep-row">
+            <Timer class="ep-icon" aria-hidden="true" />
+            {{ questions.length }} 道演示题 · 约
+            {{ questions.length === 2 ? 3 : 5 }} 分钟
+          </p>
+          <p v-if="demoAttempts[selected.id]?.decision === 'deferred'">
+            已暂缓诊断，可先阅读资料，随时回来参加。
+          </p>
+          <p v-else-if="demoAttempts[selected.id]?.decision === 'skipped'">
+            本次已跳过，仍可再次参加。
+          </p>
+          <p class="ep-muted">暂缓或跳过后仍可阅读资料与安排计划。</p>
+          <div class="ep-actions">
+            <button type="button" @click="decide('deferred')">
+              <Document class="ep-icon" aria-hidden="true" />先阅读资料
+            </button>
+            <button type="button" @click="decide('skipped')">暂不参加</button>
+            <button
+              class="primary"
+              type="button"
+              @click="decide('participating')"
+            >
+              参加{{ title }}
+            </button>
+          </div>
+        </div>
+      </article>
+      <aside class="ep-card">
+        <div class="ep-kicker">HISTORY</div>
+        <h2>测评历史</h2>
+        <p
+          v-if="demoAttempts[selected.id]?.measuredScore != null"
+          class="ep-row-card"
+        >
+          最近演示测评 · {{ demoAttempts[selected.id]?.measuredScore }} 分
+        </p>
+        <p v-else class="ep-empty">暂无测评记录。</p>
+        <RouterLink to="/progress">查看学习进度 →</RouterLink>
+      </aside>
+    </div>
+    <div v-else-if="mockEnabled && status === 'answering'" class="quiz-layout">
+      <form class="ep-card quiz-panel" @submit.prevent="submit">
+        <fieldset
+          v-for="(question, index) in questions"
+          :id="'demo-question-' + question.id"
+          :key="question.id"
+          class="ep-fieldset"
+        >
+          <legend>{{ index + 1 }}. {{ question.stem }}</legend>
+          <ul class="ep-list">
+            <li v-for="(option, index) in question.options" :key="option">
+              <label
+                ><input
+                  v-model="answers[question.id]"
+                  type="radio"
+                  :name="question.id"
+                  :value="index"
+                />
+                {{ option }}</label
+              >
+            </li>
+          </ul>
+        </fieldset>
+        <div class="ep-card-head quiz-actions">
+          <button type="button" @click="status = 'intro'">
+            返回说明（保留作答）
+          </button>
+          <button class="primary" type="submit" :disabled="!result">
+            提交测评
+          </button>
+        </div>
+      </form>
+      <QuestionMap
+        :questions="questions"
+        :answers="answers"
+        prefix="demo-question-"
+      />
+    </div>
+    <template v-else-if="mockEnabled && result && selected">
+      <div class="result-layout">
+        <article class="ep-card result-score">
+          <div class="score-ring" :style="{ '--score': result.score + '%' }">
+            <div>
+              <strong>{{ result.score }}</strong
+              ><span>测评得分</span>
+            </div>
+          </div>
+          <h2>阶段测评已完成</h2>
+          <p>答对 {{ result.correct }} / {{ questions.length }} 题</p>
+          <RouterLink class="ep-button primary" to="/learning"
+            >开始复习</RouterLink
+          >
+        </article>
+        <article class="ep-card">
+          <div class="ep-kicker">MEASUREMENT</div>
+          <h2>本次测量</h2>
+          <p class="ep-row">
+            <CircleCheck class="ep-icon" aria-hidden="true" />{{
+              selected.name
+            }}
+            · {{ title }}
+          </p>
+          <progress
+            class="ep-meter"
+            aria-label="本次测评得分"
+            :value="result.score"
+            max="100"
+          />
+          <p class="ep-banner">
+            已保存本次测量结果。复习计划仍按当前安排执行。
+          </p>
+        </article>
       </div>
-    </article>
-    <form
-      v-else-if="mockEnabled && status === 'answering'"
-      class="ep-card"
-      @submit.prevent="submit"
-    >
-      <fieldset
-        v-for="question in questions"
-        :key="question.id"
-        class="ep-fieldset"
-      >
-        <legend>{{ question.stem }}</legend>
+      <article class="ep-card review-card">
+        <div class="ep-kicker">REVIEW</div>
+        <h2>错题与来源回顾</h2>
         <ul class="ep-list">
-          <li v-for="(option, index) in question.options" :key="option">
-            <label
-              ><input
-                v-model="answers[question.id]"
-                type="radio"
-                :name="question.id"
-                :value="index"
-              />
-              {{ option }}</label
+          <li
+            v-for="question in questions"
+            :key="question.id"
+            class="ep-row-card review-answer"
+            :data-correct="answers[question.id] === question.answer"
+          >
+            <strong>{{ question.stem }}</strong>
+            <div>
+              作答：{{ question.options[answers[question.id] ?? -1] }} ·
+              正确答案：{{ question.options[question.answer] }}
+            </div>
+            <RouterLink
+              :to="{
+                path: '/learning',
+                query: {
+                  material: selected.id + '-sample',
+                  page: question.page,
+                },
+              }"
+              >查看示例页 P.{{ question.page }}</RouterLink
             >
           </li>
         </ul>
-      </fieldset>
-      <button class="primary" type="submit" :disabled="!result">
-        提交测评
-      </button>
-      <button type="button" @click="status = 'intro'">
-        返回说明（保留作答）
-      </button>
-    </form>
-    <article v-else-if="mockEnabled && result && selected" class="ep-card">
-      <h2>诊断结果 · {{ result.score }} 分</h2>
-      <p>
-        答对 {{ result.correct }} /
-        {{ questions.length }} 题。本次测量已记录，当前计划仍继续使用。
-      </p>
-      <ul class="ep-list">
-        <li v-for="question in questions" :key="question.id">
-          <strong>{{ question.stem }}</strong>
-          <div>
-            作答：{{ question.options[answers[question.id] ?? -1] }} ·
-            正确答案：{{ question.options[question.answer] }}
-          </div>
-          <RouterLink
-            :to="{
-              path: '/learning',
-              query: { material: selected.id + '-sample', page: question.page },
-            }"
-            >查看示例页 P.{{ question.page }}</RouterLink
+        <div class="ep-actions">
+          <RouterLink class="ep-button primary" to="/learning"
+            >开始复习</RouterLink
           >
-        </li>
-      </ul>
-      <div class="ep-actions">
-        <RouterLink class="ep-button primary" to="/learning"
-          >开始复习</RouterLink
-        >
-        <button type="button" @click="retake">重新参加</button>
-      </div>
-    </article>
-    <p v-else>当前课程暂无演示测评。</p>
+          <button type="button" @click="retake">重新参加</button>
+        </div>
+      </article>
+    </template>
+    <p v-else class="ep-empty">当前课程暂无演示测评。</p>
   </section>
 </template>
+
+<style scoped>
+.assessment-intro-grid,
+.quiz-layout,
+.result-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 3.2fr) minmax(230px, 1fr);
+  gap: 15px;
+  align-items: start;
+}
+.result-layout {
+  grid-template-columns: minmax(225px, 1fr) minmax(0, 2.8fr);
+  align-items: stretch;
+  margin-bottom: 15px;
+}
+.assessment-intro-grid .ep-card,
+.quiz-layout .ep-card,
+.result-layout .ep-card {
+  margin: 0;
+}
+.assessment-entry {
+  display: grid;
+  grid-template-columns: minmax(145px, 205px) minmax(0, 1fr);
+  gap: 22px;
+  align-items: center;
+  padding: 21px;
+  border-inline-start: 1px solid var(--line);
+  background: linear-gradient(120deg, var(--soft), var(--surface) 48%);
+  margin-bottom: 14px;
+}
+.assessment-cover {
+  min-height: 205px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+  padding: 14px;
+  border-radius: 13px;
+  color: #fff;
+  background:
+    radial-gradient(ellipse at 25% 22%, #8299f2, transparent 50%),
+    linear-gradient(145deg, #526bd7, #2b3f91);
+  box-shadow:
+    inset 0 0 0 1px #ffffff66,
+    0 10px 21px #1c2a6725;
+}
+.assessment-cover svg {
+  width: 45px;
+}
+.assessment-cover span {
+  font-size: 11px;
+  font-weight: 700;
+}
+.assessment-cover[data-mode="fragment"] {
+  background:
+    radial-gradient(ellipse at 25% 22%, #5aab9d, transparent 50%),
+    linear-gradient(145deg, #217366, #235354);
+}
+.assessment-cover[data-mode="sprint"] {
+  background:
+    radial-gradient(ellipse at 25% 22%, #bb7963, transparent 50%),
+    linear-gradient(145deg, #8a4741, #653155);
+}
+.assessment-intro-content .ep-actions {
+  margin-top: 12px;
+}
+.quiz-panel .ep-fieldset {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  padding: 6px 0 14px;
+  scroll-margin-top: 90px;
+}
+.quiz-panel .ep-fieldset .ep-list {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.quiz-actions {
+  margin-top: 16px;
+}
+.result-score {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+}
+.score-ring {
+  width: 123px;
+  height: 123px;
+  border-radius: 50%;
+  padding: 9px;
+  background: conic-gradient(var(--accent-fill) var(--score), var(--line) 0);
+  margin: 8px auto 12px;
+}
+.score-ring > div {
+  height: 100%;
+  border-radius: 50%;
+  background: var(--surface);
+  display: grid;
+  place-content: center;
+}
+.score-ring strong {
+  font-size: 31px;
+  line-height: 1.1;
+}
+.score-ring span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.review-card,
+.assessment-history {
+  margin-top: 14px;
+}
+.review-answer {
+  border-inline-start: 3px solid var(--danger);
+}
+.review-answer[data-correct="true"] {
+  border-inline-start-color: var(--positive);
+}
+@media (max-width: 925px) {
+  .assessment-intro-grid,
+  .quiz-layout,
+  .result-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 660px) {
+  .assessment-entry,
+  .quiz-panel .ep-fieldset .ep-list {
+    grid-template-columns: 1fr;
+  }
+  .assessment-cover {
+    min-height: 140px;
+  }
+}
+.assessment-entry h2 {
+  font-size: 20px;
+}
+.ep-fieldset {
+  padding: 12px 15px 15px;
+  background: var(--surface-alt);
+}
+.ep-fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  cursor: pointer;
+  background: var(--surface);
+}
+.ep-fieldset label:has(input:checked) {
+  border-color: var(--soft-line);
+  background: var(--soft);
+}
+</style>

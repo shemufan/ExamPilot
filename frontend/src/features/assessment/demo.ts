@@ -60,7 +60,14 @@ export const questionsByCourse: Record<string, DemoQuestion[]> = {
 };
 
 export const demoAttempts = browserState<
-  Record<string, { decision: Decision; measuredScore: number | null }>
+  Record<
+    string,
+    {
+      decision: Decision;
+      measuredScore: number | null;
+      missedQuestionIds?: string[];
+    }
+  >
 >("ep-demo-measurements", {}, mockEnabled ? "localStorage" : undefined).value;
 export function chooseDemo(
   courseId: string,
@@ -69,6 +76,7 @@ export function chooseDemo(
   demoAttempts[courseId] = {
     decision,
     measuredScore: demoAttempts[courseId]?.measuredScore ?? null,
+    missedQuestionIds: demoAttempts[courseId]?.missedQuestionIds,
   };
 }
 
