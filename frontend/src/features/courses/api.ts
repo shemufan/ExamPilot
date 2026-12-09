@@ -4,6 +4,12 @@ import { ensureCsrfToken } from "../../workspace/session";
 
 type Schema = components["schemas"];
 
+export function getCourse(courseId: string) {
+  return apiClient.get<Schema["Course"]>(
+    `/courses/${encodeURIComponent(courseId)}`,
+  );
+}
+
 export async function createCourse(payload: Schema["CourseCreateRequest"]) {
   const csrfToken = await ensureCsrfToken();
   return apiClient.postJson<Schema["Course"]>("/courses", payload, csrfToken);

@@ -159,6 +159,12 @@ export function getJob(id: string) {
   return apiClient.get<Schema["Job"]>("/jobs/" + encodeURIComponent(id));
 }
 
+export function getSource(chunkId: string) {
+  return apiClient.get<Schema["SourceRef"]>(
+    "/sources/" + encodeURIComponent(chunkId),
+  );
+}
+
 export function getMaterialPdfUrl(materialId: string) {
   return `/api/materials/${encodeURIComponent(materialId)}/content`;
 }

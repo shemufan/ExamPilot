@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  getSource,
   listPages,
   searchCourseSources,
   uploadDocuments,
@@ -99,6 +100,26 @@ describe("material search contract", () => {
     );
     await expect(uploadDocuments("course_01", files, "idem-6")).rejects.toThrow(
       /最多上传 5 份/,
+    );
+  });
+
+  it("loads a single source reference by chunkId via API-25", async () => {
+    const source = {
+      chunkId: "chunk_01",
+      materialId: "mat_01",
+      page: 3,
+      excerpt: "信号量 PV 操作",
+      valid: true,
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(source)));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await getSource("chunk_01")).toEqual(source);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/sources/chunk_01",
+      expect.objectContaining({ credentials: "same-origin" }),
     );
   });
 });

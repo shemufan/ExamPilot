@@ -379,6 +379,9 @@ const reviewLink = (point: { source?: Schema["SourceRef"] }) =>
           material: point.source.materialId,
           page: point.source.page,
           mode: "sprint",
+          ...(!mockEnabled && point.source.chunkId
+            ? { chunk: point.source.chunkId }
+            : {}),
         },
       }
     : "/assessment";

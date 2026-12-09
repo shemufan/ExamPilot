@@ -14,6 +14,7 @@ import { useRoute, useRouter } from "vue-router";
 import { mockEnabled } from "../../api";
 import {
   getMaterialPdfUrl,
+  getSource,
   listKnowledge,
   listMaterials,
   listPages,
@@ -62,6 +63,7 @@ const notes = ref<string[]>([]);
 const scale = ref(100);
 const loading = ref(false);
 const error = ref("");
+const sourceNotice = ref("");
 const reload = ref(0);
 const readerText = ref<HTMLElement | null>(null);
 const page = computed(() =>
@@ -201,9 +203,14 @@ watch(
     () => selected.value?.id,
     () => route.query.material,
     () => route.query.page,
+    () => route.query.chunk,
     reload,
   ],
-  async ([id, requestedMaterial, requestedPage], _, onCleanup) => {
+  async (
+    [id, requestedMaterial, requestedPage, requestedChunk],
+    _,
+    onCleanup,
+  ) => {
     let active = true;
     onCleanup(() => {
       active = false;
@@ -215,18 +222,44 @@ watch(
     activeMaterial.value = null;
     summaryVisible.value = false;
     error.value = "";
+    sourceNotice.value = "";
     if (!id) return;
     try {
+      let resolvedMaterial =
+        typeof requestedMaterial === "string" ? requestedMaterial : "";
+      let resolvedPage =
+        typeof requestedPage === "string" ? Number(requestedPage) : undefined;
+      if (
+        !mockEnabled &&
+        typeof requestedChunk === "string" &&
+        requestedChunk
+      ) {
+        try {
+          const source = await getSource(requestedChunk);
+          if (!active) return;
+          if (!source.valid) {
+            sourceNotice.value =
+              "该原文引用来源已失效（原资料已删除或重新处理），已为你展示当前课程可用资料。";
+          } else {
+            resolvedMaterial = source.materialId;
+            resolvedPage = source.page;
+          }
+        } catch {
+          if (!active) return;
+          sourceNotice.value =
+            "该原文引用来源已不可访问，已为你展示当前课程可用资料。";
+        }
+      }
       const ready = (await listMaterials(id)).filter(
         (item) => item.status === "ready",
       );
       if (!active) return;
       materials.value = ready;
-      const target = requestedMaterial
-        ? ready.find((item) => item.id === requestedMaterial)
+      const target = resolvedMaterial
+        ? ready.find((item) => item.id === resolvedMaterial)
         : ready[0];
       if (!target) {
-        if (requestedMaterial)
+        if (resolvedMaterial)
           error.value =
             "所请求的资料不在当前课程中，或尚不可阅读。请选择其他资料。";
         return;
@@ -239,9 +272,7 @@ watch(
       activeMaterial.value = target;
       pages.value = nextPages;
       points.value = nextPoints;
-      const requested = requestedPage
-        ? Number(requestedPage)
-        : nextPages[0]?.page;
+      const requested = resolvedPage ?? nextPages[0]?.page;
       pageNumber.value =
         nextPages.find((item) => item.page === requested)?.page ??
         nextPages[0]?.page ??
@@ -337,6 +368,9 @@ function toggleMark() {
         </label>
       </div>
     </header>
+    <p v-if="sourceNotice" class="ep-banner" role="status">
+      {{ sourceNotice }}
+    </p>
     <p v-if="loading || coursesLoading" class="ep-banner" role="status">
       正在加载正文…
     </p>
