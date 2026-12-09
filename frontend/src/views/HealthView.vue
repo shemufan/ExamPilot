@@ -31,19 +31,16 @@ async function runCheck(target: "api" | "database") {
   <section aria-labelledby="page-title">
     <header class="ep-page-head">
       <div>
-        <div class="eyebrow">SERVICE HEALTH</div>
         <h1 id="page-title">服务状态</h1>
-        <p class="intro">检查工作区与 API、数据库的连接状态。</p>
       </div>
     </header>
     <ElCard shadow="never">
       <div class="card-heading">
         <h2>连接检查</h2>
         <ElTag :type="mockEnabled ? 'warning' : 'info'">
-          {{ mockEnabled ? "Mock · 不代表真实连通" : "真实 API" }}
+          {{ mockEnabled ? "Mock 模式" : "真实 API" }}
         </ElTag>
       </div>
-      <p>点击按钮发起检查；API 存活检查不依赖数据库。</p>
       <div class="actions">
         <ElButton type="primary" :loading="loading" @click="runCheck('api')"
           >检查 API</ElButton

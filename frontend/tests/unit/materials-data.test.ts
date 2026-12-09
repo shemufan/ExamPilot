@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createMaterialNote,
+  deleteMaterialNote,
   getSource,
+  listMaterialNotes,
   listPages,
   searchCourseSources,
+  updateMaterialNote,
   uploadDocuments,
 } from "../../src/features/materials/data";
 
@@ -121,5 +125,66 @@ describe("material search contract", () => {
       "/api/sources/chunk_01",
       expect.objectContaining({ credentials: "same-origin" }),
     );
+  });
+
+  it("supports private PDF notes CRUD via API-61 to API-64 with CSRF and If-Match", async () => {
+    const note = {
+      id: "note_01",
+      materialId: "mat_01",
+      page: 2,
+      quote: "信号量 PV 操作",
+      text: "区分互斥信号量与同步信号量",
+      revision: 1,
+      createdAt: "2026-12-09T06:00:00Z",
+    };
+    const updated = { ...note, text: "已补充死锁场景", revision: 2 };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ items: [note], total: 1 })),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(note), { status: 201 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(updated), { status: 200 }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await listMaterialNotes("mat_01", 2)).toEqual({
+      items: [note],
+      total: 1,
+    });
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "/api/materials/mat_01/notes?limit=50&offset=0&page=2",
+    );
+
+    expect(
+      await createMaterialNote("mat_01", {
+        page: 2,
+        quote: note.quote,
+        text: note.text,
+        idempotencyKey: "idem-note-1",
+      }),
+    ).toEqual(note);
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/materials/mat_01/notes");
+    expect(
+      new Headers(fetchMock.mock.calls[1][1].headers).get("X-CSRF-Token"),
+    ).toBe("test-csrf");
+
+    expect(
+      await updateMaterialNote("note_01", {
+        revision: 1,
+        text: updated.text,
+      }),
+    ).toEqual(updated);
+    expect(fetchMock.mock.calls[2][0]).toBe("/api/notes/note_01");
+
+    expect(await deleteMaterialNote("note_01", 2)).toBeUndefined();
+    expect(fetchMock.mock.calls[3][0]).toBe("/api/notes/note_01");
+    const delHeaders = new Headers(fetchMock.mock.calls[3][1].headers);
+    expect(delHeaders.get("X-CSRF-Token")).toBe("test-csrf");
+    expect(delHeaders.get("If-Match")).toBe('"2"');
   });
 });

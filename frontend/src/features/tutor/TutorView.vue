@@ -397,11 +397,7 @@ function switchToSourceSearch() {
   <section aria-labelledby="tutor-title">
     <header class="ep-page-head">
       <div>
-        <div class="eyebrow">RAG TUTOR</div>
         <h1 id="tutor-title">资料问答</h1>
-        <p class="intro">
-          支持课程原文检索与 P1 课程资料问答，点击引用可直接回到对应的原文页。
-        </p>
       </div>
       <label v-if="courses.length" class="ep-course-select"
         >当前资料库
@@ -472,21 +468,13 @@ function switchToSourceSearch() {
           aria-label="资料检索记录"
           tabindex="0"
         >
-          <div class="tutor-message">
+          <div v-if="!selected && !loading" class="tutor-message">
             <span class="ep-metric-icon"
               ><ChatDotRound aria-hidden="true"
             /></span>
             <p class="tutor-bubble">
-              {{
-                selected
-                  ? tutorMode === "qa" && !mockEnabled
-                    ? "输入当前课程相关问题，我将结合已上传讲义异步生成带来源引用的答复（需已开通课程问答授权）。"
-                    : "你可以输入一个疑问或关键词。我会列出当前资料库中的相关原文和页码。"
-                  : "先在课程与考试中选择一门课程。"
-              }}
-              <RouterLink v-if="!selected && !loading" to="/courses"
-                >前往课程</RouterLink
-              >
+              请先选择课程。
+              <RouterLink to="/courses">前往课程</RouterLink>
             </p>
           </div>
           <template v-for="(turn, index) in history" :key="index">
@@ -773,11 +761,8 @@ function switchToSourceSearch() {
       </article>
       <div class="tutor-sidebar">
         <aside class="ep-card">
-          <div class="ep-kicker">SOURCES</div>
           <h2>当前引用</h2>
-          <p v-if="!evidence.length" class="ep-empty">
-            检索到的来源将在这里列出。
-          </p>
+          <p v-if="!evidence.length" class="ep-empty">暂无引用来源。</p>
           <ul v-else class="ep-list tutor-sources">
             <li v-for="item in evidence" :key="item.key" class="tutor-source">
               <span class="tutor-pdf-badge" aria-hidden="true">PDF</span>
@@ -804,16 +789,12 @@ function switchToSourceSearch() {
           </ul>
         </aside>
         <aside class="ep-card">
-          <div class="ep-kicker">RELIABILITY</div>
-          <h2>回答边界</h2>
-          <ul class="ep-list tutor-guardrails">
-            <li>优先使用当前课程上传资料</li>
-            <li>保留源文件与页码引用核对</li>
-            <li>依据不足时明确说明，切换课程清空会话</li>
-          </ul>
-          <RouterLink class="ep-button tutor-materials-link" to="/materials"
-            >打开课程资料</RouterLink
-          >
+          <div class="ep-actions">
+            <RouterLink class="ep-button" to="/materials">课程资料</RouterLink>
+            <RouterLink v-if="!mockEnabled" class="ep-button" to="/consents"
+              >模型授权</RouterLink
+            >
+          </div>
         </aside>
       </div>
     </div>

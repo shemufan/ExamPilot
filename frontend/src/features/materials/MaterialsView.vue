@@ -564,31 +564,30 @@ const statuses = {
   <section aria-labelledby="materials-title">
     <header class="ep-page-head">
       <div>
-        <div class="eyebrow">COURSE MATERIALS</div>
         <h1 id="materials-title">课程资料与知识结构</h1>
-        <p class="intro">整理课程资料，核对知识点的原文来源与复习范围。</p>
       </div>
-      <label v-if="courses.length" class="ep-course-select"
-        >当前课程
-        <select
-          class="ep-control"
-          :value="selected?.id"
-          @change="select(($event.target as HTMLSelectElement).value)"
+      <div class="ep-actions">
+        <RouterLink v-if="!mockEnabled" class="ep-button" to="/consents"
+          >模型授权</RouterLink
         >
-          <option v-for="course in courses" :key="course.id" :value="course.id">
-            {{ course.name }}
-          </option>
-        </select>
-      </label>
+        <label v-if="courses.length" class="ep-course-select"
+          >当前课程
+          <select
+            class="ep-control"
+            :value="selected?.id"
+            @change="select(($event.target as HTMLSelectElement).value)"
+          >
+            <option
+              v-for="course in courses"
+              :key="course.id"
+              :value="course.id"
+            >
+              {{ course.name }}
+            </option>
+          </select>
+        </label>
+      </div>
     </header>
-    <p class="ep-hint">
-      {{
-        mockEnabled
-          ? "开发演示使用固定、脱敏的资料页。"
-          : "每份 PDF 不超过 20 MiB、50 页，上传前需要登录和已有的课程资料处理授权。"
-      }}
-      <RouterLink v-if="!mockEnabled" to="/consents">管理模型授权</RouterLink>
-    </p>
     <p v-if="loading || coursesLoading" role="status">正在加载资料…</p>
     <p v-if="error || coursesError" class="ep-error" role="alert">
       {{ error || coursesError }}
@@ -843,12 +842,9 @@ const statuses = {
       </div>
       <article id="knowledge-review" class="ep-card materials-knowledge">
         <header class="ep-card-head">
-          <div>
-            <div class="ep-kicker">KNOWLEDGE GRAPH</div>
-            <h2 class="ep-row">
-              <Collection class="ep-icon" aria-hidden="true" />知识结构审核
-            </h2>
-          </div>
+          <h2 class="ep-row">
+            <Collection class="ep-icon" aria-hidden="true" />知识结构
+          </h2>
           <div v-if="!mockEnabled" class="ep-actions">
             <button
               v-if="points.length && !scopeEditMode"

@@ -106,9 +106,7 @@ onMounted(() => {
   <section aria-labelledby="progress-title">
     <header class="ep-page-head">
       <div>
-        <div class="eyebrow">LEARNING ANALYTICS</div>
         <h1 id="progress-title">学习进度</h1>
-        <p class="intro">查看各课程的计划完成率、测量结果与自评记录。</p>
       </div>
       <RouterLink class="ep-button" to="/plan">打开复习计划</RouterLink>
     </header>
@@ -137,10 +135,7 @@ onMounted(() => {
     <div v-if="display.length" class="progress-layout">
       <article class="ep-card chart-panel">
         <header class="ep-card-head">
-          <div>
-            <div class="ep-kicker">STUDY TIME</div>
-            <h2>课程复习计划时长</h2>
-          </div>
+          <h2>课程复习时长</h2>
           <span class="chart-legend"><i></i>已完成 <i></i>已排定</span>
         </header>
         <p v-if="!display.some((row) => row.scheduledMinutes)" class="ep-empty">
@@ -178,7 +173,6 @@ onMounted(() => {
         </ul>
       </article>
       <article class="ep-card">
-        <div class="ep-kicker">COURSE PROGRESS</div>
         <h2>必做任务完成情况</h2>
         <ul class="ep-list progress-mastery-list">
           <li
@@ -209,7 +203,6 @@ onMounted(() => {
             </div>
           </li>
         </ul>
-        <p class="progress-callout">完成率按必做任务计算，按需诊断单独记录。</p>
       </article>
     </div>
     <div class="ep-grid progress-courses">

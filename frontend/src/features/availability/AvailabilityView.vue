@@ -176,16 +176,11 @@ async function submit() {
   <section aria-labelledby="availability-title">
     <header class="ep-page-head">
       <div>
-        <div class="eyebrow">AVAILABILITY</div>
         <h1 id="availability-title">学习可用时间</h1>
-        <p class="intro">
-          配置每周学习时段、特殊日期覆盖与每日时长上限，用于生成和校验正式复习计划。
-        </p>
       </div>
     </header>
     <p v-if="mockEnabled" class="ep-hint">
-      当前为本地 Mock 模式；可用时间保存对接真实后端
-      <code>PUT /api/availability</code>，请关闭 Mock 并登录后提交。
+      当前为本地演示模式，未连接真实后端。
     </p>
     <p v-if="loading" role="status">正在加载可用时间配置…</p>
     <p v-if="error" class="ep-error" role="alert">
@@ -237,7 +232,6 @@ async function submit() {
       <div class="availability-section">
         <div class="availability-section-head">
           <h2>每周常规时段</h2>
-          <p class="ep-muted">按星期设置默认可安排复习的时间区间。</p>
         </div>
         <ul v-if="weeklySlots.length" class="ep-list slot-list">
           <li
@@ -279,9 +273,6 @@ async function submit() {
       <div class="availability-section">
         <div class="availability-section-head">
           <h2>特殊日期覆盖</h2>
-          <p class="ep-muted">
-            针对考试周、请假或临时空闲日覆盖默认时段（空时段表示当天不可用）。
-          </p>
         </div>
         <ul v-if="dateOverrides.length" class="ep-list override-list">
           <li

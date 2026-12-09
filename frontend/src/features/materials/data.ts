@@ -165,6 +165,55 @@ export function getSource(chunkId: string) {
   );
 }
 
+export function listMaterialNotes(
+  materialId: string,
+  page?: number,
+  limit = 50,
+  offset = 0,
+) {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
+  if (page !== undefined) params.set("page", String(page));
+  return apiClient.get<Schema["NoteList"]>(
+    `/materials/${encodeURIComponent(materialId)}/notes?${params.toString()}`,
+  );
+}
+
+export async function createMaterialNote(
+  materialId: string,
+  payload: Schema["NoteCreateRequest"],
+) {
+  const csrfToken = await ensureCsrfToken();
+  return apiClient.postJson<Schema["Note"]>(
+    `/materials/${encodeURIComponent(materialId)}/notes`,
+    payload,
+    csrfToken,
+  );
+}
+
+export async function updateMaterialNote(
+  noteId: string,
+  payload: Schema["NotePatchRequest"],
+) {
+  const csrfToken = await ensureCsrfToken();
+  return apiClient.patchJson<Schema["Note"]>(
+    `/notes/${encodeURIComponent(noteId)}`,
+    payload,
+    csrfToken,
+  );
+}
+
+export async function deleteMaterialNote(noteId: string, revision: number) {
+  const csrfToken = await ensureCsrfToken();
+  return apiClient.delete<void>(
+    `/notes/${encodeURIComponent(noteId)}`,
+    csrfToken,
+    { "If-Match": `"${revision}"` },
+  );
+}
+
 export function getMaterialPdfUrl(materialId: string) {
   return `/api/materials/${encodeURIComponent(materialId)}/content`;
 }
