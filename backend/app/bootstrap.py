@@ -21,6 +21,7 @@ from app.application.services.assessments_mastery.assessments import AssessmentS
 from app.application.services.health import HealthService
 from app.application.services.jobs import JobService
 from app.application.services.materials_knowledge.course_questions import CourseQuestionService
+from app.application.services.materials_knowledge.material_notes import MaterialNoteService
 from app.application.services.materials_knowledge.materials import MaterialService
 from app.application.services.model_consents import ModelConsentService
 from app.application.services.overview import OverviewService
@@ -33,6 +34,7 @@ from app.infrastructure.db.repositories.availability import PostgresAvailability
 from app.infrastructure.db.repositories.course_questions import PostgresCourseQuestions
 from app.infrastructure.db.repositories.courses import PostgresCourseRepository
 from app.infrastructure.db.repositories.jobs import PostgresJobs
+from app.infrastructure.db.repositories.material_notes import PostgresMaterialNotes
 from app.infrastructure.db.repositories.materials import PostgresMaterials
 from app.infrastructure.db.repositories.model_consents import PostgresModelConsentRepository
 from app.infrastructure.db.repositories.overview import PostgresOverview
@@ -70,6 +72,7 @@ class Runtime:
     course_update: CourseUpdateService
     model_consents: ModelConsentService
     materials: MaterialService
+    material_notes: MaterialNoteService
     jobs: JobService
     course_questions: CourseQuestionService
     assessments: AssessmentService
@@ -123,6 +126,7 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
             delete_preview_signer,
             LocalMaterialEmbedding(config.embedding_model_path),
         ),
+        material_notes=MaterialNoteService(PostgresMaterialNotes(sessions)),
         jobs=JobService(PostgresJobs(sessions)),
         course_questions=CourseQuestionService(PostgresCourseQuestions(sessions)),
         assessments=AssessmentService(PostgresAssessments(sessions, delete_preview_signer)),
