@@ -4,6 +4,7 @@ from typing import Protocol
 from app.application.schemas.api.generated import (
     Course,
     CourseCreateRequest,
+    CourseMutationResponse,
     CoursePatchRequest,
     DeleteCounts,
     DeleteResponse,
@@ -81,4 +82,4 @@ class CourseUpdateRepository(Protocol):
         csrf_token: str | None,
         course_id: str,
         payload: CoursePatchRequest,
-    ) -> tuple[Course, int]: ...
+    ) -> CourseMutationResponse: ...

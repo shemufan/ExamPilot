@@ -1,5 +1,6 @@
 import json
 from dataclasses import replace
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import Select, delete, func, select, update
@@ -11,6 +12,7 @@ from app.application.ports.courses import CourseDeletePreviewSnapshot
 from app.application.schemas.api.generated import (
     Course,
     CourseCreateRequest,
+    CourseMutationResponse,
     CoursePatchRequest,
     DeleteResponse,
     DiagnosticDecisionRequest,
@@ -28,7 +30,11 @@ from app.infrastructure.db.models.course import CourseRow
 from app.infrastructure.db.models.idempotency import IdempotencyRow
 from app.infrastructure.db.models.job import JobRow
 from app.infrastructure.db.models.material import MaterialRow
-from app.infrastructure.db.models.material_result import KnowledgePointRow, MaterialCheckpointRow
+from app.infrastructure.db.models.material_result import (
+    KnowledgeEditRow,
+    KnowledgePointRow,
+    MaterialCheckpointRow,
+)
 from app.infrastructure.db.repositories.account_sessions import (
     check_csrf,
     lock_account_for_session,
@@ -38,7 +44,14 @@ from app.infrastructure.db.repositories.account_sessions import (
 from app.infrastructure.db.repositories.material_jobs import job_cancelled_error
 from app.infrastructure.db.repositories.materials import (
     invalidate_materials,
+    knowledge_edit_snapshot,
     material_delete_impact,
+)
+from app.infrastructure.db.repositories.plan_data import (
+    active_version,
+    load_scope,
+    stored_tasks,
+    task_progress,
 )
 
 COURSE_LIMIT = 10
@@ -70,6 +83,79 @@ def _require_course_revision(course: CourseRow, revision: int) -> None:
             "课程已更新，请刷新后重试。",
             details={"expectedRevision": revision, "currentRevision": course.revision},
         )
+
+
+async def _replace_course_scope(
+    database: AsyncSession,
+    course: CourseRow,
+    point_ids: list[str],
+    now: datetime,
+) -> set[str]:
+    scope = await load_scope(database, course.user_id, [course.id])
+    selected = set(point_ids)
+    if any(
+        point_id not in scope.points
+        or (
+            scope.points[point_id].origin != "manual"
+            and not any(source.valid for source in scope.sources.get(point_id, ()))
+        )
+        for point_id in selected
+    ):
+        raise ContractError(
+            "INVALID_INPUT",
+            "复习范围只能包含本课程的有效知识点。",
+            details={"field": "includedKnowledgePointIds"},
+        )
+
+    changed = set()
+    for point in scope.points.values():
+        included = point.id in selected
+        if point.included == included:
+            continue
+        before = knowledge_edit_snapshot(point, scope.sources.get(point.id, ()))
+        point.included = included
+        point.revision += 1
+        database.add(
+            KnowledgeEditRow(
+                knowledge_point_id=point.id,
+                revision=point.revision,
+                edited_at=now,
+                before=before,
+                after={**before, "included": included},
+            )
+        )
+        changed.add(point.id)
+    return changed
+
+
+async def _course_plan_impact(
+    database: AsyncSession,
+    course: CourseRow,
+    exam_or_priority_changed: bool,
+    changed_point_ids: set[str],
+) -> PlanImpact:
+    active = None
+    if exam_or_priority_changed or changed_point_ids:
+        active = await active_version(database, course.user_id)
+    if active is None or course.id not in active.course_ids:
+        return PlanImpact(review_suggested=False, affected_task_keys=[], reasons=[])
+
+    progress = await task_progress(database, course.user_id)
+    affected = []
+    for task in stored_tasks(active):
+        if task.course_id != course.id:
+            continue
+        record = progress.get(task.task_key)
+        status = record.status if record is not None else task.status
+        if status != "completed" and (
+            exam_or_priority_changed or changed_point_ids.intersection(task.knowledge_point_ids)
+        ):
+            affected.append(task.task_key)
+    return PlanImpact(
+        review_suggested=True,
+        affected_task_keys=sorted(affected),
+        reasons=["PLANNING_INPUT_CHANGED"],
+    )
 
 
 async def _delete_snapshot(database: AsyncSession, row: CourseRow) -> CourseDeletePreviewSnapshot:
@@ -313,7 +399,7 @@ class PostgresCourseRepository:
         csrf_token: str | None,
         course_id: str,
         payload: CoursePatchRequest,
-    ) -> tuple[Course, int]:
+    ) -> CourseMutationResponse:
         fields = payload.model_dump(
             include={"name", "description", "exam_at", "priority"},
             exclude_unset=True,
@@ -330,11 +416,10 @@ class PostgresCourseRepository:
                 if row is None:
                     raise ContractError("NOT_FOUND", "课程不存在。")
                 _require_course_revision(row, payload.revision)
-                if "included_knowledge_point_ids" in payload.model_fields_set:
-                    raise ContractError(
-                        "SERVICE_UNAVAILABLE",
-                        "复习范围编辑尚未接入。",
-                        details={"field": "includedKnowledgePointIds"},
+                changed_point_ids: set[str] = set()
+                if isinstance(payload.included_knowledge_point_ids, list):
+                    changed_point_ids = await _replace_course_scope(
+                        database, row, payload.included_knowledge_point_ids, now
                     )
 
                 changes = {
@@ -342,12 +427,20 @@ class PostgresCourseRepository:
                 }
                 for field, value in changes.items():
                     setattr(row, field, value)
-                if changes:
+                if changes or changed_point_ids:
                     row.revision += 1
-                if changes.keys() & {"exam_at", "priority"}:
+                exam_or_priority_changed = bool(changes.keys() & {"exam_at", "priority"})
+                if exam_or_priority_changed or changed_point_ids:
                     user.input_revision += 1
+                impact = await _course_plan_impact(
+                    database, row, exam_or_priority_changed, changed_point_ids
+                )
                 refresh_idle_expiration(current_session, now)
-                return Course.model_validate(row, from_attributes=True), user.input_revision
+                return CourseMutationResponse(
+                    course=Course.model_validate(row, from_attributes=True),
+                    input_revision=user.input_revision,
+                    plan_impact=impact,
+                )
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 

@@ -184,7 +184,6 @@ export interface paths {
      * UC-11/12
      * @description UC-11/12。允许 name/description/examAt/priority、includedKnowledgePointIds；范围字段若传入则完整替换该课程的 included 集合，仅可引用本课程有效点；空数组允许明确清空，不能生成空范围计划。返回影响；不会移动任务。
      *     VERSION_CONFLICT、INVALID_INPUT（他课知识点）。
-     *     当前支持基础信息编辑；提交 includedKnowledgePointIds 暂时返回 SERVICE_UNAVAILABLE，整笔更新不会保存。
      */
     patch: operations["api11"];
     trace?: never;
@@ -2902,7 +2901,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description 返回更新后的课程和规划输入版本。 */
+      /** @description 返回更新后的课程、规划输入版本和计划影响。 */
       200: {
         headers: {
           "X-Request-Id": components["headers"]["RequestId"];

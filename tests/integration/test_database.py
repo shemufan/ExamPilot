@@ -678,18 +678,24 @@ def test_course_update_preserves_omitted_fields_and_versions(database_url):
                     "planImpact": {"reviewSuggested": False, "affectedTaskKeys": [], "reasons": []},
                 }
 
-                unsupported = await client.patch(
+                empty_scope = await client.patch(
+                    path, json={"revision": 3, "includedKnowledgePointIds": []}, headers=headers
+                )
+                assert empty_scope.status_code == 200, empty_scope.text
+                assert empty_scope.json() == cleared.json()
+
+                invalid_scope = await client.patch(
                     path,
                     json={
                         "revision": 3,
                         "description": "不可保存",
-                        "includedKnowledgePointIds": [],
+                        "includedKnowledgePointIds": [str(uuid4())],
                     },
                     headers=headers,
                 )
-                assert unsupported.status_code == 503
-                assert unsupported.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
-                assert unsupported.json()["error"]["details"] == {
+                assert invalid_scope.status_code == 422
+                assert invalid_scope.json()["error"]["code"] == "INVALID_INPUT"
+                assert invalid_scope.json()["error"]["details"] == {
                     "field": "includedKnowledgePointIds"
                 }
                 fetched = await client.get(path)

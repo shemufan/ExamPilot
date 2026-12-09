@@ -7,7 +7,6 @@ from app.application.schemas.api.generated import (
     CoursePatchRequest,
     DiagnosticDecisionRequest,
     DiagnosticDecisionResponse,
-    PlanImpact,
 )
 
 
@@ -44,12 +43,4 @@ class CourseUpdateService:
                 ) from None
             payload = payload.model_copy(update={"exam_at": exam_at})
 
-        course, input_revision = await self.courses.update_course(
-            token_hash, csrf_token, course_id, payload
-        )
-        # Published plans have no persistence yet, so there are no active tasks to review.
-        return CourseMutationResponse(
-            course=course,
-            input_revision=input_revision,
-            plan_impact=PlanImpact(review_suggested=False, affected_task_keys=[], reasons=[]),
-        )
+        return await self.courses.update_course(token_hash, csrf_token, course_id, payload)
