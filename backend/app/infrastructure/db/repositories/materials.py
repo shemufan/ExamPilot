@@ -32,6 +32,7 @@ from app.application.schemas.api.generated import (
     SourceRef,
     UploadReceipt,
 )
+from app.domain.contract_types import JsonDetails
 from app.domain.delete_previews import DeleteImpact, DeletePreviewSigner
 from app.domain.knowledge import knowledge_key
 from app.infrastructure.db.models.course import CourseRow
@@ -190,6 +191,16 @@ def _knowledge_response(point: KnowledgePointRow, sources: list[SourceRef]) -> K
         sources=sources,
         eligible_for_assessment=any(source.valid for source in sources),
     )
+
+
+def knowledge_edit_snapshot(point: KnowledgePointRow, sources: Sequence[SourceRef]) -> JsonDetails:
+    return {
+        "title": point.title,
+        "chapter": point.chapter,
+        "description": point.description,
+        "included": point.included,
+        "source_chunk_ids": sorted({source.chunk_id for source in sources}),
+    }
 
 
 async def _unique_knowledge_key(
@@ -544,13 +555,7 @@ class PostgresMaterials:
                     database, user.id, point.course_id, point_id=point_id
                 )
                 old_ids = {source.chunk_id for source in sources}
-                before = {
-                    "title": point.title,
-                    "chapter": point.chapter,
-                    "description": point.description,
-                    "included": point.included,
-                    "source_chunk_ids": sorted(old_ids),
-                }
+                before = knowledge_edit_snapshot(point, sources)
                 changes = request.model_dump(mode="json", by_alias=False, exclude={"revision"})
                 if "source_chunk_ids" in changes:
                     sources = await _knowledge_sources(

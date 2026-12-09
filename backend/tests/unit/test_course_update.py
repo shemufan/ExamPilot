@@ -6,9 +6,11 @@ from fastapi.testclient import TestClient
 
 from app.application.schemas.api.generated import (
     Course,
+    CourseMutationResponse,
     CoursePatchRequest,
     DiagnosticDecisionRequest,
     DiagnosticDecisionResponse,
+    PlanImpact,
 )
 from app.application.services.accounts_courses.course_update import CourseUpdateService
 from app.config import Settings
@@ -56,9 +58,18 @@ class RecordingCourseUpdates:
         csrf_token: str | None,
         course_id: str,
         payload: CoursePatchRequest,
-    ) -> tuple[Course, int]:
+    ) -> CourseMutationResponse:
         self.requests.append((token_hash, csrf_token, course_id, payload))
-        return COURSE, 3
+        edited_scope = "included_knowledge_point_ids" in payload.model_fields_set
+        return CourseMutationResponse(
+            course=COURSE,
+            input_revision=3,
+            plan_impact=PlanImpact(
+                review_suggested=edited_scope,
+                affected_task_keys=["task_01"] if edited_scope else [],
+                reasons=["PLANNING_INPUT_CHANGED"] if edited_scope else [],
+            ),
+        )
 
 
 @pytest.fixture
@@ -96,6 +107,18 @@ def test_course_update_passes_only_the_provided_fields_and_normalizes_exam_time(
         COURSE.id,
     )
     assert payload.model_dump(by_alias=False) == {"revision": 1, "exam_at": EXAM_TIME}
+
+
+def test_course_update_forwards_explicit_empty_scope_and_returns_plan_impact(course_client):
+    client, repository = course_client
+    response = client.patch(COURSE_PATH, json={"revision": 1, "includedKnowledgePointIds": []})
+    assert response.status_code == 200
+    assert response.json()["planImpact"] == {
+        "reviewSuggested": True,
+        "affectedTaskKeys": ["task_01"],
+        "reasons": ["PLANNING_INPUT_CHANGED"],
+    }
+    assert repository.requests[0][3].included_knowledge_point_ids == []
 
 
 @pytest.mark.parametrize(
