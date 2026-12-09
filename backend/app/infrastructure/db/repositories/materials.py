@@ -1,7 +1,8 @@
 import logging
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from sqlalchemy import and_, case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -35,6 +36,7 @@ from app.application.schemas.api.generated import (
 from app.domain.contract_types import JsonDetails
 from app.domain.delete_previews import DeleteImpact, DeletePreviewSigner
 from app.domain.knowledge import knowledge_key
+from app.domain.validation import canonical_uuid as _canonical_uuid
 from app.infrastructure.db.models.course import CourseRow
 from app.infrastructure.db.models.idempotency import IdempotencyRow
 from app.infrastructure.db.models.job import JobRow
@@ -55,16 +57,13 @@ from app.infrastructure.db.repositories.account_sessions import (
     lock_active_session,
     refresh_idle_expiration,
 )
+from app.infrastructure.db.repositories.plan_impact import (
+    planning_input_impact,
+    unfinished_course_tasks,
+)
 from app.infrastructure.storage.material_files import PrivateMaterialFiles
 
 logger = logging.getLogger(__name__)
-
-
-def _canonical_uuid(value: str) -> bool:
-    try:
-        return str(UUID(value)) == value
-    except ValueError:
-        return False
 
 
 async def _active_course(database: AsyncSession, user_id: str, course_id: str) -> None:
@@ -176,6 +175,31 @@ async def material_delete_impact(database: AsyncSession, ids: Sequence[str]) -> 
         )
     )
     return DeleteImpact(material_ids=tuple(sorted(ids)), knowledge_point_ids=tuple(sorted(points)))
+
+
+async def _material_delete_snapshot(
+    database: AsyncSession, material: MaterialRow, now: datetime
+) -> MaterialDeleteSnapshot:
+    impact = await material_delete_impact(database, [material.id])
+    tasks = await unfinished_course_tasks(database, material.user_id, material.course_id)
+    if tasks and material.status == "ready":
+        source_ids = set(
+            await database.scalars(
+                select(MaterialChunkRow.id).where(
+                    MaterialChunkRow.material_id == material.id,
+                    MaterialChunkRow.valid.is_(True),
+                )
+            )
+        )
+        point_ids = set(impact.knowledge_point_ids)
+        keys = sorted(
+            task.task_key
+            for task in tasks
+            if point_ids.intersection(task.knowledge_point_ids)
+            or any(ref.chunk_id in source_ids for ref in task.source_refs)
+        )
+        impact = replace(impact, affected_task_keys=tuple(keys))
+    return MaterialDeleteSnapshot(material.user_id, material.id, material.revision, now, impact)
 
 
 def _knowledge_response(point: KnowledgePointRow, sources: list[SourceRef]) -> KnowledgePoint:
@@ -950,9 +974,9 @@ class PostgresMaterials:
                 user = await lock_account_for_session(database, token_hash)
                 session, now = await lock_active_session(database, token_hash)
                 material = await _owned_material(database, user.id, material_id)
-                impact = await material_delete_impact(database, [material.id])
+                snapshot = await _material_delete_snapshot(database, material, now)
                 refresh_idle_expiration(session, now)
-                return MaterialDeleteSnapshot(user.id, material.id, material.revision, now, impact)
+                return snapshot
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 
@@ -992,7 +1016,8 @@ class PostgresMaterials:
                     raise ContractError("SERVICE_UNAVAILABLE", "资料删除尚未配置。")
                 now = await database.scalar(select(func.clock_timestamp()))
                 claims = self.signer.verify(delete_token, now)
-                impact = await material_delete_impact(database, [material.id])
+                snapshot = await _material_delete_snapshot(database, material, now)
+                impact = snapshot.impact
                 if (
                     claims is None
                     or (claims.user_id, claims.resource_type, claims.resource_id)
@@ -1009,22 +1034,16 @@ class PostgresMaterials:
                             "currentRevision": material.revision,
                         },
                     )
-                snapshot = MaterialDeleteSnapshot(
-                    user.id, material.id, material.revision, now, impact
-                )
                 await invalidate_materials(database, [material.id], now)
                 user.input_revision += 1
-                review = bool(impact.knowledge_point_ids)
                 response = DeleteResponse(
                     resource_type="material",
                     resource_id=material.id,
                     deleted=True,
                     counts=snapshot.counts(),
                     input_revision=user.input_revision,
-                    plan_impact=PlanImpact(
-                        review_suggested=review,
-                        affected_task_keys=list(impact.affected_task_keys),
-                        reasons=["PLANNING_INPUT_CHANGED"] if review else [],
+                    plan_impact=planning_input_impact(
+                        impact.affected_task_keys, review_suggested=bool(impact.knowledge_point_ids)
                     ),
                 )
                 database.add(

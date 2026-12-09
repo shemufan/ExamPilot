@@ -5,7 +5,11 @@ from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.application.errors import ContractError
-from app.application.schemas.api.generated import Availability, AvailabilityPutRequest
+from app.application.schemas.api.generated import (
+    Availability,
+    AvailabilityMutationResponse,
+    AvailabilityPutRequest,
+)
 from app.infrastructure.db.models.availability import AvailabilityRow
 from app.infrastructure.db.repositories.account_sessions import (
     check_csrf,
@@ -13,6 +17,12 @@ from app.infrastructure.db.repositories.account_sessions import (
     lock_active_session,
     refresh_idle_expiration,
 )
+from app.infrastructure.db.repositories.plan_data import active_version, load_scope, task_progress
+from app.infrastructure.db.repositories.plan_impact import (
+    availability_plan_impact,
+    planning_input_impact,
+)
+from app.infrastructure.db.repositories.plans import current_plan_tasks
 
 
 def _availability_from_row(row: AvailabilityRow) -> Availability:
@@ -46,7 +56,7 @@ class PostgresAvailabilityRepository:
 
     async def replace_availability(
         self, token_hash: bytes, csrf_token: str | None, payload: AvailabilityPutRequest
-    ) -> tuple[Availability, int]:
+    ) -> AvailabilityMutationResponse:
         fields = {
             "timezone": payload.timezone,
             "planning_start_at": payload.planning_start_at,
@@ -68,17 +78,39 @@ class PostgresAvailabilityRepository:
                         "可用学习时间已更新，请刷新后重试。",
                         details={"expectedRevision": payload.revision, "currentRevision": revision},
                     )
-                if row is None:
-                    row = AvailabilityRow(user_id=user.id, revision=1, **fields)
-                    database.add(row)
+                impact = planning_input_impact()
+                if row is None or any(
+                    getattr(row, field) != value for field, value in fields.items()
+                ):
+                    plan = await active_version(database, user.id)
+                    before = []
+                    if plan is not None:
+                        progress = await task_progress(database, user.id)
+                        scope = await load_scope(database, user.id, plan.course_ids)
+                        try:
+                            before = await current_plan_tasks(database, plan, progress, scope, now)
+                        except ContractError as error:
+                            # An older configuration can contain a nonexistent local time.
+                            if error.code != "INVALID_INPUT":
+                                raise
+                    if row is None:
+                        row = AvailabilityRow(user_id=user.id, revision=1, **fields)
+                        database.add(row)
+                    else:
+                        for field, value in fields.items():
+                            setattr(row, field, value)
+                        row.revision += 1
                     user.input_revision += 1
-                elif any(getattr(row, field) != value for field, value in fields.items()):
-                    for field, value in fields.items():
-                        setattr(row, field, value)
-                    row.revision += 1
-                    user.input_revision += 1
+                    if plan is not None:
+                        await database.flush()
+                        after = await current_plan_tasks(database, plan, progress, scope, now)
+                        impact = availability_plan_impact(before, after)
 
                 refresh_idle_expiration(current_session, now)
-                return _availability_from_row(row), user.input_revision
+                return AvailabilityMutationResponse(
+                    availability=_availability_from_row(row),
+                    input_revision=user.input_revision,
+                    plan_impact=impact,
+                )
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None

@@ -5,7 +5,6 @@ from app.application.ports.availability import AvailabilityWriteRepository
 from app.application.schemas.api.generated import (
     AvailabilityMutationResponse,
     AvailabilityPutRequest,
-    PlanImpact,
     WeeklySlot,
 )
 from app.domain.availability import AvailabilitySlot, ordered_daily_slots
@@ -68,12 +67,4 @@ class AvailabilityWriteService:
                 "date_overrides": date_overrides,
             }
         )
-        availability, input_revision = await self.availability.replace_availability(
-            token_hash, csrf_token, normalized
-        )
-        # Published plans have no persistence yet, so there are no active tasks to review.
-        return AvailabilityMutationResponse(
-            availability=availability,
-            input_revision=input_revision,
-            plan_impact=PlanImpact(review_suggested=False, affected_task_keys=[], reasons=[]),
-        )
+        return await self.availability.replace_availability(token_hash, csrf_token, normalized)

@@ -25,6 +25,7 @@ from app.domain.scheduling.schemas import (
     ScheduleTask,
     TimeWindow,
 )
+from app.domain.validation import canonical_uuid
 from app.infrastructure.db.models.assessment import MasteryRow
 from app.infrastructure.db.models.availability import AvailabilityRow
 from app.infrastructure.db.models.course import CourseRow
@@ -37,7 +38,6 @@ from app.infrastructure.db.models.material_result import (
 from app.infrastructure.db.models.model_consent import ModelConsentRow
 from app.infrastructure.db.models.plan import PlanTaskProgressRow, PlanVersionRow
 from app.infrastructure.db.models.user import UserRow
-from app.infrastructure.db.repositories.materials import _canonical_uuid
 
 PLAN_JOB_KINDS = frozenset({"plan_generation", "replan"})
 PLAN_BUDGET_MICROS = 500_000
@@ -65,7 +65,7 @@ async def require_plan_consent(
     consent_id: str,
     now: datetime,
 ) -> None:
-    row = await database.get(ModelConsentRow, consent_id) if _canonical_uuid(consent_id) else None
+    row = await database.get(ModelConsentRow, consent_id) if canonical_uuid(consent_id) else None
     details = {"purpose": "plan_generation", "courseIds": course_ids}
     if (
         row is None
@@ -135,7 +135,7 @@ async def load_scope(
 ) -> Scope:
     query = select(CourseRow).where(CourseRow.user_id == user_id, CourseRow.deleted_at.is_(None))
     if course_ids is not None:
-        query = query.where(CourseRow.id.in_([key for key in course_ids if _canonical_uuid(key)]))
+        query = query.where(CourseRow.id.in_([key for key in course_ids if canonical_uuid(key)]))
     courses = {row.id: row for row in await database.scalars(query.order_by(CourseRow.id))}
     point_records = (
         await database.execute(
