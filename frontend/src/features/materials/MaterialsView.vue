@@ -838,7 +838,11 @@ const statuses = {
                   v-if="source.valid"
                   :to="{
                     path: '/learning',
-                    query: { material: source.materialId, page: source.page },
+                    query: {
+                      material: source.materialId,
+                      page: source.page,
+                      ...(mockEnabled ? {} : { chunk: source.chunkId }),
+                    },
                   }"
                   >{{ source.fileName }} · P.{{ source.page }}</RouterLink
                 >
@@ -934,6 +938,7 @@ const statuses = {
               query: {
                 material: hit.source.materialId,
                 page: hit.source.page,
+                chunk: hit.source.chunkId,
               },
             }"
             >{{ hit.source.fileName }} · P.{{ hit.source.page }}</RouterLink

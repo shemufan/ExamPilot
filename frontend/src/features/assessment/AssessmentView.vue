@@ -44,6 +44,7 @@ const remoteAnswers = ref<Record<string, Schema["OptionId"]>>({});
 const remoteResult = ref<Schema["AssessmentResult"] | null>(null);
 const remoteMastery = ref<Schema["Mastery"][]>([]);
 const knowledgeTitles = ref<Record<string, string>>({});
+const eligiblePointCount = ref<number | null>(null);
 const modeDescription = computed(
   () =>
     ({
@@ -140,6 +141,7 @@ watch(
     remoteList.value = [];
     remoteMastery.value = [];
     knowledgeTitles.value = {};
+    eligiblePointCount.value = null;
     try {
       const [data, masteryItems, points] = await Promise.all([
         apiClient.get<Schema["AssessmentList"]>(
@@ -154,6 +156,9 @@ watch(
       knowledgeTitles.value = Object.fromEntries(
         points.map((point) => [point.id, point.title]),
       );
+      eligiblePointCount.value = points.filter(
+        (point) => point.included && point.eligibleForAssessment,
+      ).length;
       const nextScores: Record<string, string> = {};
       for (const item of masteryItems) {
         nextScores[item.knowledgePointId] =
@@ -573,6 +578,10 @@ function submit() {
             </button>
             <RouterLink to="/consents">模型授权</RouterLink>
           </form>
+          <p v-if="eligiblePointCount === 0" class="ep-hint">
+            当前课程暂无关联有效讲义来源的可出题知识点，请先在「课程资料」上传并解析
+            PDF，或为知识点绑定资料来源。
+          </p>
         </div>
       </article>
 
@@ -759,7 +768,11 @@ function submit() {
                   v-if="source.valid"
                   :to="{
                     path: '/learning',
-                    query: { material: source.materialId, page: source.page },
+                    query: {
+                      material: source.materialId,
+                      page: source.page,
+                      chunk: source.chunkId,
+                    },
                   }"
                   >{{ source.fileName }} · P.{{ source.page }}</RouterLink
                 >

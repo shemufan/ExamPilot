@@ -8,6 +8,7 @@ import { daysToExam, useCourses, type Course } from "../../workspace/courses";
 import {
   confirmDeleteCourse,
   createCourse,
+  getCourse,
   previewDeleteCourse,
   updateCourse,
 } from "./api";
@@ -127,7 +128,7 @@ async function add() {
   }
 }
 
-function startEdit(course: Course) {
+async function startEdit(course: Course) {
   editingId.value = course.id;
   editName.value = course.name;
   editDescription.value = course.description;
@@ -136,6 +137,18 @@ function startEdit(course: Course) {
   editRevision.value = course.revision;
   actionError.value = "";
   actionNotice.value = "";
+  if (mockEnabled) return;
+  try {
+    const latest = await getCourse(course.id);
+    if (editingId.value !== course.id) return;
+    editName.value = latest.name;
+    editDescription.value = latest.description;
+    editExam.value = toLocalInput(latest.examAt);
+    editPriority.value = latest.priority;
+    editRevision.value = latest.revision;
+  } catch {
+    /* 保留列表中已有字段继续编辑，提交时仍受 revision 乐观锁校验。 */
+  }
 }
 
 async function saveEdit() {

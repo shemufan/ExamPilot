@@ -240,7 +240,11 @@ async function ask(append = false) {
                     class="ep-button"
                     :to="{
                       path: '/learning',
-                      query: { material: item.materialId, page: item.page },
+                      query: {
+                        material: item.materialId,
+                        page: item.page,
+                        ...(mockEnabled ? {} : { chunk: item.key }),
+                      },
                     }"
                     ><Document class="ep-icon" aria-hidden="true" />{{
                       item.fileName
@@ -288,7 +292,11 @@ async function ask(append = false) {
                     class="ep-button"
                     :to="{
                       path: '/learning',
-                      query: { material: item.materialId, page: item.page },
+                      query: {
+                        material: item.materialId,
+                        page: item.page,
+                        ...(mockEnabled ? {} : { chunk: item.key }),
+                      },
                     }"
                     ><Document class="ep-icon" aria-hidden="true" />{{
                       item.fileName
@@ -356,7 +364,11 @@ async function ask(append = false) {
                 v-if="item.valid"
                 :to="{
                   path: '/learning',
-                  query: { material: item.materialId, page: item.page },
+                  query: {
+                    material: item.materialId,
+                    page: item.page,
+                    ...(mockEnabled ? {} : { chunk: item.key }),
+                  },
                 }"
                 ><strong>{{ item.fileName }}</strong
                 ><small>第 {{ item.page }} 页</small></RouterLink
