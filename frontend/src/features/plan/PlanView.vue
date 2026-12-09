@@ -173,7 +173,7 @@ const calendar = computed<CalendarOptions>(() => ({
   firstDay: 0,
   height: "auto",
   datesSet: updateCalendarRange,
-  headerToolbar: { left: "prev,title,next", center: "", right: "today" },
+  headerToolbar: { left: "prev title next", center: "", right: "today" },
   eventTimeFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
   events: visible.value.map((item) => ({
     id: item.key,
@@ -549,15 +549,13 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
                 type="button"
                 @click="openCalendarTask(event.event.id)"
               >
-                <small
+                <span class="calendar-task-meta"
                   >{{ event.timeText }} ·
-                  {{ event.event.extendedProps.minutes }} 分钟</small
+                  {{ event.event.extendedProps.minutes }} 分钟</span
                 ><strong>{{ event.event.title }}</strong
-                ><small
+                ><span class="calendar-task-course"
                   >{{ event.event.extendedProps.course
-                  }}<span v-if="event.event.extendedProps.done">
-                    · 已完成</span
-                  ></small
+                  }}<em v-if="event.event.extendedProps.done">已完成</em></span
                 >
               </button>
             </template>
@@ -678,15 +676,41 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
         <article
           v-if="!mockEnabled"
           id="plan-controls"
-          class="ep-card ep-fields"
+          class="ep-card plan-version-card"
         >
           <header class="ep-card-head">
-            <h2>计划版本</h2>
-            <span class="ep-badge">{{
+            <div>
+              <div class="ep-kicker">HISTORY</div>
+              <h2>计划版本</h2>
+            </div>
+            <span class="ep-badge" :data-state="remote ? 'ready' : undefined">{{
               remote ? "生效中 V" + remote.versionNumber : "待发布"
             }}</span>
           </header>
-          <div class="ep-actions">
+
+          <div
+            v-if="remoteDraft"
+            class="ep-tabs plan-view-tabs"
+            role="group"
+            aria-label="切换计划视图"
+          >
+            <button
+              type="button"
+              :aria-pressed="!showDraft"
+              @click="showDraft = false"
+            >
+              当前计划
+            </button>
+            <button
+              type="button"
+              :aria-pressed="showDraft"
+              @click="showDraft = true"
+            >
+              待确认草案
+            </button>
+          </div>
+
+          <div class="plan-version-actions">
             <button
               v-if="!remote"
               class="primary"
@@ -713,20 +737,10 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
                 手动改期草案
               </button>
             </template>
-            <button
-              v-if="remoteDraft"
-              type="button"
-              :aria-pressed="showDraft"
-              @click="showDraft = !showDraft"
-            >
-              {{ showDraft ? "查看当前计划" : "查看待确认草案" }}
-            </button>
-            <RouterLink to="/availability">配置可用时间</RouterLink>
-            <RouterLink to="/consents">模型授权</RouterLink>
           </div>
 
-          <label v-if="remoteVersions.length">
-            查看计划版本
+          <label v-if="remoteVersions.length" class="plan-version-select">
+            历史版本
             <select
               class="ep-control"
               :value="viewingHistory?.id ?? ''"
@@ -749,18 +763,34 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
             </select>
           </label>
 
-          <div v-if="remoteDraft" class="ep-card ep-fields">
-            <h3>
-              待确认草案 ·
-              {{ draftModeLabels[remoteDraft.mode] ?? remoteDraft.mode }} ·
-              可行性：{{
-                feasibilityLabels[remoteDraft.feasibility] ??
-                remoteDraft.feasibility
-              }}
-              <span v-if="remoteDraft.stale" class="ep-badge">已过期</span>
-            </h3>
+          <div v-if="remoteDraft" class="plan-draft-box ep-fields">
+            <div class="ep-card-head">
+              <strong>待确认草案</strong>
+              <span
+                class="ep-badge"
+                :data-state="
+                  remoteDraft.stale
+                    ? 'failed'
+                    : remoteDraft.feasibility === 'feasible'
+                      ? 'ready'
+                      : undefined
+                "
+                >{{
+                  remoteDraft.stale
+                    ? "已过期"
+                    : (feasibilityLabels[remoteDraft.feasibility] ??
+                      remoteDraft.feasibility)
+                }}</span
+              >
+            </div>
+            <dl class="plan-draft-meta">
+              <dt>规划方式</dt>
+              <dd>
+                {{ draftModeLabels[remoteDraft.mode] ?? remoteDraft.mode }}
+              </dd>
+            </dl>
             <label>
-              调整第一项未完成必做任务开始时间
+              调整首项未完成必做任务时间
               <input
                 type="time"
                 :disabled="busy"
@@ -800,7 +830,7 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
                 </li>
               </ul>
             </div>
-            <div class="ep-actions">
+            <div class="plan-draft-actions">
               <button
                 class="primary"
                 type="button"
@@ -818,27 +848,62 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
               </button>
             </div>
           </div>
+
+          <div class="plan-version-links">
+            <RouterLink to="/availability">配置可用时间</RouterLink>
+            <RouterLink to="/consents">模型授权</RouterLink>
+          </div>
         </article>
 
-        <article v-if="mockEnabled" id="plan-controls" class="ep-card">
+        <article
+          v-if="mockEnabled"
+          id="plan-controls"
+          class="ep-card plan-version-card"
+        >
           <header class="ep-card-head">
-            <h2>计划版本</h2>
-            <span class="ep-badge">{{
-              version ? "已应用 V" + version : "待确认"
-            }}</span>
+            <div>
+              <div class="ep-kicker">HISTORY</div>
+              <h2>计划版本</h2>
+            </div>
+            <span
+              class="ep-badge"
+              :data-state="version ? 'ready' : undefined"
+              >{{ version ? "已应用 V" + version : "待确认" }}</span
+            >
           </header>
-          <div class="ep-actions">
+
+          <div
+            v-if="draft"
+            class="ep-tabs plan-view-tabs"
+            role="group"
+            aria-label="切换计划视图"
+          >
             <button
-              v-if="draft"
+              type="button"
+              :aria-pressed="!showDraft"
+              @click="showDraft = false"
+            >
+              当前计划
+            </button>
+            <button
               type="button"
               :aria-pressed="showDraft"
-              @click="showDraft = !showDraft"
+              @click="showDraft = true"
             >
-              {{ showDraft ? "查看当前计划" : "查看计划草案" }}
+              计划草案
             </button>
-            <span v-if="version">已应用版本 V{{ version }}</span>
           </div>
-          <div v-if="draft" class="ep-fields">
+
+          <div v-if="version" class="plan-version-row">
+            <strong>V{{ version }} 正式计划</strong>
+            <small>当前生效安排</small>
+          </div>
+
+          <div v-if="draft" class="plan-draft-box ep-fields">
+            <div class="ep-card-head">
+              <strong>草案参数校验</strong>
+              <span class="ep-badge">本地演示</span>
+            </div>
             <label
               >每日可学习分钟数<input
                 v-model.number="dailyMinutes"
@@ -847,14 +912,14 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
                 max="720"
             /></label>
             <label
-              >调整第一项未完成任务的开始时间<input
+              >调整首项未完成任务开始时间<input
                 type="time"
                 @change="adjustFirst"
             /></label>
             <ul v-if="issues.length" class="ep-error" role="alert">
               <li v-for="message in issues" :key="message">{{ message }}</li>
             </ul>
-            <div class="ep-actions">
+            <div class="plan-draft-actions">
               <button
                 class="primary"
                 type="button"
@@ -875,97 +940,236 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
 <style scoped>
 .plan-layout {
   display: grid;
-  grid-template-columns: minmax(0, 2.8fr) minmax(245px, 1fr);
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: 18px;
   align-items: start;
 }
 .plan-layout > *,
 .plan-sidebar {
   min-width: 0;
 }
-.plan-sidebar .ep-actions {
-  align-items: stretch;
-}
-.plan-sidebar .ep-actions button {
-  justify-content: flex-start;
-}
 .plan-sidebar .ep-card {
   margin-top: 0;
 }
 .plan-sidebar {
   display: grid;
-  gap: 12px;
+  gap: 16px;
 }
 #plan-controls {
   scroll-margin-top: 80px;
 }
+.plan-version-card {
+  display: grid;
+  gap: 14px;
+}
+.plan-view-tabs {
+  width: 100%;
+}
+.plan-version-actions {
+  display: grid;
+  gap: 8px;
+}
+.plan-version-actions button {
+  width: 100%;
+}
+.plan-version-select {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.plan-version-row {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-alt);
+}
+.plan-version-row strong,
+.plan-version-row small {
+  display: block;
+}
+.plan-version-row strong {
+  font-size: 12.5px;
+}
+.plan-version-row small {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.plan-draft-box {
+  padding: 14px;
+  border-radius: 9px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-alt);
+}
+.plan-draft-meta {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  margin: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 12px;
+}
+.plan-draft-meta dt {
+  color: var(--muted);
+}
+.plan-draft-meta dd {
+  margin: 0;
+  font-weight: 600;
+}
+.plan-draft-actions {
+  display: grid;
+  gap: 8px;
+  padding-top: 4px;
+}
+.plan-draft-actions button {
+  width: 100%;
+}
+.plan-version-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12px;
+}
+.plan-version-links a {
+  text-decoration: none;
+  color: var(--muted);
+}
+.plan-version-links a:hover {
+  color: var(--accent);
+}
 .plan-pending {
-  border-color: color-mix(in srgb, #e99b3c 38%, var(--line));
-  border-inline-start-color: #e99b3c;
+  border-color: color-mix(in srgb, #c88932 32%, var(--line));
+  border-inline-start-color: #c88932;
   background: var(--warning-soft);
   color: var(--warning);
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 .plan-pending small {
   color: var(--muted);
 }
 .plan-pending-btn {
-  background: #e99b3c;
-  border-color: transparent;
-  color: #ffffff;
+  background: var(--surface);
+  border-color: color-mix(in srgb, #c88932 40%, var(--line));
+  color: var(--warning);
 }
 .plan-pending-btn:hover {
-  background: #d58829;
-  border-color: transparent;
-  color: #ffffff;
+  background: color-mix(in srgb, #c88932 10%, var(--surface));
+  border-color: #c88932;
+  color: var(--warning);
 }
 .plan-calendar-shell {
   overflow-x: auto;
-  margin-top: 12px;
+  margin-top: 14px;
 }
 .plan-calendar-shell :deep(.fc) {
-  min-width: 470px;
-  --fc-border-color: var(--line);
-  --fc-today-bg-color: var(--soft);
+  min-width: 560px;
+  --fc-border-color: var(--line-soft);
+  --fc-today-bg-color: color-mix(in srgb, var(--accent) 4%, var(--surface));
   --fc-page-bg-color: var(--surface);
   --fc-neutral-bg-color: var(--surface-alt);
 }
-.plan-calendar-shell :deep(.fc-toolbar) {
-  margin-bottom: 12px;
+.plan-calendar-shell :deep(.fc-header-toolbar) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
 }
 .plan-calendar-shell :deep(.fc-toolbar-chunk) {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+.plan-calendar-shell :deep(.fc-toolbar-chunk > *) {
+  margin: 0 !important;
 }
 .plan-calendar-shell :deep(.fc-toolbar-title) {
-  font-size: 16px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  white-space: nowrap;
+  padding-inline: 4px;
+}
+.plan-calendar-shell :deep(.fc-prev-button),
+.plan-calendar-shell :deep(.fc-next-button) {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
 }
 .plan-calendar-shell :deep(.fc-col-header-cell) {
   background: var(--surface-alt);
-  padding: 4px 0;
+  padding: 8px 4px;
 }
 .plan-calendar-shell :deep(.fc-col-header-cell-cushion) {
   color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.plan-calendar-shell :deep(.fc-col-header-cell.fc-day-today) {
+  background: var(--soft);
+}
+.plan-calendar-shell
+  :deep(.fc-col-header-cell.fc-day-today .fc-col-header-cell-cushion) {
+  color: var(--accent);
 }
 .plan-calendar-shell :deep(.fc-daygrid-day) {
-  height: 310px;
+  height: 320px;
+}
+.plan-calendar-shell :deep(.fc-daygrid-day-top) {
+  padding: 4px 6px 2px;
+}
+.plan-calendar-shell :deep(.fc-daygrid-day-number) {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: none;
 }
 .plan-calendar-shell :deep(.fc-daygrid-day-frame) {
   background: linear-gradient(var(--line-soft) 1px, transparent 1px);
-  background-size: 100% 56px;
+  background-size: 100% 60px;
+}
+.plan-calendar-shell :deep(.fc-daygrid-day-events) {
+  padding: 4px 5px 8px;
+  margin: 0;
+}
+.plan-calendar-shell :deep(.fc-daygrid-event-harness) {
+  margin: 0 0 7px !important;
+}
+.plan-calendar-shell :deep(.fc-daygrid-event-harness:last-child) {
+  margin-bottom: 0 !important;
 }
 .plan-calendar-shell :deep(.fc-daygrid-event) {
-  background: color-mix(in srgb, var(--accent-fill) 10%, var(--surface));
+  margin: 0 !important;
+  background: color-mix(in srgb, var(--accent-fill) 5%, var(--surface));
   color: var(--ink);
-  border: 0;
+  border: 1px solid color-mix(in srgb, var(--accent-fill) 18%, var(--line));
   border-inline-start: 3px solid var(--accent-fill);
-  border-radius: 6px;
+  border-radius: 7px;
   padding: 0;
+  box-shadow: 0 1px 2px rgba(17, 29, 44, 0.04);
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease,
+    transform 0.14s ease;
+}
+.plan-calendar-shell :deep(.fc-daygrid-event:hover) {
+  border-color: var(--soft-line);
+  box-shadow: 0 3px 8px rgba(17, 29, 44, 0.07);
+  transform: translateY(-1px);
 }
 .plan-calendar-shell :deep(.fc-daygrid-event.task-secondary) {
-  background: color-mix(in srgb, var(--accent-alt) 12%, var(--surface));
-  color: var(--ink);
+  background: color-mix(in srgb, var(--accent-alt) 6%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent-alt) 22%, var(--line));
   border-inline-start-color: var(--accent-alt);
 }
 .plan-calendar-shell :deep(.fc-daygrid-event.task-main) {
@@ -974,43 +1178,69 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
 .plan-calendar-shell :deep(.calendar-task-content) {
   display: grid;
   justify-items: start;
-  gap: 2px;
+  align-content: start;
+  gap: 4px;
   width: 100%;
-  min-height: 61px;
-  padding: 6px;
+  min-height: 68px;
+  padding: 8px 9px;
   border: 0;
   text-align: left;
   color: inherit;
   background: transparent;
   white-space: normal;
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 1.38;
   overflow-wrap: anywhere;
 }
-.calendar-task-content small {
-  font-size: 10px;
+.calendar-task-meta {
+  font-size: 10.5px;
   font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.calendar-task-content strong {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.calendar-task-course {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.calendar-task-course em {
+  font-style: normal;
+  font-weight: 650;
+  color: var(--positive);
 }
 .plan-task-details {
-  margin-top: 14px;
-  padding-top: 9px;
-  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
 }
 .plan-task-details summary {
   cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--accent);
 }
 .plan-calendar-shell :deep(.fc-daygrid-event.task-optional) {
   background: var(--warning-soft);
-  color: var(--warning);
-  border-inline-start-color: #e99b3c;
+  border-color: color-mix(in srgb, #c88932 28%, var(--line));
+  border-inline-start-color: #c88932;
 }
 .plan-calendar-shell :deep(.fc-daygrid-event.task-done) {
-  background: var(--positive-soft);
-  color: var(--positive);
+  background: var(--surface-alt);
+  border-color: var(--line-soft);
   border-inline-start-color: var(--positive);
-  opacity: 0.78;
+  opacity: 0.82;
 }
 .plan-calendar-shell :deep(.fc-daygrid-event.task-done strong) {
+  color: var(--muted);
   text-decoration: line-through;
 }
 .plan-calendar-shell :deep(.fc-event-title) {
@@ -1022,18 +1252,33 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
 .plan-calendar-shell :deep(.fc-daygrid-dot-event .fc-event-title) {
   flex-basis: 100%;
 }
+.plan-calendar-shell :deep(.calendar-task-content:hover) {
+  background: transparent;
+  border-color: transparent;
+}
 .plan-calendar-shell :deep(.fc-daygrid-dot-event) {
-  flex-wrap: wrap;
+  display: block;
+  padding: 0;
 }
 .plan-calendar-shell :deep(.fc-button) {
   background: var(--surface);
   color: var(--ink);
   border-color: var(--line);
   border-radius: 7px;
+  min-height: 32px;
   font-size: 12px;
   font-weight: 600;
-  padding: 5px 11px;
+  padding: 0 12px;
   box-shadow: none;
+}
+.plan-calendar-shell :deep(.fc-prev-button),
+.plan-calendar-shell :deep(.fc-next-button) {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--muted);
+  display: inline-grid;
+  place-items: center;
 }
 .plan-calendar-shell :deep(.fc-button:hover:not(:disabled)) {
   background: var(--surface-alt);
