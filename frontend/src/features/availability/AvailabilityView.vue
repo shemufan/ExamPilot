@@ -27,6 +27,73 @@ const error = ref("");
 const notice = ref("");
 const impactReasons = ref<string[]>([]);
 const affectedTaskCount = ref(0);
+const savedSnapshot = ref("");
+
+function parseSlotMinutes(value: string) {
+  if (value === "24:00") return 24 * 60;
+  const match = value.match(/^(\d{2}):(\d{2})$/);
+  if (!match) return NaN;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+const weeklySummary = computed(() => {
+  let minutes = 0;
+  const days = new Set<number>();
+  for (const slot of weeklySlots.value) {
+    const start = parseSlotMinutes(slot.start);
+    const end = parseSlotMinutes(slot.end);
+    if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+      minutes += end - start;
+      days.add(slot.weekday);
+    }
+  }
+  return {
+    hours: (minutes / 60).toFixed(1),
+    days: days.size,
+  };
+});
+
+const hasUnsavedChanges = computed(
+  () =>
+    !mockEnabled &&
+    savedSnapshot.value !== "" &&
+    JSON.stringify(draftPayload.value) !== savedSnapshot.value,
+);
+
+const weeklyPresets = [
+  {
+    label: "工作日晚上",
+    slots: [1, 2, 3, 4, 5].map((weekday) => ({
+      weekday,
+      start: "19:00",
+      end: "21:30",
+    })),
+  },
+  {
+    label: "每日早晚",
+    slots: [1, 2, 3, 4, 5, 6, 7].flatMap((weekday) => [
+      { weekday, start: "09:00", end: "11:00" },
+      { weekday, start: "19:00", end: "21:00" },
+    ]),
+  },
+  {
+    label: "周末强化",
+    slots: [6, 7].flatMap((weekday) => [
+      { weekday, start: "09:00", end: "12:00" },
+      { weekday, start: "14:00", end: "17:00" },
+    ]),
+  },
+] as const;
+
+function applyWeeklyPreset(slots: readonly Schema["WeeklySlot"][]) {
+  weeklySlots.value = slots.map((item) => ({ ...item }));
+}
+
+function sortWeeklySlots() {
+  weeklySlots.value = [...weeklySlots.value].sort(
+    (a, b) => a.weekday - b.weekday || a.start.localeCompare(b.start),
+  );
+}
 
 function toIsoMinutes(localValue: string) {
   if (!localValue) return "";
@@ -96,6 +163,7 @@ async function load() {
       dailyLimitMinutes: item.dailyLimitMinutes ?? null,
       slots: item.slots.map((slot) => ({ ...slot })),
     }));
+    savedSnapshot.value = JSON.stringify(draftPayload.value);
   } catch (cause) {
     error.value =
       cause instanceof ApiError
@@ -154,6 +222,7 @@ async function submit() {
   try {
     const response = await saveAvailability(draftPayload.value);
     revision.value = response.availability.revision;
+    savedSnapshot.value = JSON.stringify(draftPayload.value);
     notice.value = `可用时间已保存（修订 r${revision.value}）。`;
     if (response.planImpact.reviewSuggested) {
       impactReasons.value = response.planImpact.reasons;
@@ -230,8 +299,33 @@ async function submit() {
       </div>
 
       <div class="availability-section">
-        <div class="availability-section-head">
-          <h2>每周常规时段</h2>
+        <div class="ep-card-head availability-section-head">
+          <div class="ep-row">
+            <h2>每周常规时段</h2>
+            <span class="ep-badge"
+              >覆盖 {{ weeklySummary.days }} 天 · 共 {{ weeklySummary.hours }}h
+              / 周</span
+            >
+          </div>
+          <div class="ep-actions availability-presets">
+            <button
+              v-for="preset in weeklyPresets"
+              :key="preset.label"
+              type="button"
+              class="availability-preset-btn"
+              @click="applyWeeklyPreset(preset.slots)"
+            >
+              {{ preset.label }}
+            </button>
+            <button
+              v-if="weeklySlots.length > 1"
+              type="button"
+              class="availability-preset-btn"
+              @click="sortWeeklySlots"
+            >
+              按星期排序
+            </button>
+          </div>
         </div>
         <ul v-if="weeklySlots.length" class="ep-list slot-list">
           <li
@@ -359,6 +453,13 @@ async function submit() {
         <span v-if="!mockEnabled" class="ep-hint"
           >当前修订 r{{ revision }}</span
         >
+        <span
+          v-if="hasUnsavedChanges"
+          class="ep-badge"
+          data-state="pending"
+          role="status"
+          >有未保存修改</span
+        >
       </div>
     </form>
   </section>
@@ -423,5 +524,11 @@ async function submit() {
 .availability-footer {
   padding-top: 16px;
   border-top: 1px solid var(--line-soft);
+}
+.availability-preset-btn {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: 12px;
+  color: var(--muted);
 }
 </style>

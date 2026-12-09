@@ -58,6 +58,7 @@ const route = useRoute();
 const router = useRouter();
 const search = ref("");
 const searchOpen = ref(false);
+const searchActiveIndex = ref(0);
 const searchBox = ref<HTMLElement | null>(null);
 const searchInput = ref<HTMLInputElement | null>(null);
 const preferencesDialog = ref<HTMLDialogElement | null>(null);
@@ -114,10 +115,10 @@ const accountName = computed(
 );
 const matches = computed(() => {
   const term = search.value.trim().toLocaleLowerCase();
-  const pages = destinations.filter((item) =>
-    item.label.toLocaleLowerCase().includes(term),
-  );
-  if (!term) return pages.slice(0, 5);
+  const pages = destinations
+    .filter((item) => item.label.toLocaleLowerCase().includes(term))
+    .map((item) => ({ ...item, kind: "页面" as const }));
+  if (!term) return pages.slice(0, 6);
   return [
     ...(mockEnabled || user.value ? courses.value : [])
       .filter((course) => course.name.toLocaleLowerCase().includes(term))
@@ -125,15 +126,21 @@ const matches = computed(() => {
         path: "/courses",
         label: course.name,
         courseId: course.id,
+        kind: "课程" as const,
       })),
     ...pages,
   ].slice(0, 8);
+});
+
+watch(matches, () => {
+  searchActiveIndex.value = 0;
 });
 
 function navigate(target: { path: string; courseId?: string }) {
   if (target.courseId) select(target.courseId);
   searchOpen.value = false;
   search.value = "";
+  searchActiveIndex.value = 0;
   if (target.path === "/preferences") {
     void openPreferences();
     return;
@@ -141,6 +148,17 @@ function navigate(target: { path: string; courseId?: string }) {
   void router
     .push(target.path)
     .then(() => document.getElementById("main-content")?.focus());
+}
+function moveSearchSelection(step: number) {
+  if (!matches.value.length) return;
+  searchOpen.value = true;
+  searchActiveIndex.value =
+    (searchActiveIndex.value + step + matches.value.length) %
+    matches.value.length;
+}
+function submitSearch() {
+  const target = matches.value[searchActiveIndex.value] ?? matches.value[0];
+  if (target) navigate(target);
 }
 function closeSearch(event: FocusEvent) {
   if (
@@ -155,6 +173,15 @@ function keyboardSearch(event: KeyboardEvent) {
     event.preventDefault();
     searchOpen.value = true;
     searchInput.value?.focus();
+  }
+}
+function closeNotificationsOnOutsideClick(event: MouseEvent) {
+  if (
+    notifications.value?.open &&
+    event.target instanceof Node &&
+    !notifications.value.contains(event.target)
+  ) {
+    notifications.value.open = false;
   }
 }
 watch(
@@ -182,6 +209,7 @@ let clockTimer: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
   clockTimer = setInterval(updateExamClock, 30000);
   window.addEventListener("keydown", keyboardSearch);
+  document.addEventListener("click", closeNotificationsOnOutsideClick);
   void loadSession().catch(() => {
     /* 账号页显示会话错误。 */
   });
@@ -189,6 +217,7 @@ onMounted(() => {
 onUnmounted(() => {
   clearInterval(clockTimer);
   window.removeEventListener("keydown", keyboardSearch);
+  document.removeEventListener("click", closeNotificationsOnOutsideClick);
 });
 </script>
 
@@ -268,23 +297,22 @@ onUnmounted(() => {
             searchInput?.focus();
           "
         >
-          <form
-            role="search"
-            @submit.prevent="matches[0] && navigate(matches[0])"
-          >
+          <form role="search" @submit.prevent="submitSearch">
             <Search class="ep-icon" aria-hidden="true" />
             <input
               ref="searchInput"
               v-model="search"
               type="search"
-              aria-label="搜索课程、知识点或页面"
-              placeholder="搜索课程、知识点或页面"
+              aria-label="搜索课程或页面"
+              placeholder="搜索课程或页面…"
               aria-controls="workspace-search-results"
               @focus="
                 searchOpen = true;
                 if (user && !courses.length) void refresh();
               "
               @input="searchOpen = true"
+              @keydown.down.prevent="moveSearchSelection(1)"
+              @keydown.up.prevent="moveSearchSelection(-1)"
             />
             <kbd>Ctrl K</kbd>
           </form>
@@ -295,12 +323,16 @@ onUnmounted(() => {
           >
             <p v-if="!matches.length" role="status">没有匹配的页面或课程</p>
             <button
-              v-for="item in matches"
+              v-for="(item, index) in matches"
               :key="('courseId' in item ? item.courseId : '') + item.path"
               type="button"
+              :data-active="index === searchActiveIndex"
+              @mouseenter="searchActiveIndex = index"
               @click="navigate(item)"
             >
-              <Document class="ep-icon" aria-hidden="true" />{{ item.label }}
+              <Document class="ep-icon" aria-hidden="true" />
+              <span class="ep-search-label">{{ item.label }}</span>
+              <span class="ep-badge">{{ item.kind }}</span>
             </button>
           </div>
         </div>

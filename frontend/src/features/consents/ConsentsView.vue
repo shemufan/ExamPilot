@@ -26,6 +26,15 @@ const loading = ref(false);
 const busy = ref(false);
 const error = ref("");
 const notice = ref("");
+const recordFilter = ref<"active" | "all">("active");
+const filteredConsents = computed(() =>
+  recordFilter.value === "active"
+    ? consents.value.filter((item) => item.status === "active")
+    : consents.value,
+);
+const activeConsentCount = computed(
+  () => consents.value.filter((item) => item.status === "active").length,
+);
 
 const requiredCategories = computed(
   () => CONSENT_DATA_CATEGORIES[purpose.value],
@@ -193,11 +202,31 @@ async function revoke(id: string) {
           </select></label
         >
         <div class="consent-group">
-          <strong class="consent-label">
-            授权课程（{{
-              multiCourseAllowed ? "可多选 1–10 门" : "本用途限选 1 门"
-            }}）
-          </strong>
+          <div class="ep-card-head">
+            <strong class="consent-label">
+              授权课程（{{
+                multiCourseAllowed ? "可多选 1–10 门" : "本用途限选 1 门"
+              }}）
+            </strong>
+            <div
+              v-if="multiCourseAllowed && courses.length > 1"
+              class="ep-actions consent-presets"
+            >
+              <button
+                type="button"
+                @click="
+                  selectedCourseIds = courses
+                    .slice(0, 10)
+                    .map((item) => item.id)
+                "
+              >
+                全选
+              </button>
+              <button type="button" @click="selectedCourseIds = []">
+                清空
+              </button>
+            </div>
+          </div>
           <p v-if="!courses.length" class="ep-empty">
             还没有课程。<RouterLink to="/courses">先去创建课程</RouterLink>
           </p>
@@ -263,16 +292,40 @@ async function revoke(id: string) {
       <article class="ep-card">
         <header class="ep-card-head">
           <h2>已有授权记录</h2>
-          <span class="ep-badge">{{ consents.length }} 条</span>
+          <div
+            v-if="consents.length"
+            class="ep-tabs consent-filter-tabs"
+            role="group"
+            aria-label="筛选授权状态"
+          >
+            <button
+              type="button"
+              :aria-pressed="recordFilter === 'active'"
+              @click="recordFilter = 'active'"
+            >
+              生效中 {{ activeConsentCount }}
+            </button>
+            <button
+              type="button"
+              :aria-pressed="recordFilter === 'all'"
+              @click="recordFilter = 'all'"
+            >
+              全部 {{ consents.length }}
+            </button>
+          </div>
         </header>
         <p v-if="!consents.length && !loading" class="ep-empty">
-          暂无授权记录。完成左侧授权后即可上传资料、生成测评或规划。
+          暂无授权记录。
+        </p>
+        <p v-else-if="!filteredConsents.length" class="ep-empty">
+          当前没有生效中的授权，可切换查看「全部」或在左侧新建。
         </p>
         <ul v-else class="ep-list consent-record-list">
           <li
-            v-for="item in consents"
+            v-for="item in filteredConsents"
             :key="item.id"
             class="consent-record-row"
+            :data-inactive="item.status !== 'active'"
           >
             <div class="ep-card-head">
               <strong>{{ CONSENT_PURPOSE_LABELS[item.purpose] }}</strong>
@@ -368,6 +421,12 @@ async function revoke(id: string) {
   gap: 6px;
   padding: 14px 0;
   border-bottom: 1px solid var(--line-soft);
+}
+.consent-record-row[data-inactive="true"] {
+  opacity: 0.65;
+}
+.consent-filter-tabs {
+  flex: none;
 }
 .consent-record-row:last-child {
   border-bottom: 0;

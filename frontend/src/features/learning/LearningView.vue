@@ -9,7 +9,7 @@ import {
   Reading,
   Star,
 } from "@element-plus/icons-vue";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
@@ -76,6 +76,7 @@ const noteQuoteDraft = ref("");
 const noteTextDraft = ref("");
 const editingNoteId = ref("");
 const editingNoteText = ref("");
+const confirmDeleteNoteId = ref("");
 const noteBusy = ref(false);
 const noteError = ref("");
 let pendingNoteCreate: { signature: string; key: string } | null = null;
@@ -221,8 +222,31 @@ function retry() {
   void refresh();
   reload.value++;
 }
+function handleReaderKeydown(event: KeyboardEvent) {
+  if (summaryVisible.value || !pages.value.length) return;
+  const target = event.target as HTMLElement | null;
+  if (
+    target &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.isContentEditable)
+  )
+    return;
+  if (event.key === "ArrowLeft" && pageIndex.value > 0) {
+    event.preventDefault();
+    turnPage(pages.value[pageIndex.value - 1]?.page);
+  } else if (
+    event.key === "ArrowRight" &&
+    pageIndex.value < pages.value.length - 1
+  ) {
+    event.preventDefault();
+    turnPage(pages.value[pageIndex.value + 1]?.page);
+  }
+}
 onMounted(() => {
   void refresh();
+  window.addEventListener("keydown", handleReaderKeydown);
   try {
     const stored: unknown = JSON.parse(
       sessionStorage.getItem("ep-study-marks") ?? "[]",
@@ -234,6 +258,9 @@ onMounted(() => {
   } catch {
     /* use empty marks */
   }
+});
+onUnmounted(() => {
+  window.removeEventListener("keydown", handleReaderKeydown);
 });
 watch(
   [activeMode, () => route.query.mode],
@@ -435,6 +462,7 @@ async function removeRemoteNote(note: Schema["Note"]) {
     await deleteMaterialNote(note.id, note.revision);
     remoteNotes.value = remoteNotes.value.filter((item) => item.id !== note.id);
     if (editingNoteId.value === note.id) editingNoteId.value = "";
+    confirmDeleteNoteId.value = "";
   } catch (cause) {
     noteError.value = formatError(cause, "删除笔记失败。");
     if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT") {
@@ -883,18 +911,24 @@ function toggleMark() {
               class="ep-row-card ep-fields reader-note-form"
               @submit.prevent="submitRemoteNote"
             >
-              <label
-                >摘录（可选）<input
-                  v-model="noteQuoteDraft"
-                  maxlength="500"
-                  placeholder="可选中正文自动带入"
-              /></label>
+              <div v-if="noteQuoteDraft" class="reader-quote-preview">
+                <blockquote class="reader-note-quote">
+                  {{ noteQuoteDraft }}
+                </blockquote>
+                <button
+                  type="button"
+                  class="note-op-btn"
+                  @click="noteQuoteDraft = ''"
+                >
+                  清除摘录
+                </button>
+              </div>
               <label
                 >笔记内容<textarea
                   v-model="noteTextDraft"
                   rows="3"
                   maxlength="1000"
-                  placeholder="记录本页要点或疑问"
+                  placeholder="记录本页要点或疑问（选中正文可自动带入摘录）"
                   required
                 />
               </label>
@@ -955,22 +989,42 @@ function toggleMark() {
                       第 {{ note.page }} 页
                     </button>
                     <div class="ep-actions note-ops">
-                      <button
-                        type="button"
-                        class="note-op-btn"
-                        :disabled="noteBusy"
-                        @click="startEditNote(note)"
-                      >
-                        编辑
-                      </button>
-                      <button
-                        type="button"
-                        class="note-op-btn note-op-danger"
-                        :disabled="noteBusy"
-                        @click="removeRemoteNote(note)"
-                      >
-                        删除
-                      </button>
+                      <template v-if="confirmDeleteNoteId === note.id">
+                        <button
+                          type="button"
+                          class="note-op-btn note-op-danger"
+                          :disabled="noteBusy"
+                          @click="removeRemoteNote(note)"
+                        >
+                          确认删除
+                        </button>
+                        <button
+                          type="button"
+                          class="note-op-btn"
+                          :disabled="noteBusy"
+                          @click="confirmDeleteNoteId = ''"
+                        >
+                          取消
+                        </button>
+                      </template>
+                      <template v-else>
+                        <button
+                          type="button"
+                          class="note-op-btn"
+                          :disabled="noteBusy"
+                          @click="startEditNote(note)"
+                        >
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          class="note-op-btn note-op-danger"
+                          :disabled="noteBusy"
+                          @click="confirmDeleteNoteId = note.id"
+                        >
+                          删除
+                        </button>
+                      </template>
                     </div>
                   </div>
                   <blockquote v-if="note.quote" class="reader-note-quote">
@@ -1235,6 +1289,11 @@ function toggleMark() {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
+}
+.reader-quote-preview {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
 }
 .note-page-btn {
   min-height: 26px;
