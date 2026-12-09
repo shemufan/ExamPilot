@@ -8,6 +8,7 @@ import { useCourses } from "../../workspace/courses";
 import type { components } from "../../types/api.generated";
 import { setDiagnosticDecision } from "../assessment/api";
 import { chooseDemo, demoAttempts } from "../assessment/demo";
+import { getCourse, updateCourse } from "../courses/api";
 import {
   cancelJob,
   confirmDeleteMaterial,
@@ -90,6 +91,9 @@ const deletePreview = ref<Schema["DeletePreview"] | null>(null);
 const deleteKey = ref("");
 const opBusy = ref(false);
 const opNotice = ref("");
+const planImpact = ref<Schema["PlanImpact"] | null>(null);
+const scopeEditMode = ref(false);
+const scopeDraftIds = ref<string[]>([]);
 
 const newKpTitle = ref("");
 const newKpChapter = ref("未分类");
@@ -268,6 +272,7 @@ async function handleConfirmDelete() {
       deleteKey.value,
     );
     deletePreview.value = null;
+    planImpact.value = res.planImpact.reviewSuggested ? res.planImpact : null;
     opNotice.value = `资料已删除（受影响任务 ${res.counts.affectedTasks} 项）。`;
     reload.value++;
   } catch (cause) {
@@ -334,6 +339,7 @@ async function saveKnowledgePoint() {
     .map((source) => source.chunkId);
   try {
     let saved: Schema["KnowledgePoint"];
+    let impact: Schema["PlanImpact"] | null = null;
     if (point) {
       const result = await updateKnowledgePoint(point.id, {
         ...fields,
@@ -341,6 +347,7 @@ async function saveKnowledgePoint() {
         ...(sourcesChanged.value ? { sourceChunkIds } : {}),
       });
       saved = result.knowledgePoint;
+      impact = result.planImpact;
     } else {
       const signature = JSON.stringify({ id, ...fields, sourceChunkIds });
       if (pendingKnowledgeCreate?.signature !== signature) {
@@ -354,6 +361,7 @@ async function saveKnowledgePoint() {
     }
     if (id !== selected.value?.id) return;
     resetKnowledgeForm();
+    planImpact.value = impact?.reviewSuggested ? impact : null;
     opNotice.value = `已${point ? "更新" : "新增"}知识点「${saved.title}」。`;
     reload.value++;
   } catch (cause) {
@@ -373,17 +381,61 @@ async function toggleIncluded(point: Schema["KnowledgePoint"]) {
   if (mockEnabled || opBusy.value) return;
   opBusy.value = true;
   uploadError.value = "";
+  planImpact.value = null;
   try {
     const res = await updateKnowledgePoint(point.id, {
       revision: point.revision,
       included: !point.included,
     });
+    planImpact.value = res.planImpact.reviewSuggested ? res.planImpact : null;
     opNotice.value = res.knowledgePoint.included
       ? `已将「${point.title}」纳入复习范围。`
       : `已将「${point.title}」移出复习范围。`;
     reload.value++;
   } catch (cause) {
     uploadError.value = formatError(cause, "更新知识点复习范围失败。");
+  } finally {
+    opBusy.value = false;
+  }
+}
+
+function startScopeEdit() {
+  scopeDraftIds.value = points.value
+    .filter((item) => item.included)
+    .map((item) => item.id);
+  scopeEditMode.value = true;
+  uploadError.value = "";
+}
+
+function toggleScopeDraft(pointId: string) {
+  scopeDraftIds.value = scopeDraftIds.value.includes(pointId)
+    ? scopeDraftIds.value.filter((id) => id !== pointId)
+    : [...scopeDraftIds.value, pointId];
+}
+
+async function saveBulkScope() {
+  const course = selected.value;
+  if (!course || mockEnabled || opBusy.value) return;
+  opBusy.value = true;
+  uploadError.value = "";
+  planImpact.value = null;
+  try {
+    const latest = await getCourse(course.id);
+    if (selected.value?.id !== course.id) return;
+    const res = await updateCourse(course.id, {
+      revision: latest.revision,
+      includedKnowledgePointIds: scopeDraftIds.value,
+    });
+    if (selected.value?.id !== course.id) return;
+    scopeEditMode.value = false;
+    planImpact.value = res.planImpact.reviewSuggested ? res.planImpact : null;
+    opNotice.value = `已批量保存学习范围（纳入 ${scopeDraftIds.value.length} / ${points.value.length} 个知识点）。`;
+    await loadCourses();
+    reload.value++;
+  } catch (cause) {
+    if (selected.value?.id === course.id) {
+      uploadError.value = formatError(cause, "批量更新学习范围失败。");
+    }
   } finally {
     opBusy.value = false;
   }
@@ -426,6 +478,9 @@ watch(
     materials.value = [];
     points.value = [];
     error.value = "";
+    scopeEditMode.value = false;
+    scopeDraftIds.value = [];
+    planImpact.value = null;
     if (!id) return;
     loading.value = true;
     try {
@@ -548,6 +603,20 @@ const statuses = {
       </button>
     </p>
     <p v-if="opNotice" role="status">{{ opNotice }}</p>
+    <div v-if="planImpact?.reviewSuggested" class="ep-banner" role="status">
+      <div>
+        <strong
+          >当前正式计划受影响（{{
+            planImpact.affectedTaskKeys.length
+          }}
+          项任务），建议重规划：</strong
+        >
+        <span v-if="planImpact.reasons.length">{{
+          planImpact.reasons.join("；")
+        }}</span>
+      </div>
+      <RouterLink class="ep-button" to="/plan">前往复习计划</RouterLink>
+    </div>
     <div v-for="item in activeJobs" :key="item.jobId" class="ep-actions">
       <span role="status"
         >任务状态 · {{ item.status }}（{{ item.stage }}）</span
@@ -780,16 +849,69 @@ const statuses = {
               <Collection class="ep-icon" aria-hidden="true" />知识结构审核
             </h2>
           </div>
-          <button
-            v-if="!mockEnabled"
-            type="button"
-            :aria-expanded="knowledgeFormOpen"
-            aria-controls="knowledge-editor"
-            @click="knowledgeFormOpen = !knowledgeFormOpen"
-          >
-            {{ knowledgeFormOpen ? "收起编辑器" : "添加知识点" }}
-          </button>
+          <div v-if="!mockEnabled" class="ep-actions">
+            <button
+              v-if="points.length && !scopeEditMode"
+              type="button"
+              :disabled="opBusy"
+              @click="startScopeEdit"
+            >
+              批量调整范围
+            </button>
+            <button
+              type="button"
+              :aria-expanded="knowledgeFormOpen"
+              aria-controls="knowledge-editor"
+              @click="knowledgeFormOpen = !knowledgeFormOpen"
+            >
+              {{ knowledgeFormOpen ? "收起编辑器" : "添加知识点" }}
+            </button>
+          </div>
         </header>
+        <div
+          v-if="!mockEnabled && scopeEditMode"
+          class="ep-banner materials-scope-bar"
+          role="region"
+          aria-label="批量调整学习范围"
+        >
+          <span>
+            已勾选 {{ scopeDraftIds.length }} / {{ points.length }} 个知识点
+            <small v-if="!scopeDraftIds.length" class="ep-muted"
+              >（清空后暂无法生成新计划）</small
+            >
+          </span>
+          <div class="ep-actions">
+            <button
+              type="button"
+              :disabled="opBusy"
+              @click="scopeDraftIds = points.map((item) => item.id)"
+            >
+              全选
+            </button>
+            <button
+              type="button"
+              :disabled="opBusy"
+              @click="scopeDraftIds = []"
+            >
+              清空
+            </button>
+            <button
+              type="button"
+              class="primary"
+              :disabled="opBusy"
+              @click="saveBulkScope"
+            >
+              {{ opBusy ? "正在保存…" : "保存范围" }}
+            </button>
+            <button
+              type="button"
+              :disabled="opBusy"
+              @click="scopeEditMode = false"
+            >
+              取消
+            </button>
+          </div>
+        </div>
         <p v-if="!points.length && !loading" class="ep-empty">
           资料处理完成后可核对提取结果，也可手动添加所需知识点。
         </p>
@@ -799,7 +921,15 @@ const statuses = {
             :key="point.id"
             class="materials-knowledge-row"
           >
-            <span class="review-check" :data-checked="point.included"
+            <input
+              v-if="!mockEnabled && scopeEditMode"
+              type="checkbox"
+              class="scope-checkbox"
+              :aria-label="'纳入复习范围：' + point.title"
+              :checked="scopeDraftIds.includes(point.id)"
+              @change="toggleScopeDraft(point.id)"
+            />
+            <span v-else class="review-check" :data-checked="point.included"
               ><Check v-if="point.included" class="ep-icon" aria-hidden="true"
             /></span>
             <div>
@@ -1089,6 +1219,21 @@ const statuses = {
   background: #4dac8f;
   color: #ffffff;
   border-color: transparent;
+}
+.materials-scope-bar {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.scope-checkbox {
+  width: 18px;
+  height: 18px;
+  margin-top: 4px;
+  accent-color: var(--accent-fill);
+  cursor: pointer;
 }
 .materials-knowledge-row .ep-actions {
   margin: 6px 0;

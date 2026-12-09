@@ -8,13 +8,22 @@ import {
 } from "@element-plus/icons-vue";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { mockEnabled } from "../../api";
+import { ApiError } from "../../api/errors";
+import type { components } from "../../types/api.generated";
 import { useCourses } from "../../workspace/courses";
+import { findActiveConsent } from "../consents/data";
 import {
+  cancelJob,
+  getJob,
   listMaterials,
   listPages,
+  retryJob,
   searchCourseSources,
 } from "../materials/data";
+import { createCourseQuestion, getCourseQuestion } from "./api";
 import { findEvidenceMatch } from "./search";
+
+type Schema = components["schemas"];
 
 type Evidence = {
   key: string;
@@ -24,6 +33,21 @@ type Evidence = {
   page: number;
   valid: boolean;
 };
+
+type AnswerSection = {
+  type: Schema["AnswerPart"]["type"];
+  text: string;
+  sources: Evidence[];
+};
+
+type HistoryTurn = {
+  mode: "search" | "qa";
+  question: string;
+  evidence: Evidence[];
+  answerParts: AnswerSection[];
+  limitations: string[];
+};
+
 const {
   courses,
   selected,
@@ -32,9 +56,10 @@ const {
   error: courseError,
   loading,
 } = useCourses();
+const tutorMode = ref<"search" | "qa">("search");
 const query = ref("");
 const messages = ref<HTMLElement | null>(null);
-const history = ref<{ question: string; evidence: Evidence[] }[]>([]);
+const history = ref<HistoryTurn[]>([]);
 const suggestions = computed(() => {
   if (!mockEnabled) return [];
   if (selected.value?.id === "os") return ["信号量", "进程同步", "银行家算法"];
@@ -46,50 +71,257 @@ async function keepLatestVisible() {
   messages.value?.scrollTo({ top: messages.value.scrollHeight });
 }
 const submitted = ref("");
+const submittedMode = ref<"search" | "qa">("search");
 const evidence = ref<Evidence[]>([]);
+const answerParts = ref<AnswerSection[]>([]);
+const limitations = ref<string[]>([]);
 const total = ref(0);
 const busy = ref(false);
 const error = ref("");
+const activeJob = ref<Schema["Job"] | null>(null);
+const activeQuestionId = ref("");
+const consentHint = ref(false);
 let generation = 0;
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingQuestionKey: { signature: string; key: string } | null = null;
+
+const jobStageLabels: Record<string, string> = {
+  retrieve_sources: "正在检索课程资料依据",
+  generate_answer: "正在生成带引用答复",
+  publish_answer: "正在整理并发布答复",
+};
+
+function clearPollTimer() {
+  if (pollTimer !== undefined) {
+    clearTimeout(pollTimer);
+    pollTimer = undefined;
+  }
+}
+
+function formatError(cause: unknown, fallback: string) {
+  if (cause instanceof ApiError) {
+    return `${cause.code} · ${cause.message}`;
+  }
+  return cause instanceof Error ? cause.message : fallback;
+}
+
+function mapSourceRefs(refs: Schema["SourceRef"][]): Evidence[] {
+  return refs.map((item) => ({
+    key: item.chunkId,
+    text: "",
+    materialId: item.materialId,
+    fileName: item.fileName,
+    page: item.page,
+    valid: item.valid,
+  }));
+}
+
+function collectSourcesFromAnswer(parts: AnswerSection[]): Evidence[] {
+  const seen = new Set<string>();
+  const collected: Evidence[] = [];
+  for (const part of parts) {
+    for (const item of part.sources) {
+      if (seen.has(item.key)) continue;
+      seen.add(item.key);
+      collected.push(item);
+    }
+  }
+  return collected;
+}
+
 onMounted(refresh);
 watch(
   () => selected.value?.id,
   () => {
     generation++;
+    clearPollTimer();
+    pendingQuestionKey = null;
     query.value = "";
     history.value = [];
     submitted.value = "";
     evidence.value = [];
+    answerParts.value = [];
+    limitations.value = [];
     total.value = 0;
     busy.value = false;
     error.value = "";
+    activeJob.value = null;
+    activeQuestionId.value = "";
+    consentHint.value = false;
   },
   { flush: "sync" },
 );
 onUnmounted(() => {
   generation++;
+  clearPollTimer();
 });
+
+async function pollCourseQuestionJob(
+  jobId: string,
+  fallbackQuestionId: string,
+  token: number,
+) {
+  clearPollTimer();
+  try {
+    const job = await getJob(jobId);
+    if (token !== generation) return;
+    activeJob.value = job;
+    if (job.status === "pending" || job.status === "running") {
+      pollTimer = setTimeout(() => {
+        void pollCourseQuestionJob(jobId, fallbackQuestionId, token);
+      }, 1200);
+      return;
+    }
+    if (job.status === "succeeded") {
+      const questionId = job.resourceId ?? fallbackQuestionId;
+      const answer = await getCourseQuestion(questionId);
+      if (token !== generation) return;
+      const mappedParts: AnswerSection[] = answer.answerParts.map((part) => ({
+        type: part.type,
+        text: part.text,
+        sources: mapSourceRefs(part.sources),
+      }));
+      answerParts.value = mappedParts;
+      limitations.value = answer.limitations;
+      evidence.value = collectSourcesFromAnswer(mappedParts);
+      pendingQuestionKey = null;
+      activeJob.value = null;
+      busy.value = false;
+      void keepLatestVisible();
+      return;
+    }
+    if (job.status === "cancelled") {
+      error.value = "本次问答任务已取消。";
+      busy.value = false;
+      void keepLatestVisible();
+      return;
+    }
+    error.value = job.error
+      ? `${job.error.code} · ${job.error.message}`
+      : "课程问答处理失败，可稍后重试或切换为原文检索。";
+    busy.value = false;
+    void keepLatestVisible();
+  } catch (cause) {
+    if (token !== generation) return;
+    error.value = formatError(cause, "无法查询问答任务进度。");
+    busy.value = false;
+    void keepLatestVisible();
+  }
+}
+
+async function handleCancelQaJob() {
+  const job = activeJob.value;
+  if (!job || mockEnabled) return;
+  const token = generation;
+  try {
+    clearPollTimer();
+    const cancelled = await cancelJob(job.jobId, crypto.randomUUID());
+    if (token !== generation) return;
+    activeJob.value = cancelled;
+    error.value = "本次问答任务已取消。";
+    busy.value = false;
+  } catch (cause) {
+    if (token === generation) {
+      error.value = formatError(cause, "取消问答任务失败。");
+    }
+  }
+}
+
+async function handleRetryQaJob() {
+  const job = activeJob.value;
+  if (!job || !job.canRetry || mockEnabled) return;
+  const token = ++generation;
+  busy.value = true;
+  error.value = "";
+  try {
+    const receipt = await retryJob(job.jobId, crypto.randomUUID());
+    if (token !== generation) return;
+    activeQuestionId.value = receipt.resourceId ?? activeQuestionId.value;
+    void pollCourseQuestionJob(
+      receipt.jobId,
+      receipt.resourceId ?? activeQuestionId.value,
+      token,
+    );
+  } catch (cause) {
+    if (token === generation) {
+      error.value = formatError(cause, "重试问答任务失败。");
+      busy.value = false;
+    }
+  }
+}
+
+function archiveCurrentTurn(nextText: string, nextMode: "search" | "qa") {
+  if (
+    submitted.value &&
+    !error.value &&
+    (submitted.value !== nextText || submittedMode.value !== nextMode)
+  ) {
+    history.value = [
+      ...history.value,
+      {
+        mode: submittedMode.value,
+        question: submitted.value,
+        evidence: evidence.value,
+        answerParts: answerParts.value,
+        limitations: limitations.value,
+      },
+    ].slice(-12);
+  }
+}
 
 async function ask(append = false) {
   const courseId = selected.value?.id;
   const text = append ? submitted.value : query.value.trim();
+  const mode = mockEnabled ? "search" : tutorMode.value;
   if (!courseId || !text || busy.value) return;
   const token = ++generation;
+  clearPollTimer();
   busy.value = true;
-  if (!append && submitted.value && !error.value && submitted.value !== text) {
-    history.value = [
-      ...history.value,
-      { question: submitted.value, evidence: evidence.value },
-    ].slice(-12);
+  consentHint.value = false;
+  if (!append) {
+    archiveCurrentTurn(text, mode);
+    query.value = "";
+    evidence.value = [];
+    answerParts.value = [];
+    limitations.value = [];
+    total.value = 0;
+    activeJob.value = null;
+    activeQuestionId.value = "";
   }
   error.value = "";
   submitted.value = text;
-  if (!append) {
-    query.value = "";
-    evidence.value = [];
-    total.value = 0;
-  }
+  submittedMode.value = mode;
   try {
+    if (!mockEnabled && mode === "qa") {
+      const consent = await findActiveConsent("course_question", [courseId]);
+      if (token !== generation) return;
+      if (!consent) {
+        consentHint.value = true;
+        error.value =
+          "当前课程尚未开通“课程资料问答（P1）”外部模型授权，请先前往模型授权页开通。";
+        busy.value = false;
+        void keepLatestVisible();
+        return;
+      }
+      const signature = `${courseId}:${consent.id}:${text}`;
+      if (pendingQuestionKey?.signature !== signature) {
+        pendingQuestionKey = { signature, key: crypto.randomUUID() };
+      }
+      const receipt = await createCourseQuestion(courseId, {
+        question: text,
+        consentId: consent.id,
+        idempotencyKey: pendingQuestionKey.key,
+      });
+      if (token !== generation) return;
+      activeQuestionId.value = receipt.resourceId ?? "";
+      void pollCourseQuestionJob(
+        receipt.jobId,
+        receipt.resourceId ?? "",
+        token,
+      );
+      return;
+    }
+
     if (!mockEnabled) {
       const response = await searchCourseSources(
         courseId,
@@ -112,8 +344,11 @@ async function ask(append = false) {
           })),
       ];
       total.value = response.total;
+      busy.value = false;
+      void keepLatestVisible();
       return;
     }
+
     const materials = await listMaterials(courseId);
     const all = await Promise.all(
       materials
@@ -138,15 +373,22 @@ async function ask(append = false) {
       ];
       total.value = 1;
     }
+    busy.value = false;
+    void keepLatestVisible();
   } catch (cause) {
-    if (token === generation)
-      error.value =
-        cause instanceof Error ? cause.message : "资料暂不可读取，可以重试。";
-  } finally {
     if (token === generation) {
+      error.value = formatError(cause, "资料暂不可读取，可以重试。");
       busy.value = false;
       void keepLatestVisible();
     }
+  }
+}
+
+function switchToSourceSearch() {
+  tutorMode.value = "search";
+  if (submitted.value) {
+    query.value = submitted.value;
+    void ask();
   }
 }
 </script>
@@ -158,7 +400,7 @@ async function ask(append = false) {
         <div class="eyebrow">RAG TUTOR</div>
         <h1 id="tutor-title">资料问答</h1>
         <p class="intro">
-          从当前课程资料查找依据，点击引用可以回到对应的原文页。
+          支持课程原文检索与 P1 课程资料问答，点击引用可直接回到对应的原文页。
         </p>
       </div>
       <label v-if="courses.length" class="ep-course-select"
@@ -190,11 +432,38 @@ async function ask(append = false) {
               <small
                 ><i class="tutor-live-dot" aria-hidden="true"></i
                 >{{ selected?.name ?? "未选课程" }} ·
-                {{ mockEnabled ? "示例资料检索" : "课程原文检索" }}</small
+                {{
+                  mockEnabled
+                    ? "示例资料检索"
+                    : tutorMode === "qa"
+                      ? "课程问答（P1 · 需模型授权）"
+                      : "课程原文检索"
+                }}</small
               >
             </div>
           </div>
-          <span class="ep-badge">来源可查</span>
+          <div
+            v-if="!mockEnabled"
+            class="ep-tabs tutor-mode-tabs"
+            role="group"
+            aria-label="问答方式"
+          >
+            <button
+              type="button"
+              :aria-pressed="tutorMode === 'search'"
+              @click="tutorMode = 'search'"
+            >
+              原文检索
+            </button>
+            <button
+              type="button"
+              :aria-pressed="tutorMode === 'qa'"
+              @click="tutorMode = 'qa'"
+            >
+              课程问答
+            </button>
+          </div>
+          <span v-else class="ep-badge">来源可查</span>
         </header>
         <div
           ref="messages"
@@ -210,7 +479,9 @@ async function ask(append = false) {
             <p class="tutor-bubble">
               {{
                 selected
-                  ? "你可以输入一个疑问或关键词。我会列出当前资料库中的相关原文和页码。"
+                  ? tutorMode === "qa" && !mockEnabled
+                    ? "输入当前课程相关问题，我将结合已上传讲义异步生成带来源引用的答复（需已开通课程问答授权）。"
+                    : "你可以输入一个疑问或关键词。我会列出当前资料库中的相关原文和页码。"
                   : "先在课程与考试中选择一门课程。"
               }}
               <RouterLink v-if="!selected && !loading" to="/courses"
@@ -228,30 +499,81 @@ async function ask(append = false) {
                 ><ChatDotRound aria-hidden="true"
               /></span>
               <div class="tutor-bubble">
-                <p v-if="!turn.evidence.length">当前资料库未找到相关原文。</p>
-                <div
-                  v-for="item in turn.evidence"
-                  :key="item.key"
-                  class="tutor-excerpt"
-                >
-                  <p>{{ item.text }}</p>
-                  <RouterLink
-                    v-if="item.valid"
-                    class="ep-button"
-                    :to="{
-                      path: '/learning',
-                      query: {
-                        material: item.materialId,
-                        page: item.page,
-                        ...(mockEnabled ? {} : { chunk: item.key }),
-                      },
-                    }"
-                    ><Document class="ep-icon" aria-hidden="true" />{{
-                      item.fileName
-                    }}
-                    · P.{{ item.page }}</RouterLink
-                  ><span v-else class="ep-badge">来源已失效</span>
-                </div>
+                <template v-if="turn.mode === 'qa' && turn.answerParts.length">
+                  <div
+                    v-for="(part, partIndex) in turn.answerParts"
+                    :key="partIndex"
+                    class="tutor-excerpt"
+                  >
+                    <span
+                      class="ep-badge"
+                      :data-state="
+                        part.type === 'course_evidence' ? 'ready' : undefined
+                      "
+                      >{{
+                        part.type === "course_evidence"
+                          ? "课程资料依据"
+                          : "通用补充说明"
+                      }}</span
+                    >
+                    <p>{{ part.text }}</p>
+                    <div
+                      v-if="part.sources.length"
+                      class="ep-actions tutor-part-sources"
+                    >
+                      <template v-for="src in part.sources" :key="src.key">
+                        <RouterLink
+                          v-if="src.valid"
+                          class="ep-button"
+                          :to="{
+                            path: '/learning',
+                            query: {
+                              material: src.materialId,
+                              page: src.page,
+                              chunk: src.key,
+                            },
+                          }"
+                          ><Document class="ep-icon" aria-hidden="true" />{{
+                            src.fileName
+                          }}
+                          · P.{{ src.page }}</RouterLink
+                        >
+                        <span v-else class="ep-badge">来源已失效</span>
+                      </template>
+                    </div>
+                  </div>
+                  <ul v-if="turn.limitations.length" class="tutor-limitations">
+                    <li v-for="lim in turn.limitations" :key="lim">
+                      {{ lim }}
+                    </li>
+                  </ul>
+                </template>
+                <template v-else>
+                  <p v-if="!turn.evidence.length">当前资料库未找到相关原文。</p>
+                  <div
+                    v-for="item in turn.evidence"
+                    :key="item.key"
+                    class="tutor-excerpt"
+                  >
+                    <p>{{ item.text }}</p>
+                    <RouterLink
+                      v-if="item.valid"
+                      class="ep-button"
+                      :to="{
+                        path: '/learning',
+                        query: {
+                          material: item.materialId,
+                          page: item.page,
+                          ...(mockEnabled ? {} : { chunk: item.key }),
+                        },
+                      }"
+                      ><Document class="ep-icon" aria-hidden="true" />{{
+                        item.fileName
+                      }}
+                      · P.{{ item.page }}</RouterLink
+                    ><span v-else class="ep-badge">来源已失效</span>
+                  </div>
+                </template>
               </div>
             </div>
           </template>
@@ -265,53 +587,146 @@ async function ask(append = false) {
                 ><ChatDotRound aria-hidden="true"
               /></span>
               <div class="tutor-bubble">
-                <p v-if="busy" role="status">正在查找资料…</p>
-                <p v-if="error" class="ep-error" role="alert">
-                  {{ error }}
-                  <button
-                    type="button"
-                    @click="
-                      query = submitted;
-                      ask();
-                    "
-                  >
-                    重试
-                  </button>
-                </p>
-                <p v-if="!busy && !error && !evidence.length">
-                  当前课程未找到相关原文。试试更具体的术语，或先查看资料是否已处理完成。
-                </p>
-                <div
-                  v-for="item in evidence"
-                  :key="item.key"
-                  class="tutor-excerpt"
-                >
-                  <p>{{ item.text }}</p>
-                  <RouterLink
-                    v-if="item.valid"
-                    class="ep-button"
-                    :to="{
-                      path: '/learning',
-                      query: {
-                        material: item.materialId,
-                        page: item.page,
-                        ...(mockEnabled ? {} : { chunk: item.key }),
-                      },
-                    }"
-                    ><Document class="ep-icon" aria-hidden="true" />{{
-                      item.fileName
+                <div v-if="busy" class="tutor-status" role="status">
+                  <p>
+                    {{
+                      submittedMode === "qa"
+                        ? (jobStageLabels[activeJob?.stage ?? ""] ??
+                          "正在处理课程问答…")
+                        : "正在查找资料…"
                     }}
-                    · P.{{ item.page }}</RouterLink
-                  ><span v-else class="ep-badge">来源已失效</span>
+                  </p>
+                  <button
+                    v-if="
+                      submittedMode === 'qa' &&
+                      activeJob &&
+                      (activeJob.status === 'pending' ||
+                        activeJob.status === 'running')
+                    "
+                    type="button"
+                    @click="handleCancelQaJob"
+                  >
+                    取消任务
+                  </button>
                 </div>
-                <button
-                  v-if="!mockEnabled && evidence.length < total"
-                  type="button"
-                  :disabled="busy"
-                  @click="ask(true)"
-                >
-                  查看更多结果
-                </button>
+                <div v-if="error" class="ep-error" role="alert">
+                  <span>{{ error }}</span>
+                  <div class="ep-actions">
+                    <RouterLink
+                      v-if="consentHint"
+                      class="ep-button primary"
+                      to="/consents"
+                      >前往模型授权</RouterLink
+                    >
+                    <button
+                      v-if="submittedMode === 'qa' && activeJob?.canRetry"
+                      type="button"
+                      @click="handleRetryQaJob"
+                    >
+                      重试任务
+                    </button>
+                    <button
+                      v-else-if="!consentHint"
+                      type="button"
+                      @click="
+                        query = submitted;
+                        ask();
+                      "
+                    >
+                      重试
+                    </button>
+                    <button
+                      v-if="submittedMode === 'qa' && !mockEnabled"
+                      type="button"
+                      @click="switchToSourceSearch"
+                    >
+                      改用原文检索
+                    </button>
+                  </div>
+                </div>
+                <template v-if="submittedMode === 'qa'">
+                  <div
+                    v-for="(part, partIndex) in answerParts"
+                    :key="partIndex"
+                    class="tutor-excerpt"
+                  >
+                    <span
+                      class="ep-badge"
+                      :data-state="
+                        part.type === 'course_evidence' ? 'ready' : undefined
+                      "
+                      >{{
+                        part.type === "course_evidence"
+                          ? "课程资料依据"
+                          : "通用补充说明"
+                      }}</span
+                    >
+                    <p>{{ part.text }}</p>
+                    <div
+                      v-if="part.sources.length"
+                      class="ep-actions tutor-part-sources"
+                    >
+                      <template v-for="src in part.sources" :key="src.key">
+                        <RouterLink
+                          v-if="src.valid"
+                          class="ep-button"
+                          :to="{
+                            path: '/learning',
+                            query: {
+                              material: src.materialId,
+                              page: src.page,
+                              chunk: src.key,
+                            },
+                          }"
+                          ><Document class="ep-icon" aria-hidden="true" />{{
+                            src.fileName
+                          }}
+                          · P.{{ src.page }}</RouterLink
+                        >
+                        <span v-else class="ep-badge">来源已失效</span>
+                      </template>
+                    </div>
+                  </div>
+                  <ul v-if="limitations.length" class="tutor-limitations">
+                    <li v-for="lim in limitations" :key="lim">{{ lim }}</li>
+                  </ul>
+                </template>
+                <template v-else>
+                  <p v-if="!busy && !error && !evidence.length">
+                    当前课程未找到相关原文。试试更具体的术语，或先查看资料是否已处理完成。
+                  </p>
+                  <div
+                    v-for="item in evidence"
+                    :key="item.key"
+                    class="tutor-excerpt"
+                  >
+                    <p>{{ item.text }}</p>
+                    <RouterLink
+                      v-if="item.valid"
+                      class="ep-button"
+                      :to="{
+                        path: '/learning',
+                        query: {
+                          material: item.materialId,
+                          page: item.page,
+                          ...(mockEnabled ? {} : { chunk: item.key }),
+                        },
+                      }"
+                      ><Document class="ep-icon" aria-hidden="true" />{{
+                        item.fileName
+                      }}
+                      · P.{{ item.page }}</RouterLink
+                    ><span v-else class="ep-badge">来源已失效</span>
+                  </div>
+                  <button
+                    v-if="!mockEnabled && evidence.length < total"
+                    type="button"
+                    :disabled="busy"
+                    @click="ask(true)"
+                  >
+                    查看更多结果
+                  </button>
+                </template>
               </div>
             </div>
           </template>
@@ -338,14 +753,20 @@ async function ask(append = false) {
               aria-label="问题或检索词"
               maxlength="1000"
               :disabled="!selected"
-              placeholder="输入问题或检索词"
+              :placeholder="
+                !mockEnabled && tutorMode === 'qa'
+                  ? '输入课程相关问题，将基于资料异步作答'
+                  : '输入问题或检索词'
+              "
             />
             <button
               type="submit"
               class="primary"
               :disabled="busy || !selected || !query.trim()"
             >
-              <Position class="ep-icon" aria-hidden="true" />查找依据
+              <Position class="ep-icon" aria-hidden="true" />{{
+                !mockEnabled && tutorMode === "qa" ? "发起问答" : "查找依据"
+              }}
             </button>
           </form>
         </div>
@@ -424,6 +845,9 @@ async function ask(append = false) {
   min-height: 66px;
   padding: 12px 18px;
 }
+.tutor-mode-tabs {
+  flex: none;
+}
 .tutor-header small,
 .tutor-source small {
   display: flex;
@@ -480,15 +904,40 @@ async function ask(append = false) {
   white-space: pre-wrap;
   line-height: 1.75;
 }
+.tutor-excerpt .ep-badge {
+  margin-bottom: 6px;
+}
 .tutor-excerpt + .tutor-excerpt {
   margin-top: 10px;
   border-top: 1px solid var(--line-soft);
   padding-top: 10px;
 }
+.tutor-part-sources {
+  margin-top: 6px;
+}
 .tutor-excerpt .ep-button {
   margin-top: 6px;
   white-space: normal;
   text-align: left;
+  font-size: 12px;
+}
+.tutor-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tutor-status p {
+  margin: 0;
+  color: var(--muted);
+}
+.tutor-limitations {
+  margin: 10px 0 0;
+  padding: 8px 10px 8px 24px;
+  border-radius: 8px;
+  background: var(--warning-soft);
+  color: var(--warning);
   font-size: 12px;
 }
 .tutor-sources {

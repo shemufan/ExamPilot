@@ -51,7 +51,7 @@ const mainLinks = destinations.filter(
   (item) => !["/availability", "/consents", "/preferences"].includes(item.path),
 );
 const toolLinks = destinations.filter((item) => !mainLinks.includes(item));
-const { preferences } = usePreferences();
+const { preferences, syncPreferences } = usePreferences();
 const { user, loadSession } = useSession();
 const { courses, refresh, select } = useCourses();
 const route = useRoute();
@@ -159,10 +159,15 @@ function keyboardSearch(event: KeyboardEvent) {
 }
 watch(
   () => user.value?.id,
-  () => {
+  (userId) => {
     jobs.value = [];
     jobsError.value = "";
     if (notifications.value) notifications.value.open = false;
+    if (userId && !mockEnabled) {
+      void syncPreferences().catch(() => {
+        /* 偏好弹窗或偏好页展示同步错误。 */
+      });
+    }
   },
 );
 watch(
