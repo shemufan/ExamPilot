@@ -48,6 +48,7 @@ const editRevision = ref(1);
 
 const deletePreview = ref<Schema["DeletePreview"] | null>(null);
 const deleteKey = ref("");
+const planImpact = ref<Schema["PlanImpact"] | null>(null);
 const busy = ref(false);
 const actionError = ref("");
 const actionNotice = ref("");
@@ -156,6 +157,7 @@ async function saveEdit() {
   busy.value = true;
   actionError.value = "";
   actionNotice.value = "";
+  planImpact.value = null;
   try {
     const res = await updateCourse(editingId.value, {
       revision: editRevision.value,
@@ -166,9 +168,8 @@ async function saveEdit() {
     });
     editingId.value = "";
     await refresh();
-    actionNotice.value = res.planImpact.reviewSuggested
-      ? `课程「${res.course.name}」已更新；计划受影响：${res.planImpact.reasons.join("；")}`
-      : `课程「${res.course.name}」已更新。`;
+    planImpact.value = res.planImpact.reviewSuggested ? res.planImpact : null;
+    actionNotice.value = `课程「${res.course.name}」已更新。`;
   } catch (cause) {
     actionError.value = formatError(cause, "更新课程失败。");
   } finally {
@@ -196,6 +197,7 @@ async function executeDelete() {
   busy.value = true;
   actionError.value = "";
   actionNotice.value = "";
+  planImpact.value = null;
   try {
     const res = await confirmDeleteCourse(
       deletePreview.value.resourceId,
@@ -204,6 +206,7 @@ async function executeDelete() {
     );
     deletePreview.value = null;
     await refresh();
+    planImpact.value = res.planImpact.reviewSuggested ? res.planImpact : null;
     actionNotice.value = `课程已删除（受影响任务 ${res.counts.affectedTasks} 项）。`;
   } catch (cause) {
     actionError.value = formatError(cause, "删除课程失败。");
@@ -239,6 +242,20 @@ async function executeDelete() {
     </p>
     <p v-if="actionError" class="ep-error" role="alert">{{ actionError }}</p>
     <p v-if="actionNotice" role="status">{{ actionNotice }}</p>
+    <div v-if="planImpact?.reviewSuggested" class="ep-banner" role="status">
+      <div>
+        <strong
+          >当前正式计划受影响（{{
+            planImpact.affectedTaskKeys.length
+          }}
+          项任务），建议重规划：</strong
+        >
+        <span v-if="planImpact.reasons.length">{{
+          planImpact.reasons.join("；")
+        }}</span>
+      </div>
+      <RouterLink class="ep-button" to="/plan">前往复习计划</RouterLink>
+    </div>
     <p v-if="!loading && !error && !courses.length" class="ep-empty">
       还没有课程。添加后即可为它整理资料和复习计划。
     </p>

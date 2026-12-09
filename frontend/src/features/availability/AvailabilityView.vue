@@ -26,6 +26,7 @@ const saving = ref(false);
 const error = ref("");
 const notice = ref("");
 const impactReasons = ref<string[]>([]);
+const affectedTaskCount = ref(0);
 
 function toIsoMinutes(localValue: string) {
   if (!localValue) return "";
@@ -149,12 +150,14 @@ async function submit() {
   error.value = "";
   notice.value = "";
   impactReasons.value = [];
+  affectedTaskCount.value = 0;
   try {
     const response = await saveAvailability(draftPayload.value);
     revision.value = response.availability.revision;
     notice.value = `可用时间已保存（修订 r${revision.value}）。`;
     if (response.planImpact.reviewSuggested) {
       impactReasons.value = response.planImpact.reasons;
+      affectedTaskCount.value = response.planImpact.affectedTaskKeys.length;
     }
   } catch (cause) {
     error.value =
@@ -190,9 +193,19 @@ async function submit() {
       <button v-if="!mockEnabled" type="button" @click="load">重新加载</button>
     </p>
     <p v-if="notice" role="status">{{ notice }}</p>
-    <div v-if="impactReasons.length" class="ep-card">
-      <strong>建议检查或重规划当前计划：</strong>
-      <ul class="ep-list">
+    <div
+      v-if="impactReasons.length || affectedTaskCount > 0"
+      class="ep-card ep-fields"
+      role="status"
+    >
+      <div class="ep-card-head">
+        <strong
+          >建议检查或重规划当前计划（受影响任务
+          {{ affectedTaskCount }} 项）：</strong
+        >
+        <RouterLink class="ep-button" to="/plan">前往复习计划</RouterLink>
+      </div>
+      <ul v-if="impactReasons.length" class="ep-list">
         <li v-for="reason in impactReasons" :key="reason">{{ reason }}</li>
       </ul>
     </div>
