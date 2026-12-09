@@ -2,7 +2,15 @@
 
 from collections.abc import Hashable
 from datetime import datetime
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
+def canonical_uuid(value: str) -> bool:
+    try:
+        return str(UUID(value)) == value
+    except ValueError:
+        return False
 
 
 def whole_second(value: datetime) -> datetime:

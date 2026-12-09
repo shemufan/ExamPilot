@@ -53,6 +53,10 @@ from app.infrastructure.db.repositories.plan_data import (
     stored_tasks,
     task_progress,
 )
+from app.infrastructure.db.repositories.plan_impact import (
+    planning_input_impact,
+    unfinished_course_tasks,
+)
 
 COURSE_LIMIT = 10
 
@@ -177,11 +181,17 @@ async def _delete_snapshot(database: AsyncSession, row: CourseRow) -> CourseDele
             select(SubmissionRow.id).where(SubmissionRow.assessment_id.in_(assessment_ids))
         )
     )
+    tasks = await unfinished_course_tasks(database, row.user_id, row.id)
     return CourseDeletePreviewSnapshot(
         row.user_id,
         row.id,
         row.revision,
-        replace(impact, assessment_ids=assessment_ids, submission_ids=submission_ids),
+        replace(
+            impact,
+            assessment_ids=assessment_ids,
+            submission_ids=submission_ids,
+            affected_task_keys=tuple(sorted(task.task_key for task in tasks)),
+        ),
     )
 
 
@@ -345,9 +355,7 @@ class PostgresCourseRepository:
                     deleted=True,
                     counts=snapshot.counts(),
                     input_revision=user.input_revision,
-                    plan_impact=PlanImpact(
-                        review_suggested=False, affected_task_keys=[], reasons=[]
-                    ),
+                    plan_impact=planning_input_impact(snapshot.impact.affected_task_keys),
                 )
                 database.add(
                     IdempotencyRow(

@@ -4,7 +4,12 @@ from hashlib import sha256
 import pytest
 from fastapi.testclient import TestClient
 
-from app.application.schemas.api.generated import Availability, AvailabilityPutRequest
+from app.application.schemas.api.generated import (
+    Availability,
+    AvailabilityMutationResponse,
+    AvailabilityPutRequest,
+    PlanImpact,
+)
 from app.application.services.accounts_courses.availability_write import AvailabilityWriteService
 from app.config import Settings
 from app.entrypoints.api.dependencies import get_availability_write_service
@@ -27,13 +32,18 @@ BASE = {
 class RecordingAvailabilityWrites:
     def __init__(self) -> None:
         self.requests: list[tuple[bytes, str | None, AvailabilityPutRequest]] = []
+        self.impact = PlanImpact(review_suggested=False, affected_task_keys=[], reasons=[])
 
     async def replace_availability(
         self, token_hash: bytes, csrf_token: str | None, payload: AvailabilityPutRequest
-    ) -> tuple[Availability, int]:
+    ) -> AvailabilityMutationResponse:
         self.requests.append((token_hash, csrf_token, payload))
         saved = Availability.model_validate_json(payload.model_dump_json())
-        return saved.model_copy(update={"revision": 1}), 2
+        return AvailabilityMutationResponse(
+            availability=saved.model_copy(update={"revision": 1}),
+            input_revision=2,
+            plan_impact=self.impact,
+        )
 
 
 @pytest.fixture
@@ -81,6 +91,16 @@ def test_availability_write_normalizes_times_and_keeps_empty_date_overrides(avai
     assert (token_hash, csrf_token) == (sha256(SESSION_TOKEN.encode("ascii")).digest(), CSRF_TOKEN)
     assert payload.planning_start_at == datetime(2026, 12, 6, 10, tzinfo=UTC)
     assert payload.date_overrides[0].date == date(2026, 12, 12)
+
+
+def test_availability_write_returns_the_impact_from_the_repository(availability_client):
+    client, repository = availability_client
+    repository.impact = PlanImpact(
+        review_suggested=True, affected_task_keys=["task_01"], reasons=["PLANNING_INPUT_CHANGED"]
+    )
+    result = client.put(PATH, json=BASE)
+    assert result.status_code == 200, result.text
+    assert result.json()["planImpact"] == repository.impact.model_dump(mode="json")
 
 
 @pytest.mark.parametrize(
