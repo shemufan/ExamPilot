@@ -65,7 +65,9 @@ class LocalMaterialEmbedding:
 
     def _vectors(self, texts: list[str], *, truncate: bool = False) -> list[list[float]]:
         tokenizer, session = self._load()
-        pad_id = tokenizer.token_to_id("[PAD]")
+        pad_id = tokenizer.token_to_id("<pad>")
+        if pad_id is None:
+            pad_id = tokenizer.token_to_id("[PAD]")
         if pad_id is None:
             raise ContractError("EMBEDDING_FAILED", "本地 E5 分词器缺少填充标记。")
         result = []
