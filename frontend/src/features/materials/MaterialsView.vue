@@ -94,6 +94,38 @@ const opNotice = ref("");
 const planImpact = ref<Schema["PlanImpact"] | null>(null);
 const scopeEditMode = ref(false);
 const scopeDraftIds = ref<string[]>([]);
+const kpSearch = ref("");
+const kpFilter = ref<"all" | "included" | "excluded">("all");
+const filteredPoints = computed(() => {
+  const term = kpSearch.value.trim().toLowerCase();
+  return points.value.filter((point) => {
+    if (kpFilter.value === "included" && !point.included) return false;
+    if (kpFilter.value === "excluded" && point.included) return false;
+    if (!term) return true;
+    return (
+      point.title.toLowerCase().includes(term) ||
+      point.chapter.toLowerCase().includes(term) ||
+      point.description.toLowerCase().includes(term)
+    );
+  });
+});
+
+function formatFileSize(bytes: number) {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function removeSelectedFile(index: number) {
+  files.value = files.value.filter((_, idx) => idx !== index);
+  uploadKey.value = files.value.length ? crypto.randomUUID() : "";
+  if (!files.value.length && fileInput.value) fileInput.value.value = "";
+}
+
+function clearSelectedFiles() {
+  files.value = [];
+  uploadKey.value = "";
+  if (fileInput.value) fileInput.value.value = "";
+}
 
 const newKpTitle = ref("");
 const newKpChapter = ref("未分类");
@@ -707,10 +739,37 @@ const statuses = {
             />
           </div>
           <ul v-if="files.length" class="ep-list" aria-label="待上传文件">
-            <li v-for="(file, index) in files" :key="index" class="ep-row-card">
-              {{ file.name }}
+            <li
+              v-for="(file, index) in files"
+              :key="file.name + '-' + index"
+              class="ep-row-card ep-card-head"
+            >
+              <span>
+                <strong>{{ file.name }}</strong>
+                <small class="ep-muted">
+                  · {{ formatFileSize(file.size) }}</small
+                >
+              </span>
+              <button
+                type="button"
+                class="file-remove-btn"
+                :disabled="uploading"
+                @click="removeSelectedFile(index)"
+              >
+                移除
+              </button>
             </li>
           </ul>
+          <div v-if="files.length" class="ep-actions">
+            <button
+              type="button"
+              class="file-remove-btn"
+              :disabled="uploading"
+              @click="clearSelectedFiles"
+            >
+              清空已选（{{ files.length }} 份）
+            </button>
+          </div>
           <button
             class="primary"
             type="submit"
@@ -908,12 +967,51 @@ const statuses = {
             </button>
           </div>
         </div>
+        <div v-if="points.length" class="materials-kp-filter">
+          <input
+            v-model="kpSearch"
+            type="search"
+            class="ep-control"
+            aria-label="筛选知识点或章节"
+            placeholder="筛选知识点或章节…"
+          />
+          <div
+            class="ep-tabs kp-filter-tabs"
+            role="group"
+            aria-label="按复习范围筛选"
+          >
+            <button
+              type="button"
+              :aria-pressed="kpFilter === 'all'"
+              @click="kpFilter = 'all'"
+            >
+              全部 {{ points.length }}
+            </button>
+            <button
+              type="button"
+              :aria-pressed="kpFilter === 'included'"
+              @click="kpFilter = 'included'"
+            >
+              已纳入 {{ points.filter((p) => p.included).length }}
+            </button>
+            <button
+              type="button"
+              :aria-pressed="kpFilter === 'excluded'"
+              @click="kpFilter = 'excluded'"
+            >
+              未纳入 {{ points.filter((p) => !p.included).length }}
+            </button>
+          </div>
+        </div>
         <p v-if="!points.length && !loading" class="ep-empty">
           资料处理完成后可核对提取结果，也可手动添加所需知识点。
         </p>
-        <ul class="ep-list">
+        <p v-else-if="!filteredPoints.length" class="ep-empty">
+          没有匹配的知识点。
+        </p>
+        <ul v-else class="ep-list">
           <li
-            v-for="point in points"
+            v-for="point in filteredPoints"
             :key="point.id"
             class="materials-knowledge-row"
           >
@@ -1230,6 +1328,31 @@ const statuses = {
   margin-top: 4px;
   accent-color: var(--accent-fill);
   cursor: pointer;
+}
+.file-remove-btn {
+  min-height: 28px;
+  padding: 2px 9px;
+  font-size: 12px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.file-remove-btn:hover:not(:disabled) {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.materials-kp-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+.materials-kp-filter input {
+  flex: 1 1 180px;
+}
+.kp-filter-tabs {
+  flex: none;
 }
 .materials-knowledge-row .ep-actions {
   margin: 6px 0;

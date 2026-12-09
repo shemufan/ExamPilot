@@ -81,6 +81,7 @@ const error = ref("");
 const activeJob = ref<Schema["Job"] | null>(null);
 const activeQuestionId = ref("");
 const consentHint = ref(false);
+const qaConsentReady = ref<boolean | null>(null);
 let generation = 0;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let pendingQuestionKey: { signature: string; key: string } | null = null;
@@ -151,6 +152,44 @@ watch(
   },
   { flush: "sync" },
 );
+watch(
+  [() => selected.value?.id, tutorMode],
+  async ([courseId, mode]) => {
+    if (mockEnabled || mode !== "qa" || !courseId) {
+      qaConsentReady.value = null;
+      return;
+    }
+    try {
+      const consent = await findActiveConsent("course_question", [courseId]);
+      if (selected.value?.id === courseId && tutorMode.value === "qa") {
+        qaConsentReady.value = Boolean(consent);
+      }
+    } catch {
+      if (selected.value?.id === courseId && tutorMode.value === "qa") {
+        qaConsentReady.value = null;
+      }
+    }
+  },
+  { immediate: true },
+);
+
+function clearConversation() {
+  generation++;
+  clearPollTimer();
+  pendingQuestionKey = null;
+  history.value = [];
+  submitted.value = "";
+  evidence.value = [];
+  answerParts.value = [];
+  limitations.value = [];
+  total.value = 0;
+  busy.value = false;
+  error.value = "";
+  activeJob.value = null;
+  activeQuestionId.value = "";
+  consentHint.value = false;
+}
+
 onUnmounted(() => {
   generation++;
   clearPollTimer();
@@ -438,28 +477,39 @@ function switchToSourceSearch() {
               >
             </div>
           </div>
-          <div
-            v-if="!mockEnabled"
-            class="ep-tabs tutor-mode-tabs"
-            role="group"
-            aria-label="问答方式"
-          >
+          <div class="ep-actions">
             <button
+              v-if="history.length || submitted"
               type="button"
-              :aria-pressed="tutorMode === 'search'"
-              @click="tutorMode = 'search'"
+              class="tutor-clear-btn"
+              :disabled="busy"
+              @click="clearConversation"
             >
-              原文检索
+              清空记录
             </button>
-            <button
-              type="button"
-              :aria-pressed="tutorMode === 'qa'"
-              @click="tutorMode = 'qa'"
+            <div
+              v-if="!mockEnabled"
+              class="ep-tabs tutor-mode-tabs"
+              role="group"
+              aria-label="问答方式"
             >
-              课程问答
-            </button>
+              <button
+                type="button"
+                :aria-pressed="tutorMode === 'search'"
+                @click="tutorMode = 'search'"
+              >
+                原文检索
+              </button>
+              <button
+                type="button"
+                :aria-pressed="tutorMode === 'qa'"
+                @click="tutorMode = 'qa'"
+              >
+                课程问答
+              </button>
+            </div>
+            <span v-else class="ep-badge">来源可查</span>
           </div>
-          <span v-else class="ep-badge">来源可查</span>
         </header>
         <div
           ref="messages"
@@ -720,6 +770,18 @@ function switchToSourceSearch() {
           </template>
         </div>
         <div class="tutor-compose">
+          <div
+            v-if="
+              !mockEnabled && tutorMode === 'qa' && qaConsentReady === false
+            "
+            class="ep-banner ep-card-head tutor-consent-bar"
+            role="status"
+          >
+            <span>当前课程尚未开通「课程资料问答」授权</span>
+            <RouterLink class="ep-button primary" to="/consents"
+              >前往授权</RouterLink
+            >
+          </div>
           <div v-if="suggestions.length" class="ep-actions tutor-suggestions">
             <button
               v-for="term in suggestions"
@@ -828,6 +890,23 @@ function switchToSourceSearch() {
 }
 .tutor-mode-tabs {
   flex: none;
+}
+.tutor-clear-btn {
+  min-height: 30px;
+  padding: 3px 10px;
+  font-size: 12px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.tutor-clear-btn:hover:not(:disabled) {
+  background: var(--surface-alt);
+  color: var(--ink);
+}
+.tutor-consent-bar {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  font-size: 12.5px;
 }
 .tutor-header small,
 .tutor-source small {

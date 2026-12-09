@@ -1,10 +1,13 @@
 :root {
   font-family:
-    "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+    "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
+    "Source Han Sans SC", "Helvetica Neue", Arial, sans-serif;
   color: #172433;
   background: #f3f5f6;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 * {
   box-sizing: border-box;
@@ -341,11 +344,18 @@ pre {
   display: flex;
   align-items: center;
   gap: 9px;
-  border: 1px solid transparent;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 5px 8px;
-  background: transparent;
+  padding: 5px 10px;
+  background: var(--surface-alt);
   color: var(--muted);
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease,
+    box-shadow 0.14s ease;
+}
+.ep-search form:hover {
+  border-color: var(--soft-line);
 }
 .ep-search input {
   border: 0;
@@ -364,8 +374,9 @@ pre {
   outline: 0;
 }
 .ep-search form:focus-within {
-  border-color: var(--soft-line);
-  background: var(--surface-alt);
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .ep-search kbd {
   white-space: nowrap;
@@ -396,8 +407,17 @@ pre {
   min-height: 38px;
   font-size: 13px;
 }
-.ep-search-results button:hover {
+.ep-search-label {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ep-search-results button:hover,
+.ep-search-results button[data-active="true"] {
   background: var(--soft);
+  border-color: transparent;
 }
 .ep-search-results p {
   padding-inline: 8px;
@@ -443,6 +463,10 @@ pre {
     background 0.15s ease,
     border-color 0.15s ease,
     color 0.15s ease;
+}
+.ep-shell button:active:not(:disabled),
+.ep-shell .ep-button:active {
+  transform: translateY(0.5px);
 }
 .ep-shell button:disabled {
   cursor: not-allowed;
@@ -670,6 +694,16 @@ pre {
   font-weight: 450;
   max-width: 100%;
   min-width: 0;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+.ep-fields
+  :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus,
+.ep-control:focus {
+  outline: 0;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .ep-fields textarea {
   resize: vertical;

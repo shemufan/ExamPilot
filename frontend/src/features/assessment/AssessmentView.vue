@@ -406,6 +406,32 @@ const selfAssessmentPresets = [
   { label: "熟练", score: 95 },
 ] as const;
 
+const masteryFilter = ref<"all" | "unrated" | "weak">("all");
+const filteredMastery = computed(() =>
+  remoteMastery.value.filter((item) => {
+    if (masteryFilter.value === "unrated") return item.selfAssessment === null;
+    if (masteryFilter.value === "weak") {
+      const score = item.measuredScore ?? item.selfAssessment;
+      return score !== null && score < 60;
+    }
+    return true;
+  }),
+);
+
+const unansweredRemoteCount = computed(() => {
+  if (!remoteAssessment.value) return 0;
+  return remoteAssessment.value.questions.filter(
+    (q) => !remoteAnswers.value[q.id],
+  ).length;
+});
+
+function isSelfDirty(item: Schema["Mastery"]) {
+  const raw = selfScores.value[item.knowledgePointId]?.trim() ?? "";
+  const current =
+    item.selfAssessment === null ? "" : String(item.selfAssessment);
+  return raw !== current;
+}
+
 function pickSelfPreset(pointId: string, score: number) {
   selfScores.value[pointId] = String(score);
 }
@@ -630,7 +656,11 @@ function submit() {
               type="submit"
               :disabled="remoteBusy || !allRemoteAnswered"
             >
-              提交答卷
+              {{
+                unansweredRemoteCount > 0
+                  ? `提交答卷（还差 ${unansweredRemoteCount} 题）`
+                  : "提交答卷"
+              }}
             </button>
             <button type="button" @click="remoteAssessment = null">取消</button>
           </div>
@@ -814,21 +844,37 @@ function submit() {
       >
         <article class="ep-card">
           <h2>测评历史</h2>
-          <p v-if="!remoteList.length && !remoteError && !loading">
-            暂无可查看测评。
+          <p
+            v-if="!remoteList.length && !remoteError && !loading"
+            class="ep-empty"
+          >
+            暂无测评记录。
           </p>
-          <ul class="ep-list">
+          <ul v-else class="ep-list">
             <li
               v-for="item in remoteList"
               :key="item.id"
               class="ep-row-card ep-card-head"
             >
-              {{ assessmentKinds[item.kind] ?? item.kind }} ·
-              {{ item.questionCount }} 题 ·
-              {{ assessmentStatuses[item.status] ?? item.status }}
+              <div class="ep-row">
+                <strong>{{ assessmentKinds[item.kind] ?? item.kind }}</strong>
+                <span class="ep-muted">{{ item.questionCount }} 题</span>
+                <span
+                  class="ep-badge"
+                  :data-state="
+                    item.status === 'submitted'
+                      ? 'ready'
+                      : item.status === 'ready'
+                        ? 'pending'
+                        : undefined
+                  "
+                  >{{ assessmentStatuses[item.status] ?? item.status }}</span
+                >
+              </div>
               <button
                 v-if="item.status === 'ready'"
                 type="button"
+                class="primary"
                 @click="openAssessment(item.id)"
               >
                 开始作答
@@ -847,24 +893,61 @@ function submit() {
         <article class="ep-card">
           <div class="ep-card-head">
             <h2>知识点掌握与自评</h2>
-            <span v-if="remoteMastery.length" class="ep-badge"
-              >{{ remoteMastery.length }} 项</span
+            <div
+              v-if="remoteMastery.length"
+              class="ep-tabs mastery-filter-tabs"
+              role="group"
+              aria-label="筛选掌握记录"
             >
+              <button
+                type="button"
+                :aria-pressed="masteryFilter === 'all'"
+                @click="masteryFilter = 'all'"
+              >
+                全部 {{ remoteMastery.length }}
+              </button>
+              <button
+                type="button"
+                :aria-pressed="masteryFilter === 'unrated'"
+                @click="masteryFilter = 'unrated'"
+              >
+                未自评
+              </button>
+              <button
+                type="button"
+                :aria-pressed="masteryFilter === 'weak'"
+                @click="masteryFilter = 'weak'"
+              >
+                薄弱项
+              </button>
+            </div>
           </div>
           <p v-if="!remoteMastery.length && !loading" class="ep-empty">
             暂无掌握记录。
           </p>
+          <p v-else-if="!filteredMastery.length" class="ep-empty">
+            当前筛选条件下无记录。
+          </p>
           <ul v-else class="ep-list mastery-list">
             <li
-              v-for="item in remoteMastery"
+              v-for="item in filteredMastery"
               :key="item.knowledgePointId"
               class="ep-row-card mastery-card"
+              :data-dirty="isSelfDirty(item)"
             >
               <div class="ep-card-head">
-                <strong>{{
-                  knowledgeTitles[item.knowledgePointId] ??
-                  "知识点 " + item.knowledgePointId
-                }}</strong>
+                <div class="ep-row">
+                  <strong>{{
+                    knowledgeTitles[item.knowledgePointId] ??
+                    "知识点 " + item.knowledgePointId
+                  }}</strong>
+                  <span
+                    v-if="isSelfDirty(item)"
+                    class="ep-badge"
+                    data-state="pending"
+                    >未保存</span
+                  >
+                </div>
                 <div class="mastery-badges">
                   <span
                     class="ep-badge"
@@ -943,6 +1026,7 @@ function submit() {
                   class="primary mastery-save-btn"
                   :disabled="
                     remoteBusy ||
+                    !isSelfDirty(item) ||
                     !(selfScores[item.knowledgePointId]?.trim() ?? '')
                   "
                   @click="handleSaveSelfAssessment(item)"
@@ -1385,6 +1469,12 @@ function submit() {
 .mastery-card {
   display: grid;
   gap: 10px;
+}
+.mastery-card[data-dirty="true"] {
+  border-color: var(--soft-line);
+}
+.mastery-filter-tabs {
+  flex: none;
 }
 .mastery-badges {
   display: flex;

@@ -471,6 +471,28 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
   not_found: "未找到可行解",
   proven_insufficient: "可用时间不足",
 };
+const diffChangeLabels: Record<string, string> = {
+  added: "新增",
+  removed: "移除",
+  moved: "调整时间",
+  updated: "更新",
+};
+const taskListFilter = ref<"all" | "pending" | "completed">("all");
+const filteredRemoteTasks = computed(() =>
+  (remote.value?.tasks ?? []).filter((task) => {
+    if (taskListFilter.value === "pending") return task.status !== "completed";
+    if (taskListFilter.value === "completed")
+      return task.status === "completed";
+    return true;
+  }),
+);
+function draftTaskTitle(taskKey: string) {
+  return (
+    remoteDraft.value?.tasks.find((item) => item.taskKey === taskKey)?.title ??
+    remote.value?.tasks.find((item) => item.taskKey === taskKey)?.title ??
+    taskKey
+  );
+}
 </script>
 
 <template>
@@ -569,12 +591,42 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
           @toggle="expandedTasks = ($event.target as HTMLDetailsElement).open"
         >
           <summary>任务详情与完成记录 · {{ visible.length }} 项</summary>
+          <div
+            v-if="!mockEnabled && !showDraft && !viewingHistory && remote"
+            class="ep-tabs plan-task-filter"
+            role="group"
+            aria-label="筛选任务状态"
+          >
+            <button
+              type="button"
+              :aria-pressed="taskListFilter === 'all'"
+              @click="taskListFilter = 'all'"
+            >
+              全部 {{ remote.tasks.length }}
+            </button>
+            <button
+              type="button"
+              :aria-pressed="taskListFilter === 'pending'"
+              @click="taskListFilter = 'pending'"
+            >
+              待完成
+              {{ remote.tasks.filter((t) => t.status !== "completed").length }}
+            </button>
+            <button
+              type="button"
+              :aria-pressed="taskListFilter === 'completed'"
+              @click="taskListFilter = 'completed'"
+            >
+              已完成
+              {{ remote.tasks.filter((t) => t.status === "completed").length }}
+            </button>
+          </div>
           <ul
             v-if="!mockEnabled && !showDraft && !viewingHistory && remote"
             class="ep-list"
           >
             <li
-              v-for="task in remote.tasks"
+              v-for="task in filteredRemoteTasks"
               :key="task.taskKey"
               :id="'plan-task-' + task.taskKey"
               tabindex="-1"
@@ -638,12 +690,9 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
       <div class="plan-sidebar">
         <article class="ep-card plan-week">
           <header class="ep-card-head">
-            <div>
-              <div class="ep-kicker">THIS WEEK</div>
-              <h2 class="ep-row">
-                <Timer class="ep-icon" aria-hidden="true" />本周负荷
-              </h2>
-            </div>
+            <h2 class="ep-row">
+              <Timer class="ep-icon" aria-hidden="true" />本周负荷
+            </h2>
           </header>
           <div
             class="plan-ring"
@@ -821,7 +870,9 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
               <strong>与现行计划差异：</strong>
               <ul class="ep-list">
                 <li v-for="diff in remoteDraft.diff" :key="diff.taskKey">
-                  {{ diff.taskKey }} · {{ diff.change }} · {{ diff.reason }}
+                  <strong>{{ draftTaskTitle(diff.taskKey) }}</strong> ·
+                  {{ diffChangeLabels[diff.change] ?? diff.change }} ·
+                  {{ diff.reason }}
                 </li>
               </ul>
             </div>
@@ -1222,6 +1273,10 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
   font-size: 13px;
   font-weight: 600;
   color: var(--accent);
+}
+.plan-task-filter {
+  margin-top: 10px;
+  max-width: 320px;
 }
 .plan-calendar-shell :deep(.fc-daygrid-event.task-optional) {
   background: var(--warning-soft);
