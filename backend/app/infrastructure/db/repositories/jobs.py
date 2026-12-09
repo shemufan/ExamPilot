@@ -4,7 +4,7 @@ from hashlib import sha256
 from json import dumps
 
 from pydantic import TypeAdapter
-from sqlalchemy import Row, Select, and_, false, func, or_, select, true
+from sqlalchemy import Row, Select, and_, delete, false, func, or_, select, true
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -14,6 +14,7 @@ from app.application.schemas.api.generated import (
     AssessmentGenerationSucceededJob,
     AssessmentJobResult,
     CancelledJob,
+    CourseQuestionSucceededJob,
     FailedJob,
     Job,
     JobExecutionError,
@@ -24,11 +25,13 @@ from app.application.schemas.api.generated import (
     PendingJob,
     PlanDraftJobResult,
     PlanGenerationSucceededJob,
+    QuestionJobResult,
     ReplanSucceededJob,
 )
 from app.domain.contract_types import JobStage
 from app.infrastructure.db.models.assessment import AssessmentJobRow, AssessmentRow
 from app.infrastructure.db.models.course import CourseRow
+from app.infrastructure.db.models.course_question import CourseQuestionRow
 from app.infrastructure.db.models.idempotency import IdempotencyRow
 from app.infrastructure.db.models.job import JobRow
 from app.infrastructure.db.models.material import MaterialRow
@@ -46,6 +49,7 @@ from app.infrastructure.db.repositories.assessment_processing import (
     checked_scope,
     require_assessment_consent,
 )
+from app.infrastructure.db.repositories.course_questions import require_course_question_consent
 from app.infrastructure.db.repositories.material_jobs import (
     has_retry_capacity,
     job_cancelled_error,
@@ -64,6 +68,9 @@ type JobDetailRow = Row[
         CourseRow | None,
         AssessmentRow | None,
         PlanJobRow | None,
+        str | None,
+        int | None,
+        JobStage | None,
         PlanDraftRow | None,
         ModelConsentRow,
         datetime | None,
@@ -76,13 +83,27 @@ type JobDetailRow = Row[
 
 def _owned_jobs(user_id: str) -> Select:
     return (
-        select(JobRow, MaterialRow, AssessmentJobRow, CourseRow, AssessmentRow, PlanJobRow)
+        select(
+            JobRow,
+            MaterialRow,
+            AssessmentJobRow,
+            CourseRow,
+            AssessmentRow,
+            PlanJobRow,
+            CourseQuestionRow.id,
+            CourseQuestionRow.course_revision,
+            CourseQuestionRow.stage,
+        )
         .select_from(JobRow)
         .outerjoin(MaterialRow, MaterialRow.id == JobRow.material_id)
         .outerjoin(AssessmentJobRow, AssessmentJobRow.job_id == JobRow.id)
+        .outerjoin(CourseQuestionRow, CourseQuestionRow.job_id == JobRow.id)
         .outerjoin(
             CourseRow,
-            CourseRow.id == func.coalesce(MaterialRow.course_id, AssessmentJobRow.course_id),
+            CourseRow.id
+            == func.coalesce(
+                MaterialRow.course_id, AssessmentJobRow.course_id, CourseQuestionRow.course_id
+            ),
         )
         .outerjoin(AssessmentRow, AssessmentRow.job_id == JobRow.id)
         .outerjoin(PlanJobRow, PlanJobRow.job_id == JobRow.id)
@@ -168,6 +189,9 @@ def _to_job(row: JobDetailRow, now: datetime) -> Job:
         course,
         published,
         plan,
+        question_id,
+        question_revision,
+        question_stage,
         draft,
         consent,
         checkpoint_time,
@@ -177,7 +201,9 @@ def _to_job(row: JobDetailRow, now: datetime) -> Job:
     ) = row
     known_update = max(job.updated_at, checkpoint_time or job.created_at)
     stage: JobStage = "validate"
-    if assessment is not None:
+    if question_stage is not None:
+        stage = "load_scope" if job.status == "pending" else question_stage
+    elif assessment is not None:
         stage = "generate_questions" if checkpoint_time is not None else "load_scope"
     elif plan is not None:
         stage = "schedule" if checkpoint_time is not None else "load_snapshot"
@@ -198,6 +224,8 @@ def _to_job(row: JobDetailRow, now: datetime) -> Job:
         if published is not None
         else draft.id
         if draft is not None
+        else question_id
+        if job.status == "succeeded"
         else None,
         "course_ids": plan.course_ids if plan is not None else [course.id],
         "created_at": job.created_at.astimezone(UTC).replace(microsecond=0),
@@ -205,6 +233,15 @@ def _to_job(row: JobDetailRow, now: datetime) -> Job:
         "cancel_requested": job.cancel_requested,
     }
     if job.status == "succeeded":
+        if question_id is not None:
+            return CourseQuestionSucceededJob(
+                **fields,
+                status="succeeded",
+                stage="publish",
+                result=QuestionJobResult(type="course_question", question_id=question_id),
+                error=None,
+                can_retry=False,
+            )
         if plan is not None:
             response_type = (
                 PlanGenerationSucceededJob if job.kind == "plan_generation" else ReplanSucceededJob
@@ -259,6 +296,8 @@ def _to_job(row: JobDetailRow, now: datetime) -> Job:
                 if plan is not None
                 else assessment.course_revision == course.revision
                 if assessment is not None
+                else question_revision == course.revision
+                if question_revision is not None
                 else material.revision == job.material_revision
             )
             and consent.revoked_at is None
@@ -354,6 +393,7 @@ class PostgresJobs:
                 AssessmentJobRow | None,
                 CourseRow | None,
                 PlanJobRow | None,
+                int | None,
                 UserRow,
                 datetime,
                 JobCommand,
@@ -377,7 +417,7 @@ class PostgresJobs:
                 ).one_or_none()
                 if row is None:
                     raise ContractError("NOT_FOUND", "任务不存在。")
-                job, material, assessment, course, _, plan = row
+                job, material, assessment, course, _, plan, _, question_revision, _ = row
 
                 path = f"/api/jobs/{job.id}/{action}"
                 fingerprint = sha256(command.idempotency_key.encode()).digest()
@@ -391,7 +431,16 @@ class PostgresJobs:
                     return adapter.validate_json(dumps(previous.response_body))
 
                 result = await apply(
-                    database, job, material, assessment, course, plan, user, now, command
+                    database,
+                    job,
+                    material,
+                    assessment,
+                    course,
+                    plan,
+                    question_revision,
+                    user,
+                    now,
+                    command,
                 )
                 database.add(
                     IdempotencyRow(
@@ -416,6 +465,7 @@ class PostgresJobs:
         _assessment: AssessmentJobRow | None,
         _course: CourseRow | None,
         _plan: PlanJobRow | None,
+        question_revision: int | None,
         user: UserRow,
         now: datetime,
         command: JobCommand,
@@ -426,6 +476,10 @@ class PostgresJobs:
             job.cancel_requested = True
             job.status = "cancelled"
             job.error = job_cancelled_error(command.request_id)
+            if question_revision is not None:
+                await database.execute(
+                    delete(MaterialCheckpointRow).where(MaterialCheckpointRow.job_id == job.id)
+                )
             if material is not None and job.material_revision == material.revision:
                 material.status = "failed"
         elif job.status == "running":
@@ -442,6 +496,7 @@ class PostgresJobs:
         assessment: AssessmentJobRow | None,
         course: CourseRow | None,
         plan: PlanJobRow | None,
+        question_revision: int | None,
         user: UserRow,
         now: datetime,
         _command: JobCommand,
@@ -450,6 +505,8 @@ class PostgresJobs:
             raise ContractError("INVALID_STATE", "当前任务无法重试。")
         if plan is not None:
             expected, current = plan.input_revision, user.input_revision
+        elif question_revision is not None:
+            expected, current = question_revision, course.revision
         else:
             expected = (
                 assessment.course_revision if assessment is not None else job.material_revision
@@ -479,6 +536,8 @@ class PostgresJobs:
                 if error.code != "INPUT_CHANGED":
                     raise
                 raise ContractError("VERSION_CONFLICT", "出题范围或来源已变化。") from error
+        elif question_revision is not None:
+            await require_course_question_consent(database, user.id, course.id, job.consent_id, now)
         else:
             await require_material_consent(database, course.user_id, course.id, job.consent_id, now)
         job.status = "pending"

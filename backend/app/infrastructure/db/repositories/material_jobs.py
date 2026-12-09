@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -19,14 +19,23 @@ from app.application.tool_gateway.materials import MATERIAL_TOOL_LIMIT
 from app.domain.contract_types import JsonDetails
 from app.infrastructure.db.models.assessment import AssessmentJobRow
 from app.infrastructure.db.models.course import CourseRow
+from app.infrastructure.db.models.course_question import CourseQuestionRow
 from app.infrastructure.db.models.job import JobRow, JobToolEvidenceRow
 from app.infrastructure.db.models.material import MaterialRow
-from app.infrastructure.db.models.material_result import AiSlotRow, MaterialChunkRow
+from app.infrastructure.db.models.material_result import (
+    AiSlotRow,
+    MaterialCheckpointRow,
+    MaterialChunkRow,
+)
 from app.infrastructure.db.models.plan import PlanJobRow
 from app.infrastructure.db.models.user import UserRow
 from app.infrastructure.db.repositories.assessment_processing import (
     checked_scope,
     require_assessment_consent,
+)
+from app.infrastructure.db.repositories.course_questions import (
+    course_question_sources,
+    require_course_question_consent,
 )
 from app.infrastructure.db.repositories.materials import (
     published_chunk_query,
@@ -40,6 +49,7 @@ from app.infrastructure.db.repositories.plan_data import (
 )
 
 MATERIAL_BUDGET_MICROS = 1_000_000
+COURSE_QUESTION_BUDGET_MICROS = 100_000
 _LEASE = timedelta(seconds=60)
 _ATTEMPT_LIMIT = 3
 _MAX_AUTO_RETRY_DELAY = 30
@@ -48,6 +58,8 @@ _MAX_AUTO_RETRY_DELAY = 30
 def job_budget(assessment: AssessmentJobRow | None, kind: str = "material_processing") -> int:
     if kind in PLAN_JOB_KINDS:
         return PLAN_BUDGET_MICROS
+    if kind == "course_question":
+        return COURSE_QUESTION_BUDGET_MICROS
     return 50_000 * assessment.question_count if assessment is not None else MATERIAL_BUDGET_MICROS
 
 
@@ -133,6 +145,8 @@ class PostgresMaterialJobs:
 
             if job.kind == "assessment_generation":
                 return await self._claim_assessment(database, job, slot, owner)
+            if job.kind == "course_question":
+                return await self._claim_course_question(database, job, slot, owner)
             if job.kind in PLAN_JOB_KINDS:
                 return await self._claim_plan(database, job, slot, owner)
 
@@ -215,6 +229,41 @@ class PostgresMaterialJobs:
             lease_owner=owner,
             schema_version="1.0",
             budget_micros=job_budget(detail),
+            spent_micros=job.spent_micros,
+            cancel_requested=False,
+        )
+
+    async def _claim_course_question(
+        self, database: AsyncSession, job: JobRow, slot: AiSlotRow, owner: str
+    ) -> JobContext | None:
+        detail = await database.get(CourseQuestionRow, job.id)
+        course = await database.get(CourseRow, detail.course_id) if detail is not None else None
+        if course is None or course.deleted_at is not None or job.cancel_requested:
+            job.status = "cancelled"
+            job.error = job_cancelled_error(job.id)
+            _finish_job(job, slot)
+            return None
+        if detail.course_revision != course.revision or job.attempt >= _ATTEMPT_LIMIT:
+            job.status = "failed"
+            job.error = {"code": "INPUT_CHANGED", "message": "答疑输入已变化或执行次数已用完。"}
+            _finish_job(job, slot)
+            return None
+        now = await database.scalar(select(func.clock_timestamp()))
+        _start_job(job, slot, now, owner)
+        detail.stage = "load_scope"
+        return JobContext(
+            job_id=job.id,
+            user_id=course.user_id,
+            kind="course_question",
+            allowed_course_ids=[course.id],
+            allowed_material_id=None,
+            consent_id=job.consent_id,
+            input_revision=detail.course_revision,
+            generation=job.generation,
+            attempt=job.attempt,
+            lease_owner=owner,
+            schema_version="1.0",
+            budget_micros=COURSE_QUESTION_BUDGET_MICROS,
             spent_micros=job.spent_micros,
             cancel_requested=False,
         )
@@ -338,6 +387,29 @@ class PostgresMaterialJobs:
         await require_assessment_consent(database, ctx.user_id, course.id, job.consent_id, now)
         return job, detail, course
 
+    async def lock_course_question_input(
+        self, database: AsyncSession, ctx: JobContext
+    ) -> tuple[JobRow, CourseQuestionRow, CourseRow]:
+        job = await database.get(JobRow, ctx.job_id, with_for_update=True)
+        now = await database.scalar(select(func.clock_timestamp()))
+        if not self._owns_job(job, ctx, now) or job.kind != "course_question":
+            raise ContractError("INPUT_CHANGED", "答疑任务租约或执行代次已变化。")
+        detail = await database.get(CourseQuestionRow, job.id)
+        course = await database.get(CourseRow, detail.course_id) if detail is not None else None
+        if job.cancel_requested or course is None or course.deleted_at is not None:
+            raise ContractError("JOB_CANCELLED", "答疑任务已取消或课程已删除。")
+        if (
+            ctx.kind != job.kind
+            or course.user_id != ctx.user_id
+            or [course.id] != ctx.allowed_course_ids
+            or course.revision != detail.course_revision
+            or ctx.input_revision != detail.course_revision
+            or job.consent_id != ctx.consent_id
+        ):
+            raise ContractError("INPUT_CHANGED", "答疑任务的课程、输入或授权已变化。")
+        await require_course_question_consent(database, ctx.user_id, course.id, job.consent_id, now)
+        return job, detail, course
+
     async def lock_plan_input(
         self,
         database: AsyncSession,
@@ -377,6 +449,9 @@ class PostgresMaterialJobs:
         if ctx.kind == "assessment_generation":
             job, _, course = await self.lock_assessment_input(database, ctx)
             return job, course.id
+        if ctx.kind == "course_question":
+            job, _, course = await self.lock_course_question_input(database, ctx)
+            return job, course.id
         job, material, _ = await self.lock_input(database, ctx)
         return job, material.course_id
 
@@ -387,6 +462,23 @@ class PostgresMaterialJobs:
             if ctx.kind == "assessment_generation":
                 job, detail, course = await self.lock_assessment_input(database, ctx)
                 await checked_scope(database, course, detail)
+            elif ctx.kind == "course_question":
+                job, question, course = await self.lock_course_question_input(database, ctx)
+                evidence_ids = set(
+                    await database.scalars(
+                        select(JobToolEvidenceRow.chunk_id).where(
+                            JobToolEvidenceRow.job_id == job.id,
+                            JobToolEvidenceRow.generation == ctx.generation,
+                        )
+                    )
+                )
+                if evidence_ids:
+                    sources = await database.scalars(
+                        course_question_sources(ctx.user_id, course.id, evidence_ids)
+                    )
+                    if set(sources) != evidence_ids:
+                        raise ContractError("INVALID_SOURCE", "用于答疑的资料已失效。")
+                question.stage = "generate_answer"
             elif ctx.kind in PLAN_JOB_KINDS:
                 job, _, _ = await self.lock_plan_input(database, ctx)
             else:
@@ -534,6 +626,10 @@ class PostgresMaterialJobs:
             if outcome.status == "cancelled" or job.cancel_requested or deleted:
                 job.status = "cancelled"
                 job.error = {**job_cancelled_error(job.id), "stage": error.stage}
+                if job.kind == "course_question":
+                    await database.execute(
+                        delete(MaterialCheckpointRow).where(MaterialCheckpointRow.job_id == job.id)
+                    )
             elif error.retryable and has_retry_capacity(job, detail):
                 delay = max(
                     2 if job.attempt == 1 else 5,

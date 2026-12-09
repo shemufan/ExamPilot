@@ -7,6 +7,7 @@ from app.infrastructure.db.models import (  # noqa: F401
     assessment,
     availability,
     course,
+    course_question,
     idempotency,
     job,
     material,

@@ -9,9 +9,13 @@ from sqlalchemy.exc import InterfaceError, OperationalError
 
 from app.bootstrap import build_runtime
 from app.entrypoints.worker.assessments import execute_assessment_job
+from app.entrypoints.worker.course_questions import execute_course_question_job
 from app.entrypoints.worker.materials import execute_material_job
 from app.entrypoints.worker.plans import execute_plan_job
 from app.infrastructure.db.repositories.assessment_processing import PostgresAssessmentProcessing
+from app.infrastructure.db.repositories.course_question_processing import (
+    PostgresCourseQuestionProcessing,
+)
 from app.infrastructure.db.repositories.material_jobs import PostgresMaterialJobs
 from app.infrastructure.db.repositories.material_processing import PostgresMaterialProcessing
 from app.infrastructure.db.repositories.plan_data import PLAN_JOB_KINDS
@@ -29,7 +33,7 @@ async def run_worker(stop: asyncio.Event, check_only: bool = False) -> None:
     configure_logging(runtime.settings.log_level)
     logger.info(
         "worker_started queue=postgresql "
-        "mode=material_processing,assessment_generation,plan_generation,replan"
+        "mode=material_processing,assessment_generation,plan_generation,replan,course_question"
     )
     try:
         if check_only or stop.is_set():
@@ -39,6 +43,7 @@ async def run_worker(stop: asyncio.Event, check_only: bool = False) -> None:
         embedder = LocalMaterialEmbedding(runtime.settings.embedding_model_path)
         processing = PostgresMaterialProcessing(jobs, materials.files, embedder)
         assessments = PostgresAssessmentProcessing(jobs, embedder)
+        questions = PostgresCourseQuestionProcessing(jobs, embedder)
         plans = PostgresPlanProcessing(jobs)
         owner = str(uuid4())
         tasks: set[asyncio.Task] = set()
@@ -60,6 +65,10 @@ async def run_worker(stop: asyncio.Event, check_only: bool = False) -> None:
                                 break
                             if ctx.kind == "assessment_generation":
                                 invocation = execute_assessment_job(jobs, ctx, assessments, model)
+                            elif ctx.kind == "course_question":
+                                invocation = execute_course_question_job(
+                                    jobs, ctx, questions, model
+                                )
                             elif ctx.kind in PLAN_JOB_KINDS:
                                 invocation = execute_plan_job(jobs, ctx, plans, model, embedder)
                             else:
@@ -84,7 +93,7 @@ async def run_worker(stop: asyncio.Event, check_only: bool = False) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="ExamPilot Worker for durable material, assessment and planning jobs."
+        description="ExamPilot Worker for material, assessment, planning and course question jobs."
     )
     parser.add_argument("--check", action="store_true", help="Validate bootstrap then exit.")
     options = parser.parse_args()

@@ -2803,7 +2803,7 @@
       "x-api-id": "API-51"
       "x-requirements": "UC-20 · P1"
       "x-priority": "P1"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P1"
       "security":
@@ -2823,7 +2823,7 @@
           "$ref": "#/components/parameters/CsrfToken"
       "responses":
         "202":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "答疑任务已受理，可通过返回的 jobId 查询进度。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"
@@ -2863,7 +2863,7 @@
       "x-api-id": "API-52"
       "x-requirements": "UC-20 · P1"
       "x-priority": "P1"
-      "x-implementation-status": "not-implemented"
+      "x-implementation-status": "implemented"
       "tags":
         - "P1"
       "security":
@@ -2878,7 +2878,7 @@
             "$ref": "#/components/schemas/Identifier"
       "responses":
         "200":
-          "description": "契约响应；当前尚未实现该业务接口。"
+          "description": "返回已发布的课程答复及引用状态。"
           "headers":
             "X-Request-Id":
               "$ref": "#/components/headers/RequestId"

@@ -11,6 +11,7 @@ from app.entrypoints.api.errors import error_response, install_exception_handler
 from app.entrypoints.api.routes import (
     assessments,
     availability,
+    course_questions,
     courses,
     health,
     jobs,
@@ -82,6 +83,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(availability.router)
     app.include_router(model_consents.router)
     app.include_router(materials.router)
+    app.include_router(course_questions.router)
     app.include_router(jobs.router)
     app.include_router(assessments.router)
     app.include_router(plans.router)

@@ -9,6 +9,7 @@ from app.application.schemas.agent import (
     KnowledgeOutput,
     PlanningInput,
     PlanningOutput,
+    QuestionOutput,
 )
 from app.application.schemas.agent.assessment import QuestionAllocation
 from app.application.schemas.internal import (
@@ -20,7 +21,12 @@ from app.application.schemas.internal import (
 from app.domain.contract_types import AssessmentKind, JobStage
 
 type StagePayload = (
-    ParsedMaterial | EmbeddedMaterial | KnowledgeOutput | AssessmentOutput | PlanningOutput
+    ParsedMaterial
+    | EmbeddedMaterial
+    | KnowledgeOutput
+    | AssessmentOutput
+    | PlanningOutput
+    | QuestionOutput
 )
 
 

@@ -11,7 +11,12 @@ import httpx
 from pydantic import ValidationError
 
 from app.application.errors import ContractError
-from app.application.schemas.agent import AssessmentOutput, KnowledgeOutput, PlanningOutput
+from app.application.schemas.agent import (
+    AssessmentOutput,
+    KnowledgeOutput,
+    PlanningOutput,
+    QuestionOutput,
+)
 from app.application.schemas.internal import JobContext, ModelRequest, ModelResponse, ModelUsage
 from app.config import Settings
 from app.infrastructure.db.repositories.material_jobs import PostgresMaterialJobs
@@ -80,6 +85,7 @@ class MaterialModel:
             "assessment_generation": AssessmentOutput,
             "plan_generation": PlanningOutput,
             "replan": PlanningOutput,
+            "course_question": QuestionOutput,
         }.get(ctx.kind)
         if (
             schema_type is None
