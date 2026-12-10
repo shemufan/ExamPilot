@@ -13,6 +13,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
+import AppSelect from "../../components/AppSelect.vue";
 import {
   createMaterialNote,
   deleteMaterialNote,
@@ -496,6 +497,18 @@ function toggleMark() {
     /* in-memory state remains available */
   }
 }
+const courseOptions = computed(() =>
+  courses.value.map((course) => ({ value: course.id, label: course.name })),
+);
+const materialOptions = computed(() =>
+  materials.value.map((item) => ({ value: item.id, label: item.fileName })),
+);
+const pageOptions = computed(() =>
+  pages.value.map((item) => ({
+    value: item.page,
+    label: `第 ${item.page} 页`,
+  })),
+);
 </script>
 
 <template>
@@ -520,32 +533,22 @@ function toggleMark() {
       <div v-else class="reader-controls">
         <label v-if="courses.length" class="ep-course-select"
           >课程
-          <select
-            class="ep-control"
-            :value="selected?.id"
-            @change="changeCourse(($event.target as HTMLSelectElement).value)"
-          >
-            <option
-              v-for="course in courses"
-              :key="course.id"
-              :value="course.id"
-            >
-              {{ course.name }}
-            </option>
-          </select>
+          <AppSelect
+            :model-value="selected?.id ?? ''"
+            :options="courseOptions"
+            aria-label="课程"
+            @change="changeCourse(String($event))"
+          />
         </label>
         <label v-if="materials.length" class="ep-course-select"
           >资料
-          <select
-            class="ep-control"
-            :value="materialId"
-            @change="changeMaterial(($event.target as HTMLSelectElement).value)"
-          >
-            <option v-if="!materialId" value="" disabled>选择资料</option>
-            <option v-for="item in materials" :key="item.id" :value="item.id">
-              {{ item.fileName }}
-            </option>
-          </select>
+          <AppSelect
+            :model-value="materialId"
+            :options="materialOptions"
+            placeholder="选择资料"
+            aria-label="资料"
+            @change="changeMaterial(String($event))"
+          />
         </label>
       </div>
     </header>
@@ -746,7 +749,7 @@ function toggleMark() {
               </button>
               <a
                 v-if="!mockEnabled"
-                class="ep-button"
+                class="ep-button ep-btn-sm tone-indigo"
                 :href="getMaterialPdfUrl(materialId)"
                 target="_blank"
                 rel="noopener"
@@ -771,6 +774,7 @@ function toggleMark() {
                 </h2>
                 <button
                   type="button"
+                  class="tone-amber"
                   :aria-pressed="mockEnabled ? marked && !selection : false"
                   @mousedown.prevent
                   @click="toggleMark"
@@ -823,24 +827,16 @@ function toggleMark() {
             >
               <ArrowLeft class="ep-icon" aria-hidden="true" />上一页
             </button>
-            <label
+            <label class="reader-page-jump"
               >跳至
-              <select
-                class="ep-control"
-                :value="pageNumber"
-                @change="
-                  turnPage(Number(($event.target as HTMLSelectElement).value))
-                "
-              >
-                <option
-                  v-for="item in pages"
-                  :key="item.page"
-                  :value="item.page"
-                >
-                  第 {{ item.page }} 页
-                </option>
-              </select></label
-            >
+              <AppSelect
+                class="reader-page-select"
+                :model-value="pageNumber"
+                :options="pageOptions"
+                aria-label="跳转页码"
+                @change="turnPage(Number($event))"
+              />
+            </label>
             <button
               type="button"
               :disabled="pageIndex >= pages.length - 1"
@@ -992,7 +988,7 @@ function toggleMark() {
                       <template v-if="confirmDeleteNoteId === note.id">
                         <button
                           type="button"
-                          class="note-op-btn note-op-danger"
+                          class="ep-btn-sm tone-danger"
                           :disabled="noteBusy"
                           @click="removeRemoteNote(note)"
                         >
@@ -1000,7 +996,7 @@ function toggleMark() {
                         </button>
                         <button
                           type="button"
-                          class="note-op-btn"
+                          class="ep-btn-sm"
                           :disabled="noteBusy"
                           @click="confirmDeleteNoteId = ''"
                         >
@@ -1010,7 +1006,7 @@ function toggleMark() {
                       <template v-else>
                         <button
                           type="button"
-                          class="note-op-btn"
+                          class="ep-btn-sm tone-indigo"
                           :disabled="noteBusy"
                           @click="startEditNote(note)"
                         >
@@ -1018,7 +1014,7 @@ function toggleMark() {
                         </button>
                         <button
                           type="button"
-                          class="note-op-btn note-op-danger"
+                          class="ep-btn-sm tone-danger"
                           :disabled="noteBusy"
                           @click="confirmDeleteNoteId = note.id"
                         >
@@ -1064,7 +1060,7 @@ function toggleMark() {
             </template>
           </template>
           <button
-            class="reader-summary-link"
+            class="tone-indigo reader-summary-link"
             type="button"
             @click="summaryVisible = true"
           >
@@ -1196,6 +1192,18 @@ function toggleMark() {
 .reader-toolbar,
 .reader-pagination {
   padding: 10px 13px;
+}
+.reader-page-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.reader-page-select {
+  width: 124px;
+  min-width: 124px;
 }
 .reader-toolbar {
   background: var(--surface-alt);

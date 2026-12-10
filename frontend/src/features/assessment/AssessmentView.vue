@@ -2,6 +2,7 @@
 import { Aim, CircleCheck, Document, Timer } from "@element-plus/icons-vue";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import AppSelect from "../../components/AppSelect.vue";
 import QuestionMap from "../../components/QuestionMap.vue";
 import { apiClient, mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
@@ -493,6 +494,13 @@ function submit() {
   };
   status.value = "result";
 }
+const courseOptions = computed(() =>
+  courses.value.map((course) => ({ value: course.id, label: course.name })),
+);
+const assessmentKindOptions = [
+  { value: "diagnostic", label: "诊断测评" },
+  { value: "retest", label: "复测" },
+] as const;
 </script>
 
 <template>
@@ -519,20 +527,13 @@ function submit() {
         </button>
         <label v-if="courses.length" class="ep-course-select"
           >当前课程
-          <select
-            class="ep-control"
-            :value="selected?.id"
+          <AppSelect
+            :model-value="selected?.id ?? ''"
+            :options="courseOptions"
             :disabled="remoteBusy"
-            @change="select(($event.target as HTMLSelectElement).value)"
-          >
-            <option
-              v-for="course in courses"
-              :key="course.id"
-              :value="course.id"
-            >
-              {{ course.name }}
-            </option>
-          </select>
+            aria-label="当前课程"
+            @change="select(String($event))"
+          />
         </label>
       </div>
     </header>
@@ -569,6 +570,7 @@ function submit() {
           <div class="ep-actions">
             <button
               type="button"
+              class="tone-teal"
               :disabled="remoteBusy"
               @click="saveRemoteDecision('deferred')"
             >
@@ -576,6 +578,7 @@ function submit() {
             </button>
             <button
               type="button"
+              class="tone-amber"
               :disabled="remoteBusy"
               @click="saveRemoteDecision('skipped')"
             >
@@ -590,29 +593,29 @@ function submit() {
             </button>
           </div>
           <form class="ep-actions" @submit.prevent="handleGenerateAssessment">
-            <select
+            <AppSelect
               v-model="generateKind"
-              class="ep-control"
+              class="assessment-kind-select"
+              :options="assessmentKindOptions"
               aria-label="测评类型"
-            >
-              <option value="diagnostic">诊断测评</option>
-              <option value="retest">复测</option>
-            </select>
+            />
             <input
               v-model.number="generateCount"
               type="number"
               min="1"
               max="20"
-              class="ep-control"
+              class="ep-control assessment-count-input"
               aria-label="题量"
             />
             <button class="primary" type="submit" :disabled="remoteBusy">
               生成新测评
             </button>
-            <RouterLink to="/consents">模型授权</RouterLink>
+            <RouterLink class="ep-button tone-amber" to="/consents"
+              >模型授权</RouterLink
+            >
           </form>
           <p v-if="eligiblePointCount === 0" class="ep-hint">
-            暂无带 PDF 来源的知识点，请先上传并解析课程资料。
+            请先上传并解析课程 PDF 资料
           </p>
         </div>
       </article>
@@ -695,6 +698,7 @@ function submit() {
               >
               <button
                 type="button"
+                class="tone-danger"
                 :disabled="remoteBusy"
                 @click="handlePreviewDeleteSubmission"
               >
@@ -729,9 +733,7 @@ function submit() {
                 />
               </li>
             </ul>
-            <p class="ep-banner">
-              已记录本次测量，复习计划仍按当前有效版本执行。
-            </p>
+            <p class="ep-banner">已记录本次测量结果</p>
           </article>
         </div>
         <article
@@ -755,7 +757,7 @@ function submit() {
           </ul>
           <div class="ep-actions">
             <button
-              class="primary"
+              class="tone-danger"
               type="button"
               :disabled="remoteBusy"
               @click="handleConfirmDeleteSubmission"
@@ -798,6 +800,7 @@ function submit() {
               <div v-for="source in qr.sources" :key="source.chunkId">
                 <RouterLink
                   v-if="source.valid"
+                  class="ep-button ep-btn-sm tone-teal"
                   :to="{
                     path: '/learning',
                     query: {
@@ -808,7 +811,9 @@ function submit() {
                   }"
                   >{{ source.fileName }} · P.{{ source.page }}</RouterLink
                 >
-                <span v-else>来源已失效 · P.{{ source.page }}</span>
+                <span v-else class="ep-badge"
+                  >来源已失效 · P.{{ source.page }}</span
+                >
               </div>
               <div v-if="qr.validity === 'valid'" class="ep-actions">
                 <input
@@ -833,10 +838,11 @@ function submit() {
 
       <article v-if="!selected && !courseError && !loading" class="ep-card">
         <h2>先选择一门课程</h2>
-        <p class="ep-muted">题目和测量记录按课程保留。</p>
-        <RouterLink class="ep-button primary" to="/courses"
-          >前往课程与考试</RouterLink
-        >
+        <div class="ep-actions">
+          <RouterLink class="ep-button primary" to="/courses"
+            >前往课程与考试</RouterLink
+          >
+        </div>
       </article>
       <div
         v-if="selected && !remoteAssessment"
@@ -882,6 +888,7 @@ function submit() {
               <button
                 v-if="item.status === 'submitted'"
                 type="button"
+                class="tone-indigo"
                 @click="openResult(item.id)"
               >
                 查看结果
@@ -1023,7 +1030,7 @@ function submit() {
                 />
                 <button
                   type="button"
-                  class="primary mastery-save-btn"
+                  class="ep-btn-sm primary"
                   :disabled="
                     remoteBusy ||
                     !isSelfDirty(item) ||
@@ -1036,7 +1043,7 @@ function submit() {
                 <button
                   v-if="item.selfAssessment !== null"
                   type="button"
-                  class="mastery-clear-btn"
+                  class="ep-btn-sm tone-danger"
                   :disabled="remoteBusy"
                   @click="handleSaveSelfAssessment(item, true)"
                 >
@@ -1071,17 +1078,18 @@ function submit() {
             {{ questions.length === 2 ? 3 : 5 }} 分钟
           </p>
           <p v-if="demoAttempts[selected.id]?.decision === 'deferred'">
-            已暂缓诊断，可先阅读资料，随时回来参加。
+            已暂缓诊断
           </p>
           <p v-else-if="demoAttempts[selected.id]?.decision === 'skipped'">
-            本次已跳过，仍可再次参加。
+            已跳过诊断
           </p>
-          <p class="ep-muted">暂缓或跳过后仍可阅读资料与安排计划。</p>
           <div class="ep-actions">
-            <button type="button" @click="decide('deferred')">
+            <button type="button" class="tone-teal" @click="decide('deferred')">
               <Document class="ep-icon" aria-hidden="true" />先阅读资料
             </button>
-            <button type="button" @click="decide('skipped')">暂不参加</button>
+            <button type="button" class="tone-amber" @click="decide('skipped')">
+              暂不参加
+            </button>
             <button
               class="primary"
               type="button"
@@ -1100,8 +1108,12 @@ function submit() {
         >
           最近演示测评 · {{ demoAttempts[selected.id]?.measuredScore }} 分
         </p>
-        <p v-else class="ep-empty">暂无测评记录。</p>
-        <RouterLink to="/progress">查看学习进度 →</RouterLink>
+        <p v-else class="ep-empty">暂无测评记录</p>
+        <div class="ep-actions">
+          <RouterLink class="ep-button tone-indigo" to="/progress"
+            >查看学习进度</RouterLink
+          >
+        </div>
       </aside>
     </div>
     <div v-else-if="mockEnabled && status === 'answering'" class="quiz-layout">
@@ -1199,6 +1211,7 @@ function submit() {
               正确答案：{{ question.options[question.answer] }}
             </div>
             <RouterLink
+              class="ep-button ep-btn-sm tone-teal"
               :to="{
                 path: '/learning',
                 query: {
@@ -1511,26 +1524,18 @@ function submit() {
   accent-color: var(--accent-fill);
   cursor: pointer;
 }
+.assessment-kind-select {
+  width: 132px;
+  min-width: 132px;
+}
+.assessment-count-input {
+  width: 78px;
+}
 .mastery-num {
   width: 78px;
   min-height: 32px;
   padding: 4px 8px;
   text-align: center;
   font-variant-numeric: tabular-nums;
-}
-.mastery-save-btn,
-.mastery-clear-btn {
-  min-height: 32px;
-  padding: 4px 12px;
-  font-size: 12.5px;
-}
-.mastery-clear-btn {
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted);
-}
-.mastery-clear-btn:hover:not(:disabled) {
-  color: var(--danger);
-  background: var(--danger-soft);
 }
 </style>

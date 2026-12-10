@@ -7,13 +7,14 @@ import {
   Collection,
   DataAnalysis,
   Document,
+  Expand,
   Files,
+  Fold,
   Grid,
   Lock,
   Reading,
   Search,
   Setting,
-  Star,
   Timer,
   User,
 } from "@element-plus/icons-vue";
@@ -64,6 +65,19 @@ const searchInput = ref<HTMLInputElement | null>(null);
 const preferencesDialog = ref<HTMLDialogElement | null>(null);
 const preferencesOpen = ref(false);
 const notifications = ref<HTMLDetailsElement | null>(null);
+const SIDEBAR_STORAGE_KEY = "ep-sidebar-hidden";
+const sidebarHidden = ref(false);
+function toggleSidebar() {
+  sidebarHidden.value = !sidebarHidden.value;
+  try {
+    window.localStorage.setItem(
+      SIDEBAR_STORAGE_KEY,
+      sidebarHidden.value ? "1" : "0",
+    );
+  } catch {
+    /* 忽略浏览器本地存储限制 */
+  }
+}
 type Schema = components["schemas"];
 const jobs = ref<Schema["Job"][]>([]);
 const jobsLoading = ref(false);
@@ -185,6 +199,14 @@ function closeNotificationsOnOutsideClick(event: MouseEvent) {
   }
 }
 watch(
+  () => [preferences.value.appearance, preferences.value.theme] as const,
+  ([appearance, theme]) => {
+    document.documentElement.dataset.appearance = appearance;
+    document.documentElement.dataset.theme = theme;
+  },
+  { immediate: true },
+);
+watch(
   () => user.value?.id,
   (userId) => {
     jobs.value = [];
@@ -207,6 +229,12 @@ watch(
 );
 let clockTimer: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
+  try {
+    sidebarHidden.value =
+      window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
+  } catch {
+    sidebarHidden.value = false;
+  }
   clockTimer = setInterval(updateExamClock, 30000);
   window.addEventListener("keydown", keyboardSearch);
   document.addEventListener("click", closeNotificationsOnOutsideClick);
@@ -227,12 +255,31 @@ onUnmounted(() => {
     :data-theme="preferences.theme"
     :data-appearance="preferences.appearance"
     :data-mode="activeMode"
+    :data-sidebar="sidebarHidden ? 'hidden' : 'open'"
   >
     <a href="#main-content" class="ep-skip">跳到主要内容</a>
-    <aside class="ep-sidebar">
+    <aside class="ep-sidebar" :aria-hidden="sidebarHidden">
       <RouterLink class="ep-brand" to="/">
-        <span class="ep-brand-mark"><Star aria-hidden="true" /></span>
-        <span>ExamPilot<small>备考智驾</small></span>
+        <span class="ep-brand-mark">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path
+              d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"
+            />
+            <path d="M20 3v4" />
+            <path d="M22 5h-4" />
+            <path d="M4 17v2" />
+            <path d="M5 18H3" />
+          </svg>
+        </span>
+        <span class="ep-brand-title">ExamPilot</span>
       </RouterLink>
       <nav aria-label="学习工作区" class="ep-sidebar-main">
         <span class="ep-nav-label">学习空间</span>
@@ -280,14 +327,45 @@ onUnmounted(() => {
         /></span>
         <span
           ><strong>{{ accountName }}</strong
-          ><small>{{
-            user || mockEnabled ? "个人学习空间" : "登录后同步学习进度"
-          }}</small></span
+          ><small>{{ user || mockEnabled ? "已登录" : "未登录" }}</small></span
         >
       </RouterLink>
     </aside>
     <div class="ep-workspace">
       <header class="ep-topbar">
+        <button
+          type="button"
+          class="ep-sidebar-toggle"
+          :aria-expanded="!sidebarHidden"
+          :aria-label="sidebarHidden ? '展开侧边栏' : '隐藏侧边栏'"
+          :title="sidebarHidden ? '展开侧边栏' : '隐藏侧边栏'"
+          @click="toggleSidebar"
+        >
+          <Expand v-if="sidebarHidden" class="ep-icon" aria-hidden="true" />
+          <Fold v-else class="ep-icon" aria-hidden="true" />
+        </button>
+        <RouterLink v-if="sidebarHidden" class="ep-topbar-brand" to="/">
+          <span class="ep-brand-mark ep-brand-mark-sm">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"
+              />
+              <path d="M20 3v4" />
+              <path d="M22 5h-4" />
+              <path d="M4 17v2" />
+              <path d="M5 18H3" />
+            </svg>
+          </span>
+          <span>ExamPilot</span>
+        </RouterLink>
         <div
           ref="searchBox"
           class="ep-search"
@@ -340,22 +418,19 @@ onUnmounted(() => {
         <RouterLink
           v-if="mockEnabled"
           to="/health"
-          class="ep-badge ep-demo-tag"
+          class="ep-button ep-btn-sm tone-amber"
           aria-label="本地演示服务状态"
           ><Files class="ep-icon" aria-hidden="true" />本地原型</RouterLink
         >
-        <RouterLink v-else to="/health" class="ep-service-link"
+        <RouterLink
+          v-else
+          to="/health"
+          class="ep-button ep-btn-sm tone-indigo ep-service-link"
           >服务状态</RouterLink
         >
         <span class="ep-sync-state"
           ><i></i
-          >{{
-            mockEnabled
-              ? "工作区数据保存在当前浏览器"
-              : user
-                ? "已登录学习空间"
-                : "访客模式"
-          }}</span
+          >{{ mockEnabled ? "本地演示" : user ? "已登录" : "访客模式" }}</span
         >
         <details
           ref="notifications"
@@ -371,11 +446,7 @@ onUnmounted(() => {
             <p v-if="jobsLoading" role="status">正在加载任务…</p>
             <p v-else-if="jobsError" role="alert">{{ jobsError }}</p>
             <p v-else-if="!jobs.length" class="ep-muted">
-              {{
-                mockEnabled || user
-                  ? "暂无后台任务。"
-                  : "登录后可查看资料、测评和排程的处理进度。"
-              }}
+              {{ mockEnabled || user ? "暂无后台任务" : "登录后查看任务动态" }}
             </p>
             <ul v-else class="ep-list">
               <li
@@ -384,6 +455,7 @@ onUnmounted(() => {
                 class="ep-row-card ep-card-head"
               >
                 <RouterLink
+                  class="ep-button ep-btn-sm tone-teal"
                   :to="jobLinks[job.kind].path"
                   @click="notifications && (notifications.open = false)"
                   >{{ jobLinks[job.kind].label }}</RouterLink

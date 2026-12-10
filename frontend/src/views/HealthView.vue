@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { ElAlert, ElButton, ElCard, ElTag } from "element-plus";
 import { checkApiHealth, checkDatabaseHealth, mockEnabled } from "../api";
 import { ApiError } from "../api/client";
 
@@ -34,33 +33,37 @@ async function runCheck(target: "api" | "database") {
         <h1 id="page-title">服务状态</h1>
       </div>
     </header>
-    <ElCard shadow="never">
-      <div class="card-heading">
+    <article class="ep-card ep-fields">
+      <div class="ep-card-head">
         <h2>连接检查</h2>
-        <ElTag :type="mockEnabled ? 'warning' : 'info'">
+        <span class="ep-badge" :data-state="mockEnabled ? 'pending' : 'ready'">
           {{ mockEnabled ? "Mock 模式" : "真实 API" }}
-        </ElTag>
+        </span>
       </div>
-      <div class="actions">
-        <ElButton type="primary" :loading="loading" @click="runCheck('api')"
-          >检查 API</ElButton
+      <div class="ep-actions">
+        <button
+          type="button"
+          class="primary"
+          :disabled="loading"
+          @click="runCheck('api')"
         >
-        <ElButton
+          {{ loading ? "检查中…" : "检查 API" }}
+        </button>
+        <button
+          type="button"
+          class="tone-teal"
           :disabled="loading || mockEnabled"
           @click="runCheck('database')"
         >
           检查 PostgreSQL + pgvector
-        </ElButton>
+        </button>
       </div>
       <div aria-live="polite">
-        <ElAlert
-          v-if="errorMessage"
-          :title="errorMessage"
-          type="error"
-          :closable="false"
-        />
+        <p v-if="errorMessage" class="ep-error" role="alert">
+          {{ errorMessage }}
+        </p>
         <pre v-if="result">{{ result }}</pre>
       </div>
-    </ElCard>
+    </article>
   </section>
 </template>

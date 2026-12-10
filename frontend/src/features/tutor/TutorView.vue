@@ -9,6 +9,7 @@ import {
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
+import AppSelect from "../../components/AppSelect.vue";
 import type { components } from "../../types/api.generated";
 import { useCourses } from "../../workspace/courses";
 import { findActiveConsent } from "../consents/data";
@@ -423,6 +424,9 @@ async function ask(append = false) {
   }
 }
 
+const courseOptions = computed(() =>
+  courses.value.map((course) => ({ value: course.id, label: course.name })),
+);
 function switchToSourceSearch() {
   tutorMode.value = "search";
   if (submitted.value) {
@@ -440,15 +444,12 @@ function switchToSourceSearch() {
       </div>
       <label v-if="courses.length" class="ep-course-select"
         >当前资料库
-        <select
-          class="ep-control"
-          :value="selected?.id"
-          @change="select(($event.target as HTMLSelectElement).value)"
-        >
-          <option v-for="course in courses" :key="course.id" :value="course.id">
-            {{ course.name }}
-          </option>
-        </select>
+        <AppSelect
+          :model-value="selected?.id ?? ''"
+          :options="courseOptions"
+          aria-label="当前资料库"
+          @change="select(String($event))"
+        />
       </label>
     </header>
     <p v-if="courseError" class="ep-error" role="alert">
@@ -471,7 +472,7 @@ function switchToSourceSearch() {
                   mockEnabled
                     ? "示例资料检索"
                     : tutorMode === "qa"
-                      ? "课程问答（P1 · 需模型授权）"
+                      ? "课程问答"
                       : "课程原文检索"
                 }}</small
               >
@@ -481,7 +482,7 @@ function switchToSourceSearch() {
             <button
               v-if="history.length || submitted"
               type="button"
-              class="tutor-clear-btn"
+              class="ep-btn-sm tone-danger"
               :disabled="busy"
               @click="clearConversation"
             >
@@ -524,7 +525,9 @@ function switchToSourceSearch() {
             /></span>
             <p class="tutor-bubble">
               请先选择课程。
-              <RouterLink to="/courses">前往课程</RouterLink>
+              <RouterLink class="ep-button ep-btn-sm tone-indigo" to="/courses"
+                >前往课程</RouterLink
+              >
             </p>
           </div>
           <template v-for="(turn, index) in history" :key="index">
@@ -562,7 +565,7 @@ function switchToSourceSearch() {
                       <template v-for="src in part.sources" :key="src.key">
                         <RouterLink
                           v-if="src.valid"
-                          class="ep-button"
+                          class="ep-button ep-btn-sm tone-teal"
                           :to="{
                             path: '/learning',
                             query: {
@@ -596,7 +599,7 @@ function switchToSourceSearch() {
                     <p>{{ item.text }}</p>
                     <RouterLink
                       v-if="item.valid"
-                      class="ep-button"
+                      class="ep-button ep-btn-sm tone-teal"
                       :to="{
                         path: '/learning',
                         query: {
@@ -707,7 +710,7 @@ function switchToSourceSearch() {
                       <template v-for="src in part.sources" :key="src.key">
                         <RouterLink
                           v-if="src.valid"
-                          class="ep-button"
+                          class="ep-button ep-btn-sm tone-teal"
                           :to="{
                             path: '/learning',
                             query: {
@@ -731,7 +734,7 @@ function switchToSourceSearch() {
                 </template>
                 <template v-else>
                   <p v-if="!busy && !error && !evidence.length">
-                    当前课程未找到相关原文。试试更具体的术语，或先查看资料是否已处理完成。
+                    未找到相关原文
                   </p>
                   <div
                     v-for="item in evidence"
@@ -741,7 +744,7 @@ function switchToSourceSearch() {
                     <p>{{ item.text }}</p>
                     <RouterLink
                       v-if="item.valid"
-                      class="ep-button"
+                      class="ep-button ep-btn-sm tone-teal"
                       :to="{
                         path: '/learning',
                         query: {
@@ -805,7 +808,7 @@ function switchToSourceSearch() {
               :disabled="!selected"
               :placeholder="
                 !mockEnabled && tutorMode === 'qa'
-                  ? '输入课程相关问题，将基于资料异步作答'
+                  ? '输入课程问题…'
                   : '输入问题或检索词'
               "
             />
@@ -852,8 +855,13 @@ function switchToSourceSearch() {
         </aside>
         <aside class="ep-card">
           <div class="ep-actions">
-            <RouterLink class="ep-button" to="/materials">课程资料</RouterLink>
-            <RouterLink v-if="!mockEnabled" class="ep-button" to="/consents"
+            <RouterLink class="ep-button tone-teal" to="/materials"
+              >课程资料</RouterLink
+            >
+            <RouterLink
+              v-if="!mockEnabled"
+              class="ep-button tone-amber"
+              to="/consents"
               >模型授权</RouterLink
             >
           </div>
@@ -890,18 +898,6 @@ function switchToSourceSearch() {
 }
 .tutor-mode-tabs {
   flex: none;
-}
-.tutor-clear-btn {
-  min-height: 30px;
-  padding: 3px 10px;
-  font-size: 12px;
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted);
-}
-.tutor-clear-btn:hover:not(:disabled) {
-  background: var(--surface-alt);
-  color: var(--ink);
 }
 .tutor-consent-bar {
   margin-bottom: 10px;

@@ -14,6 +14,7 @@ import {
 import zhCn from "@fullcalendar/core/locales/zh-cn";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
+import AppSelect from "../../components/AppSelect.vue";
 import { useCourses } from "../../workspace/courses";
 import { browserState } from "../../workspace/storage";
 import type { components } from "../../types/api.generated";
@@ -486,6 +487,16 @@ const filteredRemoteTasks = computed(() =>
     return true;
   }),
 );
+const versionSelectOptions = computed(() => [
+  {
+    value: "",
+    label: `当前生效版本${remote.value ? `（V${remote.value.versionNumber}）` : ""}`,
+  },
+  ...remoteVersions.value.map((ver) => ({
+    value: ver.id,
+    label: `V${ver.versionNumber} · ${versionStatusLabels[ver.status] ?? ver.status} · ${ver.confirmedAt.slice(0, 16)}`,
+  })),
+]);
 function draftTaskTitle(taskKey: string) {
   return (
     remoteDraft.value?.tasks.find((item) => item.taskKey === taskKey)?.title ??
@@ -502,7 +513,12 @@ function draftTaskTitle(taskKey: string) {
         <h1 id="plan-title">复习计划与日历</h1>
       </div>
       <div class="ep-actions">
-        <button type="button" :disabled="busy || loading" @click="generate">
+        <button
+          type="button"
+          class="tone-teal"
+          :disabled="busy || loading"
+          @click="generate"
+        >
           <Refresh class="ep-icon" aria-hidden="true" />{{
             mockEnabled || remote ? "重新规划" : "生成计划草案"
           }}</button
@@ -534,15 +550,11 @@ function draftTaskTitle(taskKey: string) {
     >
       <div class="ep-row">
         <Warning class="ep-icon" aria-hidden="true" />
-        <div>
-          <strong>计划草案等待确认</strong><br /><small
-            >请检查任务和可用时间。确认前继续使用当前生效安排。</small
-          >
-        </div>
+        <strong>计划草案等待确认</strong>
       </div>
       <a
         href="#plan-controls"
-        class="ep-button plan-pending-btn"
+        class="ep-button tone-amber"
         @click="showDraft = true"
         >查看草案设置 →</a
       >
@@ -581,9 +593,7 @@ function draftTaskTitle(taskKey: string) {
             </template>
           </FullCalendar>
         </div>
-        <p v-if="!visible.length && !loading" class="ep-empty">
-          暂无任务。生成并确认草案后，复习安排将显示在日历上。
-        </p>
+        <p v-if="!visible.length && !loading" class="ep-empty">暂无任务</p>
         <details
           v-if="visible.length"
           class="plan-task-details"
@@ -648,6 +658,7 @@ function draftTaskTitle(taskKey: string) {
                 <button
                   v-if="task.status === 'not_started'"
                   type="button"
+                  class="ep-btn-sm tone-indigo"
                   :disabled="busy"
                   @click="handleRemoteTaskProgress(task, 'in_progress')"
                 >
@@ -655,6 +666,7 @@ function draftTaskTitle(taskKey: string) {
                 </button>
                 <button
                   type="button"
+                  class="ep-btn-sm tone-teal"
                   :disabled="busy"
                   @click="handleRemoteTaskProgress(task, 'completed')"
                 >
@@ -775,6 +787,7 @@ function draftTaskTitle(taskKey: string) {
               </button>
               <button
                 type="button"
+                class="tone-indigo"
                 :disabled="busy"
                 @click="startRemoteDraft('manual')"
               >
@@ -785,26 +798,12 @@ function draftTaskTitle(taskKey: string) {
 
           <label v-if="remoteVersions.length" class="plan-version-select">
             历史版本
-            <select
-              class="ep-control"
-              :value="viewingHistory?.id ?? ''"
-              @change="
-                inspectVersion(($event.target as HTMLSelectElement).value)
-              "
-            >
-              <option value="">
-                当前生效版本{{ remote ? `（V${remote.versionNumber}）` : "" }}
-              </option>
-              <option
-                v-for="ver in remoteVersions"
-                :key="ver.id"
-                :value="ver.id"
-              >
-                V{{ ver.versionNumber }} ·
-                {{ versionStatusLabels[ver.status] ?? ver.status }} ·
-                {{ ver.confirmedAt.slice(0, 16) }}
-              </option>
-            </select>
+            <AppSelect
+              :model-value="viewingHistory?.id ?? ''"
+              :options="versionSelectOptions"
+              aria-label="历史版本"
+              @change="inspectVersion(String($event))"
+            />
           </label>
 
           <div v-if="remoteDraft" class="plan-draft-box ep-fields">
@@ -887,6 +886,7 @@ function draftTaskTitle(taskKey: string) {
               </button>
               <button
                 type="button"
+                class="tone-danger"
                 :disabled="busy"
                 @click="handleRejectRemoteDraft"
               >
@@ -896,8 +896,12 @@ function draftTaskTitle(taskKey: string) {
           </div>
 
           <div class="plan-version-links">
-            <RouterLink to="/availability">配置可用时间</RouterLink>
-            <RouterLink to="/consents">模型授权</RouterLink>
+            <RouterLink class="ep-button tone-teal" to="/availability"
+              >配置可用时间</RouterLink
+            >
+            <RouterLink class="ep-button tone-amber" to="/consents"
+              >模型授权</RouterLink
+            >
           </div>
         </article>
 
@@ -907,10 +911,7 @@ function draftTaskTitle(taskKey: string) {
           class="ep-card plan-version-card"
         >
           <header class="ep-card-head">
-            <div>
-              <div class="ep-kicker">HISTORY</div>
-              <h2>计划版本</h2>
-            </div>
+            <h2>计划版本</h2>
             <span
               class="ep-badge"
               :data-state="version ? 'ready' : undefined"
@@ -974,7 +975,9 @@ function draftTaskTitle(taskKey: string) {
               >
                 确认并应用草案
               </button>
-              <button type="button" @click="reject">放弃草案</button>
+              <button type="button" class="tone-danger" @click="reject">
+                放弃草案
+              </button>
             </div>
           </div>
         </article>
@@ -1073,19 +1076,15 @@ function draftTaskTitle(taskKey: string) {
   width: 100%;
 }
 .plan-version-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
   padding-top: 12px;
   border-top: 1px solid var(--line-soft);
-  font-size: 12px;
 }
-.plan-version-links a {
-  text-decoration: none;
-  color: var(--muted);
-}
-.plan-version-links a:hover {
-  color: var(--accent);
+.plan-version-links .ep-button {
+  width: 100%;
+  padding-inline: 8px;
 }
 .plan-pending {
   border-color: color-mix(in srgb, #c88932 32%, var(--line));
@@ -1093,19 +1092,6 @@ function draftTaskTitle(taskKey: string) {
   background: var(--warning-soft);
   color: var(--warning);
   margin-bottom: 16px;
-}
-.plan-pending small {
-  color: var(--muted);
-}
-.plan-pending-btn {
-  background: var(--surface);
-  border-color: color-mix(in srgb, #c88932 40%, var(--line));
-  color: var(--warning);
-}
-.plan-pending-btn:hover {
-  background: color-mix(in srgb, #c88932 10%, var(--surface));
-  border-color: #c88932;
-  color: var(--warning);
 }
 .plan-calendar-shell {
   overflow-x: auto;

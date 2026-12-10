@@ -199,7 +199,9 @@ async function handleLogout() {
       </div>
       <div v-else-if="!mockEnabled && user" class="ep-actions">
         <RouterLink class="ep-button primary" to="/">学习概览</RouterLink>
-        <RouterLink class="ep-button" to="/courses">课程与考试</RouterLink>
+        <RouterLink class="ep-button tone-teal" to="/courses"
+          >课程与考试</RouterLink
+        >
       </div>
     </header>
     <p v-if="mockEnabled" class="ep-banner">
@@ -283,12 +285,17 @@ async function handleLogout() {
         </div>
       </form>
       <div class="auth-security-row">
-        <button type="button" :disabled="busy" @click="openPasswordView">
+        <button
+          type="button"
+          class="tone-indigo"
+          :disabled="busy"
+          @click="openPasswordView"
+        >
           <Lock class="ep-icon" aria-hidden="true" />修改密码
         </button>
         <button
           type="button"
-          class="auth-logout-btn"
+          class="tone-danger"
           :disabled="busy"
           @click="handleLogout"
         >
@@ -296,9 +303,15 @@ async function handleLogout() {
         </button>
       </div>
       <div class="auth-quick-links">
-        <RouterLink to="/courses">课程与考试</RouterLink>
-        <RouterLink to="/availability">可用时间</RouterLink>
-        <RouterLink to="/consents">模型授权</RouterLink>
+        <RouterLink class="ep-button tone-indigo" to="/courses"
+          >课程与考试</RouterLink
+        >
+        <RouterLink class="ep-button tone-teal" to="/availability"
+          >可用时间</RouterLink
+        >
+        <RouterLink class="ep-button tone-amber" to="/consents"
+          >模型授权</RouterLink
+        >
       </div>
     </article>
 
@@ -446,30 +459,18 @@ async function handleLogout() {
   padding-top: 14px;
   border-top: 1px solid var(--line-soft);
 }
-.auth-logout-btn {
-  color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 30%, var(--line));
-}
-.auth-logout-btn:hover:not(:disabled) {
-  background: var(--danger-soft);
-  border-color: var(--danger);
-}
 .auth-password-actions {
   padding-top: 4px;
 }
 .auth-quick-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  padding-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 14px;
   border-top: 1px solid var(--line-soft);
-  font-size: 12.5px;
 }
-.auth-quick-links a {
-  text-decoration: none;
-  color: var(--muted);
-}
-.auth-quick-links a:hover {
-  color: var(--accent);
+.auth-quick-links .ep-button {
+  width: 100%;
+  padding-inline: 8px;
 }
 </style>

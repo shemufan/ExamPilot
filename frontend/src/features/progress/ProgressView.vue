@@ -108,7 +108,9 @@ onMounted(() => {
       <div>
         <h1 id="progress-title">学习进度</h1>
       </div>
-      <RouterLink class="ep-button" to="/plan">打开复习计划</RouterLink>
+      <RouterLink class="ep-button tone-teal" to="/plan"
+        >打开复习计划</RouterLink
+      >
     </header>
     <p v-if="loading" class="ep-banner" role="status">正在加载学习进度…</p>
     <p v-if="error" class="ep-error" role="alert">
@@ -129,9 +131,7 @@ onMounted(() => {
         </div>
       </article>
     </div>
-    <p v-if="ready && !display.length" class="ep-empty">
-      暂无学习记录。添加课程后可在此查看复习进度。
-    </p>
+    <p v-if="ready && !display.length" class="ep-empty">暂无学习记录</p>
     <div v-if="display.length" class="progress-layout">
       <article class="ep-card chart-panel">
         <header class="ep-card-head">
@@ -139,7 +139,7 @@ onMounted(() => {
           <span class="chart-legend"><i></i>已完成 <i></i>已排定</span>
         </header>
         <p v-if="!display.some((row) => row.scheduledMinutes)" class="ep-empty">
-          确认复习计划后可查看课程的计划与完成时长。
+          暂无排定复习时长
         </p>
         <ul v-else class="ep-list bar-chart">
           <li v-for="row in display" :key="row.courseId">

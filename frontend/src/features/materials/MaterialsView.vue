@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
+import AppSelect from "../../components/AppSelect.vue";
 import { useCourses } from "../../workspace/courses";
 import type { components } from "../../types/api.generated";
 import { setDiagnosticDecision } from "../assessment/api";
@@ -583,6 +584,9 @@ watch(
     void tick();
   },
 );
+const courseOptions = computed(() =>
+  courses.value.map((course) => ({ value: course.id, label: course.name })),
+);
 const statuses = {
   pending: "待处理",
   processing: "处理中",
@@ -599,24 +603,20 @@ const statuses = {
         <h1 id="materials-title">课程资料与知识结构</h1>
       </div>
       <div class="ep-actions">
-        <RouterLink v-if="!mockEnabled" class="ep-button" to="/consents"
+        <RouterLink
+          v-if="!mockEnabled"
+          class="ep-button tone-amber"
+          to="/consents"
           >模型授权</RouterLink
         >
         <label v-if="courses.length" class="ep-course-select"
           >当前课程
-          <select
-            class="ep-control"
-            :value="selected?.id"
-            @change="select(($event.target as HTMLSelectElement).value)"
-          >
-            <option
-              v-for="course in courses"
-              :key="course.id"
-              :value="course.id"
-            >
-              {{ course.name }}
-            </option>
-          </select>
+          <AppSelect
+            :model-value="selected?.id ?? ''"
+            :options="courseOptions"
+            aria-label="当前课程"
+            @change="select(String($event))"
+          />
         </label>
       </div>
     </header>
@@ -646,7 +646,9 @@ const statuses = {
           planImpact.reasons.join("；")
         }}</span>
       </div>
-      <RouterLink class="ep-button" to="/plan">前往复习计划</RouterLink>
+      <RouterLink class="ep-button tone-teal" to="/plan"
+        >前往复习计划</RouterLink
+      >
     </div>
     <div v-for="item in activeJobs" :key="item.jobId" class="ep-actions">
       <span role="status"
@@ -686,7 +688,7 @@ const statuses = {
       </ul>
       <div class="ep-actions">
         <button
-          class="primary"
+          class="tone-danger"
           type="button"
           :disabled="opBusy"
           @click="handleConfirmDelete"
@@ -719,10 +721,11 @@ const statuses = {
             /></span>
             <div>
               <strong>上传新资料</strong
-              ><span class="ep-muted">拖入 PDF，每份最多 20 MiB、50 页。</span>
+              ><span class="ep-muted">PDF · ≤ 20 MiB · ≤ 50 页</span>
             </div>
             <button
               type="button"
+              class="tone-teal"
               :disabled="uploading"
               @click="fileInput?.click()"
             >
@@ -752,7 +755,7 @@ const statuses = {
               </span>
               <button
                 type="button"
-                class="file-remove-btn"
+                class="ep-btn-sm tone-danger"
                 :disabled="uploading"
                 @click="removeSelectedFile(index)"
               >
@@ -763,7 +766,7 @@ const statuses = {
           <div v-if="files.length" class="ep-actions">
             <button
               type="button"
-              class="file-remove-btn"
+              class="ep-btn-sm tone-danger"
               :disabled="uploading"
               @click="clearSelectedFiles"
             >
@@ -784,15 +787,10 @@ const statuses = {
 
         <article class="ep-card">
           <header class="ep-card-head">
-            <div>
-              <div class="ep-kicker">DOCUMENTS</div>
-              <h2>已上传资料</h2>
-            </div>
+            <h2>已上传资料</h2>
             <span class="ep-badge">{{ materials.length }} 份</span>
           </header>
-          <p v-if="!materials.length && !loading" class="ep-empty">
-            上传课程 PDF 后，可以在这里查看处理状态。
-          </p>
+          <p v-if="!materials.length && !loading" class="ep-empty">暂无资料</p>
           <ul class="ep-list materials-doc-list">
             <li
               v-for="item in materials"
@@ -813,11 +811,13 @@ const statuses = {
                 <div class="ep-actions">
                   <RouterLink
                     v-if="item.status === 'ready'"
+                    class="ep-button ep-btn-sm tone-teal"
                     :to="{ path: '/learning', query: { material: item.id } }"
                     >打开正文</RouterLink
                   >
                   <a
                     v-if="!mockEnabled && item.status === 'ready'"
+                    class="ep-button ep-btn-sm tone-indigo"
                     :href="getMaterialPdfUrl(item.id)"
                     target="_blank"
                     rel="noopener"
@@ -826,6 +826,7 @@ const statuses = {
                   <button
                     v-if="!mockEnabled && item.status === 'failed'"
                     type="button"
+                    class="ep-btn-sm tone-amber"
                     :disabled="opBusy"
                     @click="handleReprocess(item)"
                   >
@@ -834,6 +835,7 @@ const statuses = {
                   <button
                     v-if="!mockEnabled && item.status !== 'deleted'"
                     type="button"
+                    class="ep-btn-sm tone-danger"
                     :disabled="opBusy"
                     @click="handlePreviewDelete(item.id)"
                   >
@@ -852,20 +854,14 @@ const statuses = {
                     ? "已跳过本次诊断"
                     : decision === "completed"
                       ? "已有测评记录"
-                      : "资料已就绪，下一步由你选择"
+                      : "资料已就绪"
                 }}
               </h3>
-              <p>
-                {{
-                  decision === "skipped"
-                    ? "可以继续阅读、生成计划，也可随时回来参加测评。"
-                    : "可以先阅读资料，也可以按需参加诊断。跳过不影响计划确认。"
-                }}
-              </p>
               <div class="ep-actions">
                 <button
                   v-if="decision !== 'skipped' && decision !== 'completed'"
                   type="button"
+                  class="tone-teal"
                   :disabled="decisionBusy"
                   @click="chooseDiagnostic('deferred')"
                 >
@@ -873,7 +869,7 @@ const statuses = {
                 </button>
                 <RouterLink
                   v-else
-                  class="ep-button"
+                  class="ep-button tone-teal"
                   :to="{
                     path: '/learning',
                     query: { material: readyMaterial.id },
@@ -883,6 +879,7 @@ const statuses = {
                 <button
                   v-if="decision !== 'skipped' && decision !== 'completed'"
                   type="button"
+                  class="tone-amber"
                   :disabled="decisionBusy"
                   @click="chooseDiagnostic('skipped')"
                 >
@@ -908,6 +905,7 @@ const statuses = {
             <button
               v-if="points.length && !scopeEditMode"
               type="button"
+              class="tone-indigo"
               :disabled="opBusy"
               @click="startScopeEdit"
             >
@@ -915,6 +913,7 @@ const statuses = {
             </button>
             <button
               type="button"
+              class="tone-teal"
               :aria-expanded="knowledgeFormOpen"
               aria-controls="knowledge-editor"
               @click="knowledgeFormOpen = !knowledgeFormOpen"
@@ -1003,11 +1002,9 @@ const statuses = {
             </button>
           </div>
         </div>
-        <p v-if="!points.length && !loading" class="ep-empty">
-          资料处理完成后可核对提取结果，也可手动添加所需知识点。
-        </p>
+        <p v-if="!points.length && !loading" class="ep-empty">暂无知识点</p>
         <p v-else-if="!filteredPoints.length" class="ep-empty">
-          没有匹配的知识点。
+          没有匹配的知识点
         </p>
         <ul v-else class="ep-list">
           <li
@@ -1044,6 +1041,7 @@ const statuses = {
               <div v-if="!mockEnabled" class="ep-actions">
                 <button
                   type="button"
+                  class="ep-btn-sm tone-teal"
                   :disabled="opBusy"
                   @click="toggleIncluded(point)"
                 >
@@ -1051,26 +1049,35 @@ const statuses = {
                 </button>
                 <button
                   type="button"
+                  class="ep-btn-sm tone-indigo"
                   :disabled="opBusy"
                   @click="startKnowledgeEdit(point)"
                 >
                   编辑知识点
                 </button>
               </div>
-              <div v-for="source in point.sources" :key="source.chunkId">
-                <RouterLink
-                  v-if="source.valid"
-                  :to="{
-                    path: '/learning',
-                    query: {
-                      material: source.materialId,
-                      page: source.page,
-                      ...(mockEnabled ? {} : { chunk: source.chunkId }),
-                    },
-                  }"
-                  >{{ source.fileName }} · P.{{ source.page }}</RouterLink
-                >
-                <span v-else>来源已失效 · P.{{ source.page }}</span>
+              <div
+                v-if="point.sources.length"
+                class="ep-actions materials-source-links"
+              >
+                <template v-for="source in point.sources" :key="source.chunkId">
+                  <RouterLink
+                    v-if="source.valid"
+                    class="ep-button ep-btn-sm tone-teal"
+                    :to="{
+                      path: '/learning',
+                      query: {
+                        material: source.materialId,
+                        page: source.page,
+                        ...(mockEnabled ? {} : { chunk: source.chunkId }),
+                      },
+                    }"
+                    >{{ source.fileName }} · P.{{ source.page }}</RouterLink
+                  >
+                  <span v-else class="ep-badge"
+                    >来源已失效 · P.{{ source.page }}</span
+                  >
+                </template>
               </div>
             </div>
           </li>
@@ -1128,10 +1135,11 @@ const statuses = {
 
     <article v-else-if="!coursesLoading && !coursesError" class="ep-card">
       <h2>先选择一门课程</h2>
-      <p class="ep-muted">上传与知识点核对按课程组织。</p>
-      <RouterLink class="ep-button primary" to="/courses"
-        >前往课程与考试</RouterLink
-      >
+      <div class="ep-actions">
+        <RouterLink class="ep-button primary" to="/courses"
+          >前往课程与考试</RouterLink
+        >
+      </div>
     </article>
     <article
       v-if="!mockEnabled && selected"
@@ -1153,31 +1161,39 @@ const statuses = {
         </button>
       </form>
       <ul v-if="searchHits.length" class="ep-list">
-        <li v-for="hit in searchHits" :key="hit.chunkId">
+        <li
+          v-for="hit in searchHits"
+          :key="hit.chunkId"
+          class="ep-row-card ep-fields"
+        >
           <p>{{ hit.text }}</p>
-          <RouterLink
-            v-if="hit.source.valid"
-            :to="{
-              path: '/learning',
-              query: {
-                material: hit.source.materialId,
-                page: hit.source.page,
-                chunk: hit.source.chunkId,
-              },
-            }"
-            >{{ hit.source.fileName }} · P.{{ hit.source.page }}</RouterLink
-          >
-          <button
-            v-if="hit.source.valid"
-            type="button"
-            :disabled="
-              opBusy ||
-              draftSources.some((source) => source.chunkId === hit.chunkId)
-            "
-            @click="addDraftSource(hit.source)"
-          >
-            引用到{{ editingPoint ? "当前知识点" : "新知识点" }}
-          </button>
+          <div class="ep-actions">
+            <RouterLink
+              v-if="hit.source.valid"
+              class="ep-button ep-btn-sm tone-teal"
+              :to="{
+                path: '/learning',
+                query: {
+                  material: hit.source.materialId,
+                  page: hit.source.page,
+                  chunk: hit.source.chunkId,
+                },
+              }"
+              >{{ hit.source.fileName }} · P.{{ hit.source.page }}</RouterLink
+            >
+            <button
+              v-if="hit.source.valid"
+              type="button"
+              class="ep-btn-sm tone-indigo"
+              :disabled="
+                opBusy ||
+                draftSources.some((source) => source.chunkId === hit.chunkId)
+              "
+              @click="addDraftSource(hit.source)"
+            >
+              引用到{{ editingPoint ? "当前知识点" : "新知识点" }}
+            </button>
+          </div>
         </li>
       </ul>
       <p v-if="searchError" role="alert">{{ searchError }}</p>
@@ -1329,17 +1345,8 @@ const statuses = {
   accent-color: var(--accent-fill);
   cursor: pointer;
 }
-.file-remove-btn {
-  min-height: 28px;
-  padding: 2px 9px;
-  font-size: 12px;
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted);
-}
-.file-remove-btn:hover:not(:disabled) {
-  color: var(--danger);
-  background: var(--danger-soft);
+.materials-source-links {
+  margin-top: 4px;
 }
 .materials-kp-filter {
   display: flex;

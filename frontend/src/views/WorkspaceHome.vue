@@ -537,7 +537,7 @@ onMounted(reloadAll);
         >
         <RouterLink
           v-if="activeMode !== 'focus' && selected"
-          class="ep-button"
+          class="ep-button tone-amber"
           to="/assessment"
           >{{
             activeMode === "fragment" && mockEnabled ? "快速测验" : "按需诊断"
@@ -546,11 +546,16 @@ onMounted(reloadAll);
       </div>
     </header>
     <p v-if="loading || overviewLoading" role="status">正在加载学习概览…</p>
-    <p v-else-if="unauthenticated" class="ep-banner" role="status">
-      登录后可查看课程、任务与进度。<RouterLink to="/auth"
+    <div
+      v-else-if="unauthenticated"
+      class="ep-banner ep-card-head"
+      role="status"
+    >
+      <span>请先登录</span>
+      <RouterLink class="ep-button ep-btn-sm primary" to="/auth"
         >登录 / 注册</RouterLink
       >
-    </p>
+    </div>
     <p v-else-if="error || overviewError" class="ep-error" role="alert">
       {{ overviewError || error }}
       <button type="button" @click="reloadAll">重试</button>
@@ -568,18 +573,18 @@ onMounted(reloadAll);
       <div>
         <div class="eyebrow">{{ modeCopy.label }}</div>
         <h2>{{ modeCopy.title }}</h2>
-        <p>
-          {{ modeCopy.note
-          }}<span v-if="activeMode === 'sprint' && nextExam">
-            距最近考试 {{ nextExam.days }} 天。</span
-          >
+        <p v-if="activeMode === 'sprint' && nextExam">
+          距最近考试 {{ nextExam.days }} 天
         </p>
       </div>
       <div class="home-mode-links">
-        <RouterLink :to="modeLink"
+        <RouterLink class="ep-button ep-btn-sm tone-teal" :to="modeLink"
           >{{ selected ? modeCopy.action : "查看课程" }}
           <ArrowRight class="ep-icon" aria-hidden="true" /></RouterLink
-        ><RouterLink v-if="activeMode !== 'focus' && selected" to="/assessment"
+        ><RouterLink
+          v-if="activeMode !== 'focus' && selected"
+          class="ep-button ep-btn-sm tone-amber"
+          to="/assessment"
           >选择诊断</RouterLink
         >
       </div>
@@ -612,17 +617,13 @@ onMounted(reloadAll);
       <article class="ep-card home-panel">
         <header class="ep-card-head">
           <h2>今日复习计划</h2>
-          <RouterLink to="/plan"
+          <RouterLink class="ep-button ep-btn-sm tone-teal" to="/plan"
             >查看日历 <ArrowRight class="ep-icon" aria-hidden="true"
           /></RouterLink>
         </header>
         <p v-if="!todayTasks.length" class="ep-empty">
           {{
-            !ready
-              ? "等待学习概览数据。"
-              : planVersion
-                ? "今天没有排定的复习任务。"
-                : "确认复习计划后，今天的任务会出现在这里。"
+            !ready ? "等待数据" : planVersion ? "今日无安排" : "暂无今日任务"
           }}
         </p>
         <ul v-else class="ep-list home-task-list">
@@ -682,6 +683,7 @@ onMounted(reloadAll);
               }}</time
             >
             <RouterLink
+              class="ep-button ep-btn-sm"
               :to="task.assessment ? '/assessment' : '/plan'"
               :aria-label="'查看 ' + task.title"
               @click="task.assessment && select(task.courseId)"
@@ -729,11 +731,11 @@ onMounted(reloadAll);
       <article class="ep-card home-panel">
         <header class="ep-card-head">
           <h2>课程进度</h2>
-          <RouterLink to="/courses"
+          <RouterLink class="ep-button ep-btn-sm tone-indigo" to="/courses"
             >管理课程 <ArrowRight class="ep-icon" aria-hidden="true"
           /></RouterLink>
         </header>
-        <p v-if="!progress.length" class="ep-empty">添加课程后可以查看进度。</p>
+        <p v-if="!progress.length" class="ep-empty">暂无课程</p>
         <ul v-else class="ep-list home-course-list">
           <li
             v-for="(course, index) in progress"
@@ -765,7 +767,7 @@ onMounted(reloadAll);
       <article class="ep-card home-panel">
         <header class="ep-card-head">
           <h2>需要加强</h2>
-          <RouterLink to="/assessment"
+          <RouterLink class="ep-button ep-btn-sm tone-amber" to="/assessment"
             >查看测评 <ArrowRight class="ep-icon" aria-hidden="true"
           /></RouterLink>
         </header>
@@ -773,17 +775,15 @@ onMounted(reloadAll);
           正在查看测量记录…
         </p>
         <p v-else-if="reviewError || !activeReview.length" class="ep-empty">
-          {{
-            reviewError ||
-            (mockEnabled
-              ? "完成演示测评后，可查看结果与错题来源。"
-              : "完成测评后，这里会列出得分靠后的复习知识点。")
-          }}
+          {{ reviewError || "暂无待加强知识点" }}
         </p>
         <ul v-else class="ep-list home-review">
           <li v-for="point in activeReview" :key="point.id">
             <div class="ep-card-head">
-              <RouterLink :to="reviewLink(point)">{{ point.title }}</RouterLink
+              <RouterLink
+                class="ep-button ep-btn-sm tone-teal"
+                :to="reviewLink(point)"
+                >{{ point.title }}</RouterLink
               ><strong v-if="point.score !== null">{{ point.score }} 分</strong
               ><span v-else class="ep-badge">错题来源</span>
             </div>
@@ -949,11 +949,8 @@ onMounted(reloadAll);
   margin: 0;
 }
 .home-panel header {
-  min-height: 78px;
+  min-height: 74px;
   padding: 16px 21px;
-}
-.home-panel header > a {
-  font-size: 12px;
 }
 .home-panel .ep-empty {
   margin: 0 18px 18px;

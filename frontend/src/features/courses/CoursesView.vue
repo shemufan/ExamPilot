@@ -252,10 +252,12 @@ async function executeDelete() {
           planImpact.reasons.join("；")
         }}</span>
       </div>
-      <RouterLink class="ep-button" to="/plan">前往复习计划</RouterLink>
+      <RouterLink class="ep-button tone-teal" to="/plan"
+        >前往复习计划</RouterLink
+      >
     </div>
     <p v-if="!loading && !error && !courses.length" class="ep-empty">
-      还没有课程。添加后即可为它整理资料和复习计划。
+      暂无课程
     </p>
 
     <article v-if="deletePreview" class="ep-card ep-fields" role="alert">
@@ -264,7 +266,7 @@ async function executeDelete() {
         将清理资料 {{ deletePreview.counts.materials }} 份、知识点
         {{ deletePreview.counts.knowledgePoints }} 个、测评
         {{ deletePreview.counts.assessments }} 次，影响计划任务
-        {{ deletePreview.counts.affectedTasks }} 项（不会自动新建计划版本）。
+        {{ deletePreview.counts.affectedTasks }} 项。
       </p>
       <ul v-if="deletePreview.warnings.length" class="ep-list">
         <li v-for="warning in deletePreview.warnings" :key="warning">
@@ -273,7 +275,7 @@ async function executeDelete() {
       </ul>
       <div class="ep-actions">
         <button
-          class="primary"
+          class="tone-danger"
           type="button"
           :disabled="busy"
           @click="executeDelete"
@@ -295,7 +297,7 @@ async function executeDelete() {
       >
         <template v-if="editingId === course.id && !mockEnabled">
           <form class="ep-fields" @submit.prevent="saveEdit">
-            <h2>编辑课程（r{{ editRevision }}）</h2>
+            <h2>编辑课程</h2>
             <label
               >课程名称<input v-model="editName" maxlength="120" required
             /></label>
@@ -353,7 +355,9 @@ async function executeDelete() {
               · 优先级 {{ course.priority }}/5</span
             >
             <h2>{{ course.name }}</h2>
-            <p class="ep-muted">{{ course.description || "暂无课程说明。" }}</p>
+            <p v-if="course.description" class="ep-muted">
+              {{ course.description }}
+            </p>
           </div>
           <div class="course-metrics">
             <div>
@@ -379,13 +383,13 @@ async function executeDelete() {
           </div>
           <div class="course-primary-actions">
             <RouterLink
-              class="ep-button"
+              class="ep-button tone-teal"
               to="/materials"
               @click="select(course.id)"
               >查看资料</RouterLink
             >
             <RouterLink
-              class="ep-button"
+              class="ep-button tone-amber"
               to="/assessment"
               @click="select(course.id)"
               >开始诊断</RouterLink
@@ -394,6 +398,7 @@ async function executeDelete() {
           <div class="ep-actions course-secondary-actions">
             <button
               type="button"
+              class="ep-btn-sm"
               :aria-pressed="selected?.id === course.id"
               @click="select(course.id)"
             >
@@ -402,6 +407,7 @@ async function executeDelete() {
             <button
               v-if="!mockEnabled"
               type="button"
+              class="ep-btn-sm tone-indigo"
               :disabled="busy"
               @click="startEdit(course)"
             >
@@ -410,6 +416,7 @@ async function executeDelete() {
             <button
               v-if="!mockEnabled"
               type="button"
+              class="ep-btn-sm tone-danger"
               :disabled="busy"
               @click="requestDeletePreview(course.id)"
             >
@@ -428,13 +435,13 @@ async function executeDelete() {
         "
       >
         <span class="ep-metric-icon"><Plus aria-hidden="true" /></span
-        ><strong>添加新课程</strong><small>新建课程与考试安排</small>
+        ><strong>添加新课程</strong>
       </button>
     </div>
     <div class="ep-grid course-bottom">
       <article class="ep-card">
         <h2>考试时间线</h2>
-        <p v-if="!examTimeline.length" class="ep-empty">暂无考试日期。</p>
+        <p v-if="!examTimeline.length" class="ep-empty">暂无考试日期</p>
         <ol v-else class="ep-list course-timeline">
           <li
             v-for="(course, index) in examTimeline"
@@ -458,7 +465,9 @@ async function executeDelete() {
       <article class="ep-card">
         <header class="ep-card-head">
           <h2>联合规划约束</h2>
-          <RouterLink to="/availability">调整</RouterLink>
+          <RouterLink class="ep-button ep-btn-sm tone-teal" to="/availability"
+            >调整</RouterLink
+          >
         </header>
         <dl class="constraint-list">
           <div>
@@ -475,8 +484,9 @@ async function executeDelete() {
           </div>
         </dl>
         <div class="ep-actions">
-          <RouterLink class="ep-button" to="/plan">打开复习日历</RouterLink
-          ><RouterLink class="ep-button" to="/availability"
+          <RouterLink class="ep-button tone-indigo" to="/plan"
+            >打开复习日历</RouterLink
+          ><RouterLink class="ep-button tone-teal" to="/availability"
             >配置可用时间</RouterLink
           >
         </div>
@@ -639,25 +649,7 @@ async function executeDelete() {
   margin-top: 12px;
   padding-top: 10px;
   border-top: 1px solid var(--line-soft);
-  gap: 4px;
-}
-.course-secondary-actions button {
-  min-height: 28px;
-  padding: 3px 9px;
-  font-size: 12px;
-  font-weight: 550;
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted);
-}
-.course-secondary-actions button:hover:not(:disabled) {
-  background: var(--surface-alt);
-  border-color: transparent;
-  color: var(--ink);
-}
-.course-secondary-actions button[aria-pressed="true"] {
-  background: var(--soft);
-  color: var(--accent);
+  gap: 6px;
 }
 .course-timeline {
   gap: 0;

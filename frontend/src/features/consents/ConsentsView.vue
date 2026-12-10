@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
+import AppSelect from "../../components/AppSelect.vue";
 import type { components } from "../../types/api.generated";
 import { useCourses } from "../../workspace/courses";
 import {
@@ -114,6 +115,9 @@ async function grant() {
   }
 }
 
+const purposeOptions = (
+  Object.keys(CONSENT_PURPOSE_LABELS) as Schema["ConsentPurpose"][]
+).map((value) => ({ value, label: CONSENT_PURPOSE_LABELS[value] }));
 const statusLabels: Record<Schema["ConsentStatus"], string> = {
   active: "生效中",
   revoked: "已撤销",
@@ -191,16 +195,13 @@ async function revoke(id: string) {
       <form class="ep-card ep-fields" @submit.prevent="grant">
         <h2>新建外部模型授权</h2>
         <label
-          >授权用途<select v-model="purpose">
-            <option
-              v-for="(label, key) in CONSENT_PURPOSE_LABELS"
-              :key="key"
-              :value="key"
-            >
-              {{ label }}
-            </option>
-          </select></label
-        >
+          >授权用途
+          <AppSelect
+            v-model="purpose"
+            :options="purposeOptions"
+            aria-label="授权用途"
+          />
+        </label>
         <div class="consent-group">
           <div class="ep-card-head">
             <strong class="consent-label">
@@ -214,6 +215,7 @@ async function revoke(id: string) {
             >
               <button
                 type="button"
+                class="ep-btn-sm tone-teal"
                 @click="
                   selectedCourseIds = courses
                     .slice(0, 10)
@@ -222,14 +224,21 @@ async function revoke(id: string) {
               >
                 全选
               </button>
-              <button type="button" @click="selectedCourseIds = []">
+              <button
+                type="button"
+                class="ep-btn-sm"
+                @click="selectedCourseIds = []"
+              >
                 清空
               </button>
             </div>
           </div>
-          <p v-if="!courses.length" class="ep-empty">
-            还没有课程。<RouterLink to="/courses">先去创建课程</RouterLink>
-          </p>
+          <div v-if="!courses.length" class="ep-empty ep-card-head">
+            <span>暂无课程</span>
+            <RouterLink class="ep-button ep-btn-sm tone-teal" to="/courses"
+              >创建课程</RouterLink
+            >
+          </div>
           <ul v-else class="ep-list consent-course-list">
             <li v-for="course in courses" :key="course.id">
               <label class="consent-course-option">
@@ -314,11 +323,9 @@ async function revoke(id: string) {
             </button>
           </div>
         </header>
-        <p v-if="!consents.length && !loading" class="ep-empty">
-          暂无授权记录。
-        </p>
+        <p v-if="!consents.length && !loading" class="ep-empty">暂无授权记录</p>
         <p v-else-if="!filteredConsents.length" class="ep-empty">
-          当前没有生效中的授权，可切换查看「全部」或在左侧新建。
+          暂无生效中的授权
         </p>
         <ul v-else class="ep-list consent-record-list">
           <li
@@ -350,7 +357,7 @@ async function revoke(id: string) {
             <div v-if="item.status === 'active'" class="ep-actions">
               <button
                 type="button"
-                class="consent-revoke"
+                class="ep-btn-sm tone-danger"
                 :disabled="busy"
                 @click="revoke(item.id)"
               >
@@ -435,16 +442,5 @@ async function revoke(id: string) {
   margin: 0;
   color: var(--muted);
   font-size: 12px;
-}
-.consent-revoke {
-  min-height: 30px;
-  padding: 3px 10px;
-  font-size: 12px;
-  color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 30%, var(--line));
-}
-.consent-revoke:hover:not(:disabled) {
-  background: var(--danger-soft);
-  border-color: var(--danger);
 }
 </style>
