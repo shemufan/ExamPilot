@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { Aim, CircleCheck, Document, Timer } from "@element-plus/icons-vue";
+import {
+  Aim,
+  CircleCheck,
+  Document,
+  Lock,
+  Timer,
+} from "@element-plus/icons-vue";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import AppSelect from "../../components/AppSelect.vue";
@@ -611,7 +617,7 @@ const assessmentKindOptions = [
               生成新测评
             </button>
             <RouterLink class="ep-button tone-amber" to="/consents"
-              >模型授权</RouterLink
+              ><Lock class="ep-icon" aria-hidden="true" />模型授权</RouterLink
             >
           </form>
           <p v-if="eligiblePointCount === 0" class="ep-hint">

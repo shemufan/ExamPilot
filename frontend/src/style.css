@@ -273,24 +273,26 @@ pre {
   display: grid;
   place-items: center;
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 10px;
-  background: var(--accent-fill);
+  background: transparent;
   color: #ffffff;
 }
+.ep-brand-mark {
+  filter: drop-shadow(0 2px 6px rgba(6, 16, 36, 0.32));
+}
 .ep-brand-mark-sm {
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   border-radius: 8px;
+  filter: drop-shadow(0 1px 3px rgba(17, 29, 44, 0.16));
 }
-.ep-brand-mark svg {
-  width: 19px;
-  height: 19px;
-}
-.ep-brand-mark-sm svg {
-  width: 15px;
-  height: 15px;
+.ep-brand-logo {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
 }
 .ep-brand small,
 .ep-account small {
@@ -842,66 +844,104 @@ pre {
 }
 .ep-select .el-select__wrapper {
   min-height: 38px;
-  padding: 4px 12px;
-  border-radius: 10px;
-  background-color: var(--surface);
-  box-shadow: 0 0 0 1px var(--line) inset;
+  padding: 4px 8px 4px 13px;
+  border-radius: 11px;
+  background: linear-gradient(
+    180deg,
+    var(--surface) 0%,
+    color-mix(in srgb, var(--surface-alt) 68%, var(--surface)) 100%
+  );
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--line) 88%, var(--accent)) inset,
+    0 1px 2px rgba(17, 29, 44, 0.05);
   font-family: inherit;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 550;
   color: var(--ink);
   transition:
     box-shadow 0.16s ease,
-    background-color 0.16s ease;
+    background 0.16s ease,
+    transform 0.12s ease;
 }
 .ep-select .el-select__wrapper:hover {
-  box-shadow: 0 0 0 1px var(--soft-line) inset;
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--soft-line) inset,
+    0 2px 6px rgba(47, 92, 130, 0.09);
 }
 .ep-select .el-select__wrapper.is-focused {
+  background: var(--surface);
   box-shadow:
-    0 0 0 1px var(--accent) inset,
-    0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+    0 0 0 1.5px var(--accent) inset,
+    0 0 0 3.5px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .ep-select .el-select__selected-item {
   color: var(--ink);
+  letter-spacing: 0.005em;
 }
 .ep-select .el-select__placeholder {
   color: var(--muted);
 }
+.ep-select .el-select__suffix {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--soft);
+  color: var(--accent);
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+.ep-select .el-select__wrapper:hover .el-select__suffix {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+.ep-select .el-select__wrapper.is-focused .el-select__suffix {
+  background: var(--accent-fill);
+  color: #ffffff;
+}
 .ep-select .el-select__caret {
-  color: var(--muted);
+  color: currentColor;
+  font-size: 12px;
 }
 .ep-select-popper.el-popper {
-  border-radius: 12px !important;
+  border-radius: 13px !important;
   border: 1px solid var(--line, #dfe5ec) !important;
   background: var(--surface, #ffffff) !important;
-  box-shadow: 0 12px 32px rgba(17, 29, 44, 0.12) !important;
+  box-shadow:
+    0 14px 36px rgba(17, 29, 44, 0.13),
+    0 2px 6px rgba(17, 29, 44, 0.05) !important;
   overflow: hidden;
 }
 .ep-select-popper .el-select-dropdown__list {
-  padding: 5px;
+  padding: 6px;
 }
 .ep-select-popper .el-select-dropdown__item {
-  border-radius: 7px;
+  border-radius: 8px;
   font-family: inherit;
   font-size: 13px;
   font-weight: 500;
-  height: 34px;
-  line-height: 34px;
+  height: 36px;
+  line-height: 36px;
   padding: 0 12px;
+  margin-bottom: 2px;
   color: var(--ink, #182430);
   transition:
     background-color 0.14s ease,
     color 0.14s ease;
 }
+.ep-select-popper .el-select-dropdown__item:last-child {
+  margin-bottom: 0;
+}
 .ep-select-popper .el-select-dropdown__item.is-hovering,
 .ep-select-popper .el-select-dropdown__item:hover {
-  background: #f4f6f8;
+  background: #f1f5f9;
 }
 .ep-select-popper .el-select-dropdown__item.is-selected {
-  font-weight: 600;
+  font-weight: 650;
   color: #2f5c82;
-  background: #edf3f8;
+  background: #e8f1f8;
 }
 html[data-appearance="dark"] .ep-select-popper.el-popper {
   background: #18232d !important;

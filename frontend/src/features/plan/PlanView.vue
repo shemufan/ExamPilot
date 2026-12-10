@@ -7,6 +7,7 @@ import type { CalendarOptions, DatesSetArg } from "@fullcalendar/core";
 import {
   Calendar,
   Check,
+  Lock,
   Refresh,
   Timer,
   Warning,
@@ -896,11 +897,18 @@ function draftTaskTitle(taskKey: string) {
           </div>
 
           <div class="plan-version-links">
-            <RouterLink class="ep-button tone-teal" to="/availability"
-              >配置可用时间</RouterLink
+            <RouterLink
+              class="ep-button tone-teal plan-shortcut-btn"
+              to="/availability"
+              ><Timer
+                class="ep-icon"
+                aria-hidden="true"
+              />配置可用时间</RouterLink
             >
-            <RouterLink class="ep-button tone-amber" to="/consents"
-              >模型授权</RouterLink
+            <RouterLink
+              class="ep-button tone-amber plan-shortcut-btn"
+              to="/consents"
+              ><Lock class="ep-icon" aria-hidden="true" />模型授权</RouterLink
             >
           </div>
         </article>
@@ -980,6 +988,22 @@ function draftTaskTitle(taskKey: string) {
               </button>
             </div>
           </div>
+
+          <div class="plan-version-links">
+            <RouterLink
+              class="ep-button tone-teal plan-shortcut-btn"
+              to="/availability"
+              ><Timer
+                class="ep-icon"
+                aria-hidden="true"
+              />配置可用时间</RouterLink
+            >
+            <RouterLink
+              class="ep-button tone-amber plan-shortcut-btn"
+              to="/consents"
+              ><Lock class="ep-icon" aria-hidden="true" />模型授权</RouterLink
+            >
+          </div>
         </article>
       </div>
     </div>
@@ -989,7 +1013,7 @@ function draftTaskTitle(taskKey: string) {
 <style scoped>
 .plan-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
+  grid-template-columns: minmax(0, 1fr) 298px;
   gap: 18px;
   align-items: start;
 }
@@ -1077,14 +1101,20 @@ function draftTaskTitle(taskKey: string) {
 }
 .plan-version-links {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1.18fr 0.82fr;
   gap: 8px;
   padding-top: 12px;
   border-top: 1px solid var(--line-soft);
 }
-.plan-version-links .ep-button {
+.plan-shortcut-btn {
   width: 100%;
-  padding-inline: 8px;
+  min-height: 38px;
+  padding-inline: 10px;
+  box-shadow: 0 1px 2px rgba(17, 29, 44, 0.06);
+}
+.plan-shortcut-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 8px rgba(17, 29, 44, 0.08);
 }
 .plan-pending {
   border-color: color-mix(in srgb, #c88932 32%, var(--line));
