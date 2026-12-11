@@ -683,8 +683,8 @@ class CourseEvidenceAnswer(ApiResponse):
     sources: Annotated[list[SourceRef], Field(min_length=1, max_length=5)] = Field(
         default=..., alias="sources"
     )
-    highlights: Annotated[list[ReasonText], Field(min_length=0, max_length=5)] = Field(
-        default_factory=list, alias="highlights"
+    highlights: Annotated[list[ReasonText], Field(min_length=0, max_length=5)] | MISSING = Field(
+        default=MISSING, alias="highlights"
     )
 
 
@@ -797,8 +797,8 @@ class GeneralExplanationAnswer(ApiResponse):
     sources: Annotated[list[SourceRef], Field(min_length=0, max_length=0)] = Field(
         default=..., alias="sources"
     )
-    highlights: Annotated[list[ReasonText], Field(min_length=0, max_length=5)] = Field(
-        default_factory=list, alias="highlights"
+    highlights: Annotated[list[ReasonText], Field(min_length=0, max_length=5)] | MISSING = Field(
+        default=MISSING, alias="highlights"
     )
 
 

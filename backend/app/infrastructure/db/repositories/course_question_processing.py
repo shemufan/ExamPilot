@@ -218,22 +218,28 @@ class PostgresCourseQuestionProcessing:
                 if sources.keys() != evidence_ids:
                     raise ContractError("INVALID_SOURCE", "用于答疑的资料已失效。")
 
-            parts = [
-                CourseEvidenceAnswer(
-                    type="course_evidence",
-                    text=part.text,
-                    sources=[sources[chunk_id] for chunk_id in part.source_chunk_ids],
-                    highlights=sanitize_highlights(part.text, part.highlights),
-                )
-                if part.type == "course_evidence"
-                else GeneralExplanationAnswer(
-                    type="general_explanation",
-                    text=part.text,
-                    sources=[],
-                    highlights=sanitize_highlights(part.text, part.highlights),
-                )
-                for part in output.answer_parts
-            ]
+            parts = []
+            for part in output.answer_parts:
+                verified = sanitize_highlights(part.text, part.highlights)
+                extra = {"highlights": verified} if verified else {}
+                if part.type == "course_evidence":
+                    parts.append(
+                        CourseEvidenceAnswer(
+                            type="course_evidence",
+                            text=part.text,
+                            sources=[sources[chunk_id] for chunk_id in part.source_chunk_ids],
+                            **extra,
+                        )
+                    )
+                else:
+                    parts.append(
+                        GeneralExplanationAnswer(
+                            type="general_explanation",
+                            text=part.text,
+                            sources=[],
+                            **extra,
+                        )
+                    )
             detail.answer = {
                 "answerParts": [part.model_dump(mode="json") for part in parts],
                 "limitations": output.limitations,
