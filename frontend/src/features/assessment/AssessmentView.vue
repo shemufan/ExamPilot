@@ -7,12 +7,18 @@ import {
   Timer,
 } from "@element-plus/icons-vue";
 import { computed, onMounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import AppSelect from "../../components/AppSelect.vue";
 import QuestionMap from "../../components/QuestionMap.vue";
 import { apiClient, mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
 import { useCourses } from "../../workspace/courses";
+import {
+  describeJob,
+  formatPlanImpactReasons,
+  formatUserError,
+} from "../../workspace/jobPresentation";
+import ConsentAction from "../consents/ConsentAction.vue";
 import { activeMode } from "../../workspace/preferences";
 import { browserState } from "../../workspace/storage";
 import type { components } from "../../types/api.generated";
@@ -34,6 +40,7 @@ import { chooseDemo, demoAttempts, questionsByCourse, scoreDemo } from "./demo";
 type Schema = components["schemas"];
 const { courses, selected, select, refresh, error: courseError } = useCourses();
 const router = useRouter();
+const route = useRoute();
 const status = ref<"intro" | "answering" | "result">("intro");
 const answers = ref<Record<string, number>>({});
 type Attempt = { status: typeof status.value; answers: Record<string, number> };
@@ -68,6 +75,7 @@ const pendingJobStatus = ref("");
 const remoteBusy = ref(false);
 const remoteNotice = ref("");
 const remoteError = ref("");
+const assessmentConsentRecovery = ref(false);
 const submissionDeletePreview = ref<Schema["DeletePreview"] | null>(null);
 const submissionDeleteKey = ref("");
 const loading = ref(false);
@@ -95,8 +103,7 @@ const allRemoteAnswered = computed(
 );
 
 function formatError(cause: unknown, fallback: string) {
-  if (cause instanceof ApiError) return `${cause.code} · ${cause.message}`;
-  return cause instanceof Error ? cause.message : fallback;
+  return formatUserError(cause, fallback);
 }
 
 onMounted(refresh);
@@ -186,7 +193,7 @@ watch(pendingJobId, (jobId, _, onCleanup) => {
     try {
       const job = await getJob(jobId);
       if (!active) return;
-      pendingJobStatus.value = `${job.status}（${job.stage}）`;
+      pendingJobStatus.value = describeJob(job);
       if (job.status === "pending" || job.status === "running") {
         timer = setTimeout(tick, 2000);
         return;
@@ -205,6 +212,20 @@ watch(pendingJobId, (jobId, _, onCleanup) => {
   }
   void tick();
 });
+
+watch(
+  [() => route.query.assessment, () => selected.value?.id],
+  ([id, course]) => {
+    if (
+      !mockEnabled &&
+      typeof id === "string" &&
+      course &&
+      (!route.query.course || route.query.course === course)
+    )
+      void openAssessment(id);
+  },
+  { immediate: true, flush: "post" },
+);
 
 async function saveRemoteDecision(
   decision: Schema["DiagnosticDecisionRequest"]["decision"],
@@ -235,6 +256,7 @@ async function handleGenerateAssessment() {
   if (!selected.value || remoteBusy.value) return;
   remoteBusy.value = true;
   remoteError.value = "";
+  assessmentConsentRecovery.value = false;
   remoteNotice.value = "";
   try {
     const receipt = await generateAssessment(
@@ -244,12 +266,21 @@ async function handleGenerateAssessment() {
       crypto.randomUUID(),
     );
     pendingJobId.value = receipt.jobId;
-    remoteNotice.value = `已提交出题任务 ${receipt.jobId}，正在后台生成…`;
+    remoteNotice.value = "已提交出题任务，正在后台生成…";
   } catch (cause) {
     remoteError.value = formatError(cause, "提交出题任务失败。");
+    assessmentConsentRecovery.value =
+      (cause instanceof ApiError && /CONSENT/.test(cause.code)) ||
+      remoteError.value.includes("授权");
   } finally {
     remoteBusy.value = false;
   }
+}
+
+function assessmentConsentGranted() {
+  assessmentConsentRecovery.value = false;
+  remoteError.value = "";
+  remoteNotice.value = "授权已生效；请再次点击“生成新测评”提交任务。";
 }
 
 async function openAssessment(id: string) {
@@ -373,34 +404,70 @@ async function handleConfirmDeleteSubmission() {
   }
 }
 
-async function handleSaveSelfAssessment(
-  item: Schema["Mastery"],
-  clear = false,
-) {
-  if (remoteBusy.value) return;
-  const raw = selfScores.value[item.knowledgePointId]?.trim() ?? "";
-  const parsed = clear || raw === "" ? null : Number(raw);
-  if (
-    parsed !== null &&
-    (!Number.isFinite(parsed) || parsed < 0 || parsed > 100)
-  ) {
-    remoteError.value = "自评分须在 0 至 100 之间。";
+const dirtyMastery = computed(() =>
+  remoteMastery.value.filter((item) => isSelfDirty(item)),
+);
+
+async function handleSaveAllSelfAssessments() {
+  if (remoteBusy.value || !dirtyMastery.value.length) return;
+  const changes = dirtyMastery.value.map((item) => {
+    const raw = selfScores.value[item.knowledgePointId]?.trim() ?? "";
+    const score = raw === "" ? null : Number(raw);
+    return { item, score };
+  });
+  const invalid = changes.find(
+    ({ score }) =>
+      score !== null && (!Number.isFinite(score) || score < 0 || score > 100),
+  );
+  if (invalid) {
+    remoteError.value = `${knowledgeTitles.value[invalid.item.knowledgePointId] ?? "知识点"}的自评分须在 0 至 100 之间。`;
     return;
   }
+
   remoteBusy.value = true;
   remoteError.value = "";
+  remoteNotice.value = "正在逐项保存自评；未成功的输入会保留。";
+  let saved = 0;
+  const failures: string[] = [];
+  let shouldReviewPlan = false;
+  const reviewReasons = new Set<string>();
   try {
-    const res = await saveSelfAssessment(
-      item.knowledgePointId,
-      item.revision,
-      parsed,
-    );
-    remoteNotice.value = res.planImpact.reviewSuggested
-      ? `自评已保存；建议检查计划：${res.planImpact.reasons.join("；")}`
-      : "自评已保存。";
-    reload.value++;
-  } catch (cause) {
-    remoteError.value = formatError(cause, "保存自评失败。");
+    for (const { item, score } of changes) {
+      try {
+        const res = await saveSelfAssessment(
+          item.knowledgePointId,
+          item.revision,
+          score,
+        );
+        remoteMastery.value = remoteMastery.value.map((current) =>
+          current.knowledgePointId === item.knowledgePointId
+            ? res.mastery
+            : current,
+        );
+        selfScores.value[item.knowledgePointId] =
+          res.mastery.selfAssessment === null
+            ? ""
+            : String(res.mastery.selfAssessment);
+        saved++;
+        if (res.planImpact.reviewSuggested) {
+          shouldReviewPlan = true;
+          res.planImpact.reasons.forEach((reason) => reviewReasons.add(reason));
+        }
+      } catch (cause) {
+        failures.push(
+          `${knowledgeTitles.value[item.knowledgePointId] ?? "知识点"}（${formatError(cause, "请求失败")}）`,
+        );
+      }
+    }
+    if (failures.length) {
+      remoteError.value = `已保存 ${saved}/${changes.length} 项；以下项目未保存，请检查后重试：${failures.join("、")}。输入已保留。`;
+      remoteNotice.value = "";
+    } else {
+      const reasons = formatPlanImpactReasons([...reviewReasons]);
+      remoteNotice.value = shouldReviewPlan
+        ? `已保存全部 ${saved} 项自评；建议检查计划${reasons.length ? `：${reasons.join("；")}` : "。"}`
+        : `已保存全部 ${saved} 项自评。`;
+    }
   } finally {
     remoteBusy.value = false;
   }
@@ -616,10 +683,20 @@ const assessmentKindOptions = [
             <button class="primary" type="submit" :disabled="remoteBusy">
               生成新测评
             </button>
-            <RouterLink class="ep-button tone-amber" to="/consents"
-              ><Lock class="ep-icon" aria-hidden="true" />模型授权</RouterLink
+            <ConsentAction
+              class="tone-amber"
+              purpose="assessment_generation"
+              :courses="[selected]"
+              @granted="assessmentConsentGranted"
+              ><Lock
+                class="ep-icon"
+                aria-hidden="true"
+              />模型授权</ConsentAction
             >
           </form>
+          <p v-if="assessmentConsentRecovery" class="ep-hint" role="status">
+            授权已补充后，请再次点击“生成新测评”提交任务；不会自动调用模型。
+          </p>
           <p v-if="eligiblePointCount === 0" class="ep-hint">
             请先上传并解析课程 PDF 资料
           </p>
@@ -904,37 +981,64 @@ const assessmentKindOptions = [
         </article>
 
         <article class="ep-card">
-          <div class="ep-card-head">
-            <h2>知识点掌握与自评</h2>
-            <div
-              v-if="remoteMastery.length"
-              class="ep-tabs mastery-filter-tabs"
-              role="group"
-              aria-label="筛选掌握记录"
-            >
-              <button
-                type="button"
-                :aria-pressed="masteryFilter === 'all'"
-                @click="masteryFilter = 'all'"
+          <div class="ep-card-head mastery-section-head">
+            <div class="ep-row">
+              <h2>知识点掌握与自评</h2>
+              <span
+                v-if="dirtyMastery.length"
+                class="ep-badge"
+                data-state="pending"
+                role="status"
+                >有 {{ dirtyMastery.length }} 项未保存修改</span
               >
-                全部 {{ remoteMastery.length }}
-              </button>
+            </div>
+            <div class="mastery-head-actions">
               <button
+                v-if="remoteMastery.length"
                 type="button"
-                :aria-pressed="masteryFilter === 'unrated'"
-                @click="masteryFilter = 'unrated'"
+                class="primary"
+                :disabled="remoteBusy || !dirtyMastery.length"
+                @click="handleSaveAllSelfAssessments"
               >
-                未自评
+                {{
+                  remoteBusy && remoteNotice.startsWith("正在逐项保存")
+                    ? "正在保存…"
+                    : `保存全部${dirtyMastery.length ? `（${dirtyMastery.length}）` : ""}`
+                }}
               </button>
-              <button
-                type="button"
-                :aria-pressed="masteryFilter === 'weak'"
-                @click="masteryFilter = 'weak'"
+              <div
+                v-if="remoteMastery.length"
+                class="ep-tabs mastery-filter-tabs"
+                role="group"
+                aria-label="筛选掌握记录"
               >
-                薄弱项
-              </button>
+                <button
+                  type="button"
+                  :aria-pressed="masteryFilter === 'all'"
+                  @click="masteryFilter = 'all'"
+                >
+                  全部 {{ remoteMastery.length }}
+                </button>
+                <button
+                  type="button"
+                  :aria-pressed="masteryFilter === 'unrated'"
+                  @click="masteryFilter = 'unrated'"
+                >
+                  未自评
+                </button>
+                <button
+                  type="button"
+                  :aria-pressed="masteryFilter === 'weak'"
+                  @click="masteryFilter = 'weak'"
+                >
+                  薄弱项
+                </button>
+              </div>
             </div>
           </div>
+          <p v-if="remoteMastery.length" class="ep-muted mastery-save-hint">
+            自评分可连续调整；清空也会作为一项修改，统一点击“保存全部”后生效。
+          </p>
           <p v-if="!remoteMastery.length && !loading" class="ep-empty">
             暂无掌握记录。
           </p>
@@ -1035,25 +1139,13 @@ const assessmentKindOptions = [
                   placeholder="0-100"
                 />
                 <button
+                  v-if="selfScores[item.knowledgePointId]?.trim()"
                   type="button"
-                  class="ep-btn-sm primary"
-                  :disabled="
-                    remoteBusy ||
-                    !isSelfDirty(item) ||
-                    !(selfScores[item.knowledgePointId]?.trim() ?? '')
-                  "
-                  @click="handleSaveSelfAssessment(item)"
-                >
-                  保存
-                </button>
-                <button
-                  v-if="item.selfAssessment !== null"
-                  type="button"
-                  class="ep-btn-sm tone-danger"
+                  class="ep-btn-sm"
                   :disabled="remoteBusy"
-                  @click="handleSaveSelfAssessment(item, true)"
+                  @click="selfScores[item.knowledgePointId] = ''"
                 >
-                  清除
+                  清空自评
                 </button>
               </div>
             </li>
@@ -1484,6 +1576,27 @@ const assessmentKindOptions = [
 }
 .mastery-list {
   gap: 12px;
+}
+.mastery-section-head {
+  align-items: flex-start;
+  gap: 12px;
+}
+.mastery-head-actions {
+  display: grid;
+  justify-items: end;
+  gap: 10px;
+}
+.mastery-save-hint {
+  margin: -4px 0 12px;
+}
+@media (max-width: 760px) {
+  .mastery-section-head {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .mastery-head-actions {
+    justify-items: start;
+  }
 }
 .mastery-card {
   display: grid;

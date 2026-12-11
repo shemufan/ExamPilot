@@ -1,6 +1,5 @@
 import { computed, ref, watch } from "vue";
-import { mockEnabled } from "../api";
-import { createApiClient } from "../api/client";
+import { apiClient, mockEnabled } from "../api";
 import { ApiError } from "../api/errors";
 import type { components } from "../types/api.generated";
 import { setNearestExam, usePreferences } from "./preferences";
@@ -9,7 +8,6 @@ import { browserState } from "./storage";
 
 export type Course = components["schemas"]["Course"];
 type CourseList = components["schemas"]["CourseList"];
-const client = createApiClient(false);
 const selectedId = browserState(
   "ep-demo-course",
   "",
@@ -54,6 +52,7 @@ const selected = computed(
 );
 const error = ref("");
 const loading = ref(false);
+let requestNumber = 0;
 const now = ref(new Date());
 export const updateExamClock = () => {
   now.value = new Date();
@@ -82,6 +81,8 @@ watch(examDays, setNearestExam, { immediate: true, flush: "sync" });
 
 export function clearCourses() {
   if (mockEnabled) return;
+  requestNumber++;
+  loading.value = false;
   courses.value = [];
   selectedId.value = "";
   error.value = "";
@@ -96,7 +97,7 @@ watch(
       clearCourses();
       return;
     }
-    if (prevId && prevId !== nextId) {
+    if (prevId !== nextId) {
       clearCourses();
     }
   },
@@ -110,11 +111,14 @@ export function useCourses() {
   };
   const refresh = async () => {
     if (mockEnabled || loading.value) return;
+    const request = ++requestNumber;
     loading.value = true;
     error.value = "";
     try {
-      courses.value = (await client.get<CourseList>("/courses")).items;
+      const response = await apiClient.get<CourseList>("/courses");
+      if (request === requestNumber) courses.value = response.items;
     } catch (cause) {
+      if (request !== requestNumber) return;
       if (cause instanceof ApiError && cause.status === 401) {
         courses.value = [];
         selectedId.value = "";
@@ -123,7 +127,7 @@ export function useCourses() {
         error.value = cause instanceof Error ? cause.message : "无法读取课程。";
       }
     } finally {
-      loading.value = false;
+      if (request === requestNumber) loading.value = false;
     }
   };
   function addExample(name: string, date: string) {

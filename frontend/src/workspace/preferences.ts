@@ -2,6 +2,7 @@ import { computed, ref, watch } from "vue";
 import { apiClient, mockEnabled } from "../api";
 import { ApiError } from "../api/errors";
 import type { components } from "../types/api.generated";
+import { formatUserError } from "./jobPresentation";
 import { ensureCsrfToken, useSession } from "./session";
 
 type Schema = components["schemas"];
@@ -76,6 +77,14 @@ const syncedUserId = ref<string | null>(null);
 const syncing = ref(false);
 const saving = ref(false);
 const syncError = ref("");
+const pendingSync = ref(false);
+type PreferencePatch = Partial<LocalPreferences>;
+let confirmed: Schema["Preferences"] | undefined;
+let saveQueue: Promise<Schema["Preferences"] | null> = Promise.resolve(null);
+let requestedSave = 0;
+let accountGeneration = 0;
+let unsaved: PreferencePatch = {};
+let readSequence = 0;
 
 const { user } = useSession();
 
@@ -108,10 +117,9 @@ export async function putAccountPreferences(
   );
 }
 
-function applyRemote(remote: Schema["Preferences"]) {
-  revision.value = remote.revision;
+function withRemote(remote: Schema["Preferences"]): LocalPreferences {
   const autoSprint = remote.autoSprintDays > 0;
-  preferences.value = {
+  return {
     ...preferences.value,
     mode: remote.learningMode,
     appearance: remote.theme,
@@ -122,6 +130,16 @@ function applyRemote(remote: Schema["Preferences"]) {
     preferredTaskMinutes: clampInt(remote.preferredTaskMinutes, 15, 120, 45),
     fontSize: clampInt(remote.fontSize, 12, 24, 14),
   };
+}
+
+function rememberRemote(remote: Schema["Preferences"], userId: string) {
+  confirmed = remote;
+  syncedUserId.value = userId;
+  revision.value = remote.revision;
+}
+
+function showPreferences(next: LocalPreferences) {
+  preferences.value = next;
   persistLocal(preferences.value);
 }
 
@@ -143,26 +161,32 @@ function toPutRequest(
 
 export async function syncPreferences(): Promise<Schema["Preferences"] | null> {
   if (mockEnabled || !user.value) return null;
+  if (pendingSync.value) return confirmed ?? null;
   const userId = user.value.id;
+  const generation = accountGeneration;
+  const read = ++readSequence;
+  const saveAtStart = requestedSave;
   syncing.value = true;
   syncError.value = "";
   try {
     const remote = await getAccountPreferences();
-    if (user.value?.id !== userId) return null;
-    syncedUserId.value = userId;
-    applyRemote(remote);
+    if (generation !== accountGeneration || read !== readSequence) return null;
+    if (!pendingSync.value && saveAtStart === requestedSave) {
+      rememberRemote(remote, userId);
+      showPreferences(withRemote(remote));
+    }
     return remote;
   } catch (cause) {
-    if (user.value?.id !== userId) return null;
-    syncError.value =
-      cause instanceof ApiError
-        ? `${cause.code} · ${cause.message}`
-        : cause instanceof Error
-          ? cause.message
-          : "暂时无法读取云端偏好设置。";
+    if (
+      generation !== accountGeneration ||
+      read !== readSequence ||
+      saveAtStart !== requestedSave
+    )
+      return null;
+    syncError.value = formatUserError(cause, "暂时无法读取云端偏好设置。");
     throw cause;
   } finally {
-    syncing.value = false;
+    if (read === readSequence) syncing.value = false;
   }
 }
 
@@ -194,43 +218,90 @@ export async function savePreferencesRemote(
       14,
     ),
   };
+  // Keep account edits optimistic in this tab until the server confirms them.
+  if (mockEnabled || !user.value) {
+    showPreferences(next);
+    return null;
+  }
   preferences.value = next;
-  persistLocal(next);
-
-  if (mockEnabled || !user.value) return null;
+  if (patch.theme) persistLocal({ ...loadPreferences(), theme: patch.theme });
   const userId = user.value.id;
+  const generation = accountGeneration;
+  const ticket = ++requestedSave;
+  unsaved = { ...unsaved, ...patch };
+  pendingSync.value = true;
   saving.value = true;
   syncError.value = "";
-  try {
-    if (syncedUserId.value !== userId) {
-      const current = await getAccountPreferences();
-      if (user.value?.id !== userId) return null;
-      revision.value = current.revision;
-      syncedUserId.value = userId;
-    }
-    const saved = await putAccountPreferences(
-      toPutRequest(next, revision.value),
-    );
-    if (user.value?.id !== userId) return null;
-    applyRemote(saved);
-    return saved;
-  } catch (cause) {
-    if (user.value?.id !== userId) return null;
-    syncError.value =
-      cause instanceof ApiError
-        ? `${cause.code} · ${cause.message}`
-        : cause instanceof Error
-          ? cause.message
-          : "保存云端偏好设置失败。";
-    throw cause;
-  } finally {
-    saving.value = false;
-  }
+  const request = saveQueue
+    .catch(() => null)
+    .then(async () => {
+      if (generation !== accountGeneration || ticket !== requestedSave)
+        return null;
+      try {
+        if (!confirmed) {
+          const current = await getAccountPreferences();
+          if (generation !== accountGeneration) return null;
+          rememberRemote(current, userId);
+        }
+        if (ticket !== requestedSave) return null;
+        const changes = unsaved;
+        const write = () =>
+          putAccountPreferences(
+            toPutRequest(
+              { ...withRemote(confirmed!), ...changes },
+              revision.value,
+            ),
+          );
+        let saved: Schema["Preferences"];
+        try {
+          saved = await write();
+        } catch (cause) {
+          if (!(cause instanceof ApiError && cause.code === "VERSION_CONFLICT"))
+            throw cause;
+          const current = await getAccountPreferences();
+          if (generation !== accountGeneration) return null;
+          rememberRemote(current, userId);
+          if (ticket !== requestedSave) return null;
+          saved = await write();
+        }
+        if (generation !== accountGeneration) return null;
+        rememberRemote(saved, userId);
+        if (ticket === requestedSave) {
+          unsaved = {};
+          pendingSync.value = false;
+          showPreferences(withRemote(saved));
+        }
+        return saved;
+      } catch (cause) {
+        if (generation !== accountGeneration || ticket !== requestedSave)
+          return null;
+        syncError.value = "设置尚未同步，请重试。";
+        throw cause;
+      } finally {
+        if (generation === accountGeneration && ticket === requestedSave)
+          saving.value = false;
+      }
+    });
+  saveQueue = request;
+  return request;
+}
+
+export function retryPreferences() {
+  if (pendingSync.value && !saving.value)
+    void savePreferencesRemote(unsaved).catch(() => {});
 }
 
 watch(
   () => user.value?.id,
   (nextId, prevId) => {
+    accountGeneration++;
+    readSequence++;
+    confirmed = undefined;
+    unsaved = {};
+    saveQueue = Promise.resolve(null);
+    pendingSync.value = false;
+    syncing.value = false;
+    saving.value = false;
     if (!nextId) {
       revision.value = 0;
       syncedUserId.value = null;
@@ -270,6 +341,7 @@ export function usePreferences() {
     revision,
     syncing,
     saving,
+    pendingSync,
     syncError,
     syncedUserId,
     update,

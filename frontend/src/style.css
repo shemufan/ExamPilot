@@ -678,8 +678,9 @@ pre {
 .ep-badge[data-state="pending"],
 .ep-badge[data-state="processing"],
 .ep-badge[data-state="running"] {
-  color: var(--accent);
-  background: var(--soft);
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 20%, var(--line));
+  background: var(--warning-soft);
 }
 .ep-shell .ep-demo-tag {
   color: var(--muted);
@@ -1042,6 +1043,28 @@ html[data-appearance="dark"]
   color: var(--muted);
   font-size: 13px;
 }
+.ep-empty + .ep-actions,
+.ep-card > h2 + .ep-actions,
+.ep-card > h2 + .ep-empty {
+  margin-top: 14px;
+}
+.materials-unparsed-warning {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-inline-start: 3px solid var(--warning);
+  border-radius: 5px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.consent-recovery-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+}
 .ep-row-card {
   padding: 12px 14px;
   border: 1px solid var(--line);
@@ -1154,6 +1177,17 @@ html[data-appearance="dark"]
 .ep-dialog::backdrop {
   background: rgba(13, 24, 43, 0.48);
   backdrop-filter: blur(4px);
+}
+.ep-job-details {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ep-sidebar {
+    transition: none;
+  }
 }
 @media (max-width: 1160px) {
   .ep-sync-state {

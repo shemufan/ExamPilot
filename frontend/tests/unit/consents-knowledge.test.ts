@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CONSENT_DATA_CATEGORIES,
+  consentCoversCourses,
   createConsent,
+  findActiveConsent,
   revokeConsent,
 } from "../../src/features/consents/data";
 import {
@@ -203,5 +205,43 @@ describe("consents and material/knowledge P0 operations", () => {
     const deleteHeaders = fetchMock.mock.calls[7][1].headers as Headers;
     expect(deleteHeaders.get("X-Delete-Token")).toBe("del_m1");
     expect(deleteHeaders.get("Idempotency-Key")).toBe("idem_dm1");
+  });
+
+  it("matches multi-course plan_generation consents for any non-empty subset while rejecting uncovered courses", async () => {
+    const activePlanConsent = {
+      id: "consent_plan_multi",
+      purpose: "plan_generation" as const,
+      courseIds: ["c1", "c2", "c3"],
+      dataCategories: [...CONSENT_DATA_CATEGORIES.plan_generation],
+      status: "active" as const,
+      createdAt: "2026-12-07T00:00:00Z",
+      expiresAt: "2099-12-08T00:00:00Z",
+    };
+
+    expect(consentCoversCourses(activePlanConsent, ["c1"])).toBe(true);
+    expect(consentCoversCourses(activePlanConsent, ["c1", "c3"])).toBe(true);
+    expect(consentCoversCourses(activePlanConsent, ["c1", "c2", "c3"])).toBe(
+      true,
+    );
+    expect(consentCoversCourses(activePlanConsent, ["c1", "c4"])).toBe(false);
+    expect(consentCoversCourses(activePlanConsent, [])).toBe(false);
+
+    const fetchMock = vi.fn().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            items: [activePlanConsent],
+            total: 1,
+          }),
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const single = await findActiveConsent("plan_generation", ["c1"]);
+    const subset = await findActiveConsent("plan_generation", ["c2", "c3"]);
+    const uncovered = await findActiveConsent("plan_generation", ["c1", "c4"]);
+    expect(single?.id).toBe("consent_plan_multi");
+    expect(subset?.id).toBe("consent_plan_multi");
+    expect(uncovered).toBeNull();
   });
 });

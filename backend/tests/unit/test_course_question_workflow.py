@@ -111,3 +111,43 @@ def test_general_question_without_material_can_return_uncited_explanation():
 
     assert result.status == "succeeded", result
     ports.publication.publish_question_result.assert_awaited_once_with(ctx, input, output)
+
+
+def test_course_question_preserves_verbatim_highlights_and_filters_unmatched():
+    ctx, request, _, ports = setup_question("时间片轮转是什么？", [EVIDENCE])
+    mixed_output = QuestionOutput(
+        schema_version="1.0",
+        answer_parts=[
+            {
+                "type": "course_evidence",
+                "text": EVIDENCE.text,
+                "source_chunk_ids": ["chunk_01"],
+                "highlights": ["**时间片**", "不存在的高亮片段", ""],
+            }
+        ],
+        limitations=[],
+    )
+    ports.model = FakeModelPort(model_response(mixed_output))
+    ok = asyncio.run(run_workflow(ctx, request, ports))
+    assert ok.status == "succeeded", ok
+    published = ports.publication.publish_question_result.await_args.args[-1]
+    assert published.answer_parts[0].highlights == ["时间片"]
+
+    bad_ctx, bad_request, _, bad_ports = setup_question("时间片轮转是什么？", [EVIDENCE])
+    nul_output = QuestionOutput(
+        schema_version="1.0",
+        answer_parts=[
+            {
+                "type": "course_evidence",
+                "text": EVIDENCE.text,
+                "source_chunk_ids": ["chunk_01"],
+                "highlights": ["时间\x00片"],
+            }
+        ],
+        limitations=[],
+    )
+    bad_ports.model = FakeModelPort(model_response(nul_output))
+    failed = asyncio.run(run_workflow(bad_ctx, bad_request, bad_ports))
+    assert failed.status == "failed"
+    assert failed.error.code == "MODEL_OUTPUT_INVALID"
+    bad_ports.publication.publish_question_result.assert_not_awaited()

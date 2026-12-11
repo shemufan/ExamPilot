@@ -9,11 +9,12 @@ import {
   Reading,
   Star,
 } from "@element-plus/icons-vue";
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
 import AppSelect from "../../components/AppSelect.vue";
+import { formatUserError } from "../../workspace/jobPresentation";
 import {
   createMaterialNote,
   deleteMaterialNote,
@@ -32,6 +33,10 @@ import {
   usePreferences,
 } from "../../workspace/preferences";
 import { browserState } from "../../workspace/storage";
+import {
+  recentReading,
+  rememberReading,
+} from "../../workspace/readingPosition";
 import type { components } from "../../types/api.generated";
 
 type Schema = components["schemas"];
@@ -53,8 +58,13 @@ const points = ref<Schema["KnowledgePoint"][]>([]);
 const remoteNotes = ref<Schema["Note"][]>([]);
 const pageNumber = ref(1);
 const tab = ref<"points" | "notes">("points");
+const pointsScope = ref<"page" | "all">("page");
 const summaryVisible = ref(false);
+const pdfVisible = ref(false);
 const companionVisible = ref(true);
+const activeNoteId = ref("");
+const activeNoteQuote = ref("");
+const highlightMark = ref<HTMLElement | null>(null);
 const visited = browserState<Record<string, number[]>>(
   "ep-reader-visits",
   {},
@@ -80,6 +90,12 @@ const editingNoteText = ref("");
 const confirmDeleteNoteId = ref("");
 const noteBusy = ref(false);
 const noteError = ref("");
+const notesReadError = ref("");
+const notesLoading = ref(false);
+const pointsError = ref("");
+const pointsLoading = ref(false);
+const pointsReload = ref(0);
+let noteReadSequence = 0;
 let pendingNoteCreate: { signature: string; key: string } | null = null;
 
 const scale = ref(100);
@@ -104,6 +120,7 @@ const viewedPages = computed(
 watch([materialId, pageNumber], ([id, number]) => {
   selection.value = "";
   if (!id || !pages.value.some((item) => item.page === number)) return;
+  if (selected.value) rememberReading(selected.value.id, id, number);
   const previous = visited.value[id] ?? [];
   if (!previous.includes(number)) visited.value[id] = [...previous, number];
 });
@@ -127,19 +144,41 @@ const pagePoints = computed(() =>
 const pageRemoteNotes = computed(() =>
   remoteNotes.value.filter((item) => item.page === pageNumber.value),
 );
+const displayedPoints = computed(() =>
+  pointsScope.value === "page" ? pagePoints.value : points.value,
+);
 const noteKey = computed(() => materialId.value + ":" + pageNumber.value);
+
+function findQuoteRange(
+  text: string,
+  quote: string,
+): { start: number; end: number } | null {
+  const trimmed = quote.trim();
+  if (!trimmed) return null;
+  const exact = text.indexOf(trimmed);
+  if (exact >= 0) return { start: exact, end: exact + trimmed.length };
+  const escaped = trimmed
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    .replace(/\s+/g, "\\s+");
+  const match = new RegExp(escaped).exec(text);
+  return match
+    ? { start: match.index, end: match.index + match[0].length }
+    : null;
+}
+
 const highlight = computed(() => {
   const text = page.value?.text;
   if (!text) return null;
   const excerpt = mockEnabled
     ? excerpts.value[noteKey.value]
-    : (pageRemoteNotes.value.find((item) => item.quote)?.quote ?? "");
-  const start = excerpt ? text.indexOf(excerpt) : -1;
-  return start >= 0 && excerpt
+    : activeNoteQuote.value ||
+      (pageRemoteNotes.value.find((item) => item.quote)?.quote ?? "");
+  const range = excerpt ? findQuoteRange(text, excerpt) : null;
+  return range
     ? {
-        before: text.slice(0, start),
-        excerpt,
-        after: text.slice(start + excerpt.length),
+        before: text.slice(0, range.start),
+        excerpt: text.slice(range.start, range.end),
+        after: text.slice(range.end),
       }
     : null;
 });
@@ -152,10 +191,7 @@ const chapters = computed(() => {
   return Array.from(groups.entries());
 });
 function formatError(cause: unknown, fallback: string) {
-  if (cause instanceof ApiError) {
-    return `${cause.code} · ${cause.message}`;
-  }
-  return cause instanceof Error ? cause.message : fallback;
+  return formatUserError(cause, fallback);
 }
 function captureSelection() {
   const selectedText = window.getSelection();
@@ -167,18 +203,79 @@ function captureSelection() {
       ? selectedText.toString().trim().slice(0, 320)
       : "";
 }
-function openPoint(point: Schema["KnowledgePoint"]) {
-  const source = point.sources.find(
-    (item) => item.valid && item.materialId === materialId.value,
-  );
-  if (source) turnPage(source.page);
+function validSourcesOf(point: Schema["KnowledgePoint"]) {
+  return point.sources.filter((item) => item.valid);
+}
+function openPointSource(
+  point: Schema["KnowledgePoint"],
+  preferred?: Schema["SourceRef"],
+) {
+  const source =
+    (preferred?.valid ? preferred : undefined) ??
+    point.sources.find(
+      (item) => item.valid && item.materialId === materialId.value,
+    ) ??
+    point.sources.find((item) => item.valid);
+  if (!source) {
+    sourceNotice.value = "该知识点没有可用的资料来源，暂时无法定位原文。";
+    return;
+  }
+  activeNoteId.value = "";
+  activeNoteQuote.value = "";
+  pdfVisible.value = false;
   summaryVisible.value = false;
   tab.value = "points";
+  sourceNotice.value = `已定位到「${point.title}」来源页（${source.fileName} · 第 ${source.page} 页）。`;
+  if (source.materialId === materialId.value) {
+    pageNumber.value = source.page;
+    readerText.value?.scrollTo({ top: 0 });
+    return;
+  }
+  void router.push({
+    path: "/learning",
+    query: {
+      material: source.materialId,
+      page: String(source.page),
+      ...(mockEnabled ? {} : { chunk: source.chunkId }),
+    },
+  });
 }
-function openNote(targetPage: number) {
-  turnPage(targetPage);
+function openPoint(point: Schema["KnowledgePoint"]) {
+  openPointSource(point);
+}
+async function openNote(
+  target: number | Pick<Schema["Note"], "id" | "page" | "quote">,
+) {
+  const targetPage = typeof target === "number" ? target : target.page;
+  const quote =
+    typeof target === "number"
+      ? (excerpts.value[materialId.value + ":" + target] ?? "")
+      : (target.quote ?? "");
+  activeNoteId.value = typeof target === "number" ? "" : target.id;
+  activeNoteQuote.value = quote;
+  pdfVisible.value = false;
   summaryVisible.value = false;
   tab.value = "notes";
+  if (pages.value.some((item) => item.page === targetPage)) {
+    pageNumber.value = targetPage;
+  }
+  await nextTick();
+  const currentText = page.value?.text ?? "";
+  if (!quote.trim()) {
+    sourceNotice.value = `已跳转到第 ${targetPage} 页（该笔记未附带原文摘录）。`;
+    readerText.value?.scrollTo({ top: 0 });
+    return;
+  }
+  if (findQuoteRange(currentText, quote)) {
+    sourceNotice.value = `已跳转到第 ${targetPage} 页并高亮笔记摘录。`;
+    highlightMark.value?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+  } else {
+    sourceNotice.value = `已跳转到第 ${targetPage} 页，但未能在本页正文中匹配到该笔记的摘录文字。`;
+    readerText.value?.scrollTo({ top: 0 });
+  }
 }
 const marked = computed(() =>
   mockEnabled
@@ -216,6 +313,8 @@ function turnPage(number?: number) {
     !pages.value.some((item) => item.page === number)
   )
     return;
+  activeNoteId.value = "";
+  activeNoteQuote.value = "";
   pageNumber.value = number;
   readerText.value?.scrollTo({ top: 0 });
 }
@@ -224,14 +323,14 @@ function retry() {
   reload.value++;
 }
 function handleReaderKeydown(event: KeyboardEvent) {
-  if (summaryVisible.value || !pages.value.length) return;
-  const target = event.target as HTMLElement | null;
   if (
-    target &&
-    (target.tagName === "INPUT" ||
-      target.tagName === "TEXTAREA" ||
-      target.tagName === "SELECT" ||
-      target.isContentEditable)
+    event.target !== event.currentTarget ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    summaryVisible.value ||
+    !pages.value.length
   )
     return;
   if (event.key === "ArrowLeft" && pageIndex.value > 0) {
@@ -247,7 +346,6 @@ function handleReaderKeydown(event: KeyboardEvent) {
 }
 onMounted(() => {
   void refresh();
-  window.addEventListener("keydown", handleReaderKeydown);
   try {
     const stored: unknown = JSON.parse(
       sessionStorage.getItem("ep-study-marks") ?? "[]",
@@ -259,9 +357,6 @@ onMounted(() => {
   } catch {
     /* use empty marks */
   }
-});
-onUnmounted(() => {
-  window.removeEventListener("keydown", handleReaderKeydown);
 });
 watch(
   [activeMode, () => route.query.mode],
@@ -296,6 +391,7 @@ watch(
     remoteNotes.value = [];
     materials.value = [];
     activeMaterial.value = null;
+    pdfVisible.value = false;
     summaryVisible.value = false;
     error.value = "";
     sourceNotice.value = "";
@@ -332,33 +428,33 @@ watch(
       );
       if (!active) return;
       materials.value = ready;
+      const recent =
+        !resolvedMaterial && !requestedChunk && !resolvedPage
+          ? recentReading(id)
+          : undefined;
+      const resumed =
+        recent && ready.find((item) => item.id === recent.material);
+      if (recent && !resumed)
+        sourceNotice.value =
+          "上次阅读的资料暂不可用。可从资料列表选择其他讲义。";
+      if (resumed) resolvedPage = recent?.page;
       const target = resolvedMaterial
         ? ready.find((item) => item.id === resolvedMaterial)
-        : ready[0];
+        : resumed || ready[0];
       if (!target) {
         if (resolvedMaterial)
           error.value = "所请求的资料不在当前课程中，或尚不可阅读。";
         return;
       }
-      const [nextPages, nextPoints, nextNotes] = await Promise.all([
-        listPages(target.id, target.pageCount),
-        listKnowledge(id),
-        mockEnabled
-          ? Promise.resolve<Schema["Note"][]>([])
-          : listMaterialNotes(target.id)
-              .then((res) => res.items)
-              .catch(() => []),
-      ]);
+      const nextPages = await listPages(target.id, target.pageCount);
       if (!active) return;
-      activeMaterial.value = target;
       pages.value = nextPages;
-      points.value = nextPoints;
-      remoteNotes.value = nextNotes;
       const requested = resolvedPage ?? nextPages[0]?.page;
       pageNumber.value =
         nextPages.find((item) => item.page === requested)?.page ??
         nextPages[0]?.page ??
         1;
+      activeMaterial.value = target;
     } catch (cause) {
       if (active)
         error.value = cause instanceof Error ? cause.message : "正文暂不可用。";
@@ -369,13 +465,52 @@ watch(
   { immediate: true },
 );
 
+watch(
+  [materialId, pointsReload],
+  async ([material], _, onCleanup) => {
+    const id = selected.value?.id;
+    pointsError.value = "";
+    pointsLoading.value = Boolean(id && material);
+    if (!id || !material) return;
+    let active = true;
+    onCleanup(() => {
+      active = false;
+    });
+    try {
+      const loaded = await listKnowledge(id);
+      if (active) points.value = loaded;
+    } catch (cause) {
+      if (active)
+        pointsError.value = formatError(cause, "暂时无法读取关联知识点。");
+    } finally {
+      if (active) pointsLoading.value = false;
+    }
+  },
+  { immediate: true },
+);
+
+watch(materialId, (material) => {
+  noteReadSequence++;
+  notesReadError.value = "";
+  notesLoading.value = false;
+  if (material) void reloadRemoteNotes();
+});
+
 async function reloadRemoteNotes() {
   if (mockEnabled || !materialId.value) return;
+  const material = materialId.value;
+  const request = ++noteReadSequence;
+  notesLoading.value = true;
+  notesReadError.value = "";
   try {
-    const res = await listMaterialNotes(materialId.value);
-    remoteNotes.value = res.items;
+    const res = await listMaterialNotes(material);
+    if (request === noteReadSequence && material === materialId.value)
+      remoteNotes.value = res.items;
   } catch (cause) {
-    noteError.value = formatError(cause, "无法刷新笔记列表。");
+    if (request === noteReadSequence && material === materialId.value)
+      notesReadError.value = formatError(cause, "暂时无法读取笔记。");
+  } finally {
+    if (request === noteReadSequence) notesLoading.value = false;
   }
 }
 
@@ -568,8 +703,18 @@ const pageOptions = computed(() =>
           <header>
             <h2>知识结构图</h2>
           </header>
-          <p v-if="!chapters.length" class="ep-empty">暂无关联知识点。</p>
-          <template v-else>
+          <p v-if="pointsLoading" role="status">正在读取关联知识点…</p>
+          <p v-if="pointsError" class="ep-error" role="alert">
+            {{ pointsError }}
+            <button type="button" @click="pointsReload++">重试知识点</button>
+          </p>
+          <p
+            v-if="!chapters.length && !pointsLoading && !pointsError"
+            class="ep-empty"
+          >
+            暂无关联知识点。
+          </p>
+          <template v-if="chapters.length">
             <div class="map-root">
               <Connection class="ep-icon" aria-hidden="true" />{{
                 activeMaterial.fileName
@@ -585,10 +730,14 @@ const pageOptions = computed(() =>
                 <button
                   v-for="point in group"
                   :key="point.id"
+                  :disabled="!point.sources.some((source) => source.valid)"
                   type="button"
                   @click="openPoint(point)"
                 >
                   {{ point.title }}
+                  <small v-if="!point.sources.some((source) => source.valid)">
+                    · 暂无有效来源
+                  </small>
                 </button>
               </li>
             </ul>
@@ -609,17 +758,33 @@ const pageOptions = computed(() =>
             </div>
             <div>
               <dt>已记笔记页数</dt>
-              <dd>{{ markedPages.length }} / {{ pages.length }}</dd>
+              <dd>
+                {{
+                  notesLoading || notesReadError
+                    ? "—"
+                    : markedPages.length + " / " + pages.length
+                }}
+              </dd>
               <progress
                 class="ep-meter"
                 aria-label="已记笔记页数"
-                :value="markedPages.length"
+                :value="
+                  notesLoading || notesReadError
+                    ? undefined
+                    : markedPages.length
+                "
                 :max="pages.length"
               />
             </div>
             <div>
               <dt>关联知识点</dt>
-              <dd>{{ materialPoints.length }} 项</dd>
+              <dd>
+                {{
+                  pointsLoading || pointsError
+                    ? "—"
+                    : materialPoints.length + " 项"
+                }}
+              </dd>
             </div>
           </dl>
         </article>
@@ -644,14 +809,24 @@ const pageOptions = computed(() =>
           </ul>
         </template>
         <template v-else>
-          <p v-if="!remoteNotes.length" class="ep-empty">暂无笔记。</p>
-          <ul v-else class="ep-grid ep-list">
+          <p v-if="notesLoading" role="status">正在读取笔记…</p>
+          <p v-if="notesReadError" class="ep-error" role="alert">
+            {{ notesReadError }}
+            <button type="button" @click="reloadRemoteNotes">重试笔记</button>
+          </p>
+          <p
+            v-if="!remoteNotes.length && !notesLoading && !notesReadError"
+            class="ep-empty"
+          >
+            暂无笔记。
+          </p>
+          <ul v-if="remoteNotes.length" class="ep-grid ep-list">
             <li
               v-for="note in remoteNotes"
               :key="note.id"
               class="ep-row-card ep-fields"
             >
-              <button type="button" @click="openNote(note.page)">
+              <button type="button" @click="openNote(note)">
                 第 {{ note.page }} 页
               </button>
               <blockquote v-if="note.quote" class="reader-note-quote">
@@ -747,27 +922,51 @@ const pageOptions = computed(() =>
               >
                 A+
               </button>
+              <button
+                v-if="!mockEnabled && !pdfVisible"
+                type="button"
+                class="tone-indigo"
+                @click="pdfVisible = true"
+              >
+                预览原 PDF
+              </button>
+              <button
+                v-else-if="pdfVisible"
+                type="button"
+                @click="pdfVisible = false"
+              >
+                返回文本
+              </button>
               <a
                 v-if="!mockEnabled"
                 class="ep-button ep-btn-sm tone-indigo"
                 :href="getMaterialPdfUrl(materialId)"
                 target="_blank"
                 rel="noopener"
-                >原 PDF</a
+                >新标签页打开 PDF</a
               >
             </div>
           </div>
+          <iframe
+            v-if="pdfVisible"
+            class="reader-pdf"
+            :src="getMaterialPdfUrl(materialId) + '#page=' + pageNumber"
+            title="原 PDF 预览"
+          />
           <div
+            v-else
             ref="readerText"
             class="reader-paper"
             tabindex="0"
-            aria-label="当前页正文"
+            aria-label="当前页正文，使用左右方向键翻页"
+            @keydown="handleReaderKeydown"
           >
             <div class="reader-sheet">
               <div class="ep-card-head reader-sheet-meta">
                 <span>{{ selected?.name }}</span
                 ><span>P.{{ page.page }} / {{ pages.length }}</span>
               </div>
+              <p class="ep-muted reader-shortcut">正文获焦时可按 ← / → 翻页</p>
               <div class="ep-card-head reader-sheet-head">
                 <h2>
                   {{ pagePoints[0]?.title ?? "第 " + page.page + " 页" }}
@@ -800,7 +999,8 @@ const pageOptions = computed(() =>
                 @keyup="captureSelection"
               >
                 <template v-if="highlight"
-                  >{{ highlight.before }}<mark>{{ highlight.excerpt }}</mark
+                  >{{ highlight.before
+                  }}<mark ref="highlightMark">{{ highlight.excerpt }}</mark
                   >{{ highlight.after }}</template
                 ><template v-else>{{
                   page.text || "本页暂无可提取文本。"
@@ -870,25 +1070,88 @@ const pageOptions = computed(() =>
             </button>
           </div>
           <template v-if="tab === 'points'">
-            <p v-if="!pagePoints.length" class="ep-empty">
-              本页暂无关联知识点。
+            <div
+              v-if="points.length"
+              class="ep-tabs reader-points-scope"
+              role="group"
+              aria-label="筛选知识点范围"
+            >
+              <button
+                type="button"
+                :aria-pressed="pointsScope === 'page'"
+                @click="pointsScope = 'page'"
+              >
+                本页 {{ pagePoints.length }}
+              </button>
+              <button
+                type="button"
+                :aria-pressed="pointsScope === 'all'"
+                @click="pointsScope = 'all'"
+              >
+                本课程 {{ points.length }}
+              </button>
+            </div>
+            <p v-if="pointsLoading" role="status">正在读取关联知识点…</p>
+            <p v-if="pointsError" class="ep-error" role="alert">
+              {{ pointsError }}
+              <button type="button" @click="pointsReload++">重试知识点</button>
+            </p>
+            <p
+              v-if="!displayedPoints.length && !pointsError && !pointsLoading"
+              class="ep-empty"
+            >
+              {{
+                pointsScope === "page"
+                  ? "本页暂无关联知识点。"
+                  : "当前课程暂无知识点。"
+              }}
             </p>
             <ul v-else class="ep-list">
               <li
-                v-for="point in pagePoints"
+                v-for="point in displayedPoints"
                 :key="point.id"
-                class="ep-row-card"
+                class="ep-row-card reader-point-card"
               >
-                <div class="eyebrow">{{ point.chapter }}</div>
+                <div class="ep-card-head">
+                  <div class="eyebrow">{{ point.chapter || "未分类" }}</div>
+                  <span
+                    class="ep-badge"
+                    :data-state="point.included ? 'ready' : undefined"
+                    >{{ point.included ? "纳入复习" : "未纳入" }}</span
+                  >
+                </div>
                 <h3>{{ point.title }}</h3>
                 <p v-if="point.description">{{ point.description }}</p>
-                <span class="ep-badge">{{
-                  point.included ? "纳入复习" : "未纳入"
-                }}</span>
+                <div
+                  v-if="validSourcesOf(point).length"
+                  class="ep-actions reader-point-sources"
+                >
+                  <button
+                    v-for="source in validSourcesOf(point)"
+                    :key="source.chunkId"
+                    type="button"
+                    class="ep-btn-sm tone-teal"
+                    @click="openPointSource(point, source)"
+                  >
+                    {{
+                      source.materialId === materialId
+                        ? `定位到第 ${source.page} 页`
+                        : `${source.fileName} · P.${source.page}`
+                    }}
+                  </button>
+                </div>
+                <span v-else class="ep-badge">
+                  {{ point.sources.length ? "来源已失效" : "暂无可用资料来源" }}
+                </span>
               </li>
             </ul>
           </template>
           <template v-else>
+            <p v-if="notesLoading" role="status">正在读取笔记…</p>
+            <p v-if="notesReadError" class="ep-error" role="alert">
+              {{ notesReadError }}
+              <button type="button" @click="reloadRemoteNotes">重试笔记</button>
+            </p>
             <p v-if="noteError" class="ep-error" role="alert">
               {{ noteError }}
             </p>
@@ -965,7 +1228,12 @@ const pageOptions = computed(() =>
             </template>
             <template v-else>
               <p
-                v-if="!remoteNotes.length && !noteComposerOpen"
+                v-if="
+                  !remoteNotes.length &&
+                  !noteComposerOpen &&
+                  !notesLoading &&
+                  !notesReadError
+                "
                 class="ep-empty"
               >
                 暂无笔记。
@@ -975,14 +1243,15 @@ const pageOptions = computed(() =>
                   v-for="note in remoteNotes"
                   :key="note.id"
                   class="ep-row-card ep-fields"
+                  :class="{ 'is-active-note': activeNoteId === note.id }"
                 >
                   <div class="ep-card-head">
                     <button
                       type="button"
-                      class="note-page-btn"
-                      @click="openNote(note.page)"
+                      class="ep-btn-sm tone-teal"
+                      @click="openNote(note)"
                     >
-                      第 {{ note.page }} 页
+                      定位第 {{ note.page }} 页
                     </button>
                     <div class="ep-actions note-ops">
                       <template v-if="confirmDeleteNoteId === note.id">
@@ -1023,9 +1292,14 @@ const pageOptions = computed(() =>
                       </template>
                     </div>
                   </div>
-                  <blockquote v-if="note.quote" class="reader-note-quote">
+                  <button
+                    v-if="note.quote"
+                    type="button"
+                    class="reader-note-quote reader-note-quote-btn"
+                    @click="openNote(note)"
+                  >
                     {{ note.quote }}
-                  </blockquote>
+                  </button>
                   <form
                     v-if="editingNoteId === note.id"
                     class="ep-fields"
@@ -1069,7 +1343,7 @@ const pageOptions = computed(() =>
         </aside>
       </div>
     </template>
-    <article v-else class="ep-card">
+    <article v-else class="ep-card reader-empty-state">
       <h2>{{ selected ? "暂无可阅读资料" : "请先选择课程" }}</h2>
       <div class="ep-actions">
         <RouterLink
@@ -1083,6 +1357,15 @@ const pageOptions = computed(() =>
 </template>
 
 <style scoped>
+.reader-empty-state {
+  display: grid;
+  justify-items: start;
+  gap: 18px;
+}
+.reader-empty-state h2,
+.reader-empty-state .ep-actions {
+  margin: 0;
+}
 .reader-controls {
   display: flex;
   flex-wrap: wrap;
@@ -1216,6 +1499,17 @@ const pageOptions = computed(() =>
   border-block: 1px solid var(--line);
   padding: clamp(12px, 2.1vw, 26px);
 }
+.reader-pdf {
+  display: block;
+  width: 100%;
+  min-height: min(65vh, 720px);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.reader-shortcut {
+  margin-block: 6px;
+  font-size: 12px;
+}
 .reader-paper:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -1297,6 +1591,29 @@ const pageOptions = computed(() =>
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
+}
+.reader-note-quote-btn {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  text-align: left;
+  white-space: normal;
+  font-weight: 450;
+  border-radius: 6px;
+}
+.reader-points-scope {
+  margin-top: 10px;
+}
+.reader-point-card {
+  display: grid;
+  gap: 6px;
+}
+.reader-point-sources {
+  margin-top: 2px;
+}
+.is-active-note {
+  border-color: var(--teal-line);
+  background: color-mix(in srgb, var(--teal) 5%, var(--surface-alt));
 }
 .reader-quote-preview {
   display: grid;

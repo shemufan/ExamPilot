@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { mockEnabled } from "../../api";
-import { ApiError } from "../../api/errors";
 import AppSelect from "../../components/AppSelect.vue";
 import type { components } from "../../types/api.generated";
+import {
+  formatPlanImpactReasons,
+  formatUserError,
+} from "../../workspace/jobPresentation";
 import {
   getAvailability,
   saveAvailability,
@@ -170,12 +173,7 @@ async function load() {
     }));
     savedSnapshot.value = JSON.stringify(draftPayload.value);
   } catch (cause) {
-    error.value =
-      cause instanceof ApiError
-        ? `${cause.code} · ${cause.message}`
-        : cause instanceof Error
-          ? cause.message
-          : "无法读取可用学习时间。";
+    error.value = formatUserError(cause, "无法读取可用学习时间。");
   } finally {
     loading.value = false;
   }
@@ -230,16 +228,13 @@ async function submit() {
     savedSnapshot.value = JSON.stringify(draftPayload.value);
     notice.value = "可用时间已保存。";
     if (response.planImpact.reviewSuggested) {
-      impactReasons.value = response.planImpact.reasons;
+      impactReasons.value = formatPlanImpactReasons(
+        response.planImpact.reasons,
+      );
       affectedTaskCount.value = response.planImpact.affectedTaskKeys.length;
     }
   } catch (cause) {
-    error.value =
-      cause instanceof ApiError
-        ? `${cause.code} · ${cause.message}`
-        : cause instanceof Error
-          ? cause.message
-          : "保存可用时间失败。";
+    error.value = formatUserError(cause, "保存可用时间失败。");
   } finally {
     saving.value = false;
   }

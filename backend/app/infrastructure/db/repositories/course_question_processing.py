@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 
-from app.application.agents.knowledge.question import validate_answer
+from app.application.agents.knowledge.question import sanitize_highlights, validate_answer
 from app.application.errors import ContractError
 from app.application.ports.materials import MaterialQueryEmbedding
 from app.application.schemas.agent import QuestionInput, QuestionOutput
@@ -223,10 +223,14 @@ class PostgresCourseQuestionProcessing:
                     type="course_evidence",
                     text=part.text,
                     sources=[sources[chunk_id] for chunk_id in part.source_chunk_ids],
+                    highlights=sanitize_highlights(part.text, part.highlights),
                 )
                 if part.type == "course_evidence"
                 else GeneralExplanationAnswer(
-                    type="general_explanation", text=part.text, sources=[]
+                    type="general_explanation",
+                    text=part.text,
+                    sources=[],
+                    highlights=sanitize_highlights(part.text, part.highlights),
                 )
                 for part in output.answer_parts
             ]

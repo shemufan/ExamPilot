@@ -3,8 +3,9 @@ import { ArrowLeft, Lock } from "@element-plus/icons-vue";
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { mockEnabled } from "../../api";
-import { ApiError } from "../../api/errors";
 import { useCourses } from "../../workspace/courses";
+import { formatUserError } from "../../workspace/jobPresentation";
+import { accountReturnPath } from "../../workspace/routes";
 import { useSession } from "../../workspace/session";
 
 const route = useRoute();
@@ -34,6 +35,7 @@ const confirmNewPassword = ref("");
 const busy = ref(false);
 const error = ref("");
 const notice = ref("");
+const returnPath = computed(() => accountReturnPath(route.query.redirect));
 
 const isPasswordView = computed(
   () =>
@@ -56,10 +58,7 @@ function backToAccount() {
 }
 
 function formatError(cause: unknown, fallback: string) {
-  if (cause instanceof ApiError) {
-    return `${cause.code} · ${cause.message}`;
-  }
-  return cause instanceof Error ? cause.message : fallback;
+  return formatUserError(cause, fallback);
 }
 
 async function refreshSession() {
@@ -68,6 +67,7 @@ async function refreshSession() {
   try {
     const current = await loadSession();
     newNickname.value = current?.nickname ?? "";
+    if (current && returnPath.value) await router.replace(returnPath.value);
   } catch (cause) {
     error.value = formatError(cause, "暂时无法读取账号会话。");
   }
@@ -87,6 +87,10 @@ async function submitLogin() {
     });
     password.value = "";
     newNickname.value = res.user.nickname;
+    if (returnPath.value) {
+      await router.replace(returnPath.value);
+      return;
+    }
     void refreshCourses();
     notice.value = `已登录为 ${res.user.nickname}。`;
   } catch (cause) {
@@ -208,6 +212,13 @@ async function handleLogout() {
       当前为本地演示模式，已跳过登录校验。
     </p>
     <p v-if="loading" class="ep-banner" role="status">正在检查会话…</p>
+    <p v-if="returnPath && !user && !loading" class="ep-banner" role="status">
+      {{
+        route.query.expired === "1"
+          ? "会话已过期，请重新登录后继续。"
+          : "请先登录，随后会返回刚才的页面。"
+      }}
+    </p>
     <p v-if="error" class="ep-error" role="alert">
       {{ error }}
       <button v-if="!mockEnabled" type="button" @click="refreshSession">

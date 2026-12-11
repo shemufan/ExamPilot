@@ -71,7 +71,8 @@ async def require_plan_consent(
         row is None
         or row.user_id != user_id
         or row.purpose != "plan_generation"
-        or set(row.course_ids) != set(course_ids)
+        or not course_ids
+        or not set(row.course_ids).issuperset(course_ids)
         or set(row.data_categories) != _DATA_CATEGORIES
     ):
         raise ContractError(

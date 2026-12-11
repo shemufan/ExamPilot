@@ -23,10 +23,16 @@ import { useRoute, useRouter } from "vue-router";
 import { apiClient, mockEnabled } from "../api";
 import brandLogo from "../assets/logo.png";
 import StudyModeSwitch from "../components/StudyModeSwitch.vue";
+import LinkedJobStatus from "../components/LinkedJobStatus.vue";
 import PreferencesView from "../features/preferences/PreferencesView.vue";
 import type { components } from "../types/api.generated";
 import { updateExamClock, useCourses } from "../workspace/courses";
 import { activeMode, usePreferences } from "../workspace/preferences";
+import {
+  describeJob,
+  jobDestinations,
+  jobStatusRoute,
+} from "../workspace/jobPresentation";
 import { workspaceRoutes } from "../workspace/routes";
 import { useSession } from "../workspace/session";
 
@@ -58,6 +64,14 @@ const { user, loadSession } = useSession();
 const { courses, refresh, select } = useCourses();
 const route = useRoute();
 const router = useRouter();
+watch(
+  [() => route.query.course, courses],
+  ([id, available]) => {
+    if (typeof id === "string" && available.some((course) => course.id === id))
+      select(id);
+  },
+  { immediate: true, flush: "sync" },
+);
 const search = ref("");
 const searchOpen = ref(false);
 const searchActiveIndex = ref(0);
@@ -65,6 +79,7 @@ const searchBox = ref<HTMLElement | null>(null);
 const searchInput = ref<HTMLInputElement | null>(null);
 const preferencesDialog = ref<HTMLDialogElement | null>(null);
 const preferencesOpen = ref(false);
+let preferencesTrigger: HTMLElement | null = null;
 const notifications = ref<HTMLDetailsElement | null>(null);
 const SIDEBAR_STORAGE_KEY = "ep-sidebar-hidden";
 const sidebarHidden = ref(false);
@@ -83,25 +98,27 @@ type Schema = components["schemas"];
 const jobs = ref<Schema["Job"][]>([]);
 const jobsLoading = ref(false);
 const jobsError = ref("");
-const jobLinks: Record<Schema["JobKind"], { label: string; path: string }> = {
-  material_processing: { label: "资料处理", path: "/materials" },
-  assessment_generation: { label: "测评生成", path: "/assessment" },
-  plan_generation: { label: "计划生成", path: "/plan" },
-  replan: { label: "计划调整", path: "/plan" },
-  course_question: { label: "资料问答", path: "/tutor" },
-};
-const jobStates: Record<Schema["JobStatus"], string> = {
-  pending: "等待处理",
-  running: "处理中",
-  succeeded: "已完成",
-  failed: "处理失败",
-  cancelled: "已取消",
-};
+function jobCourseNames(ids: string[]) {
+  return ids
+    .map((id) => courses.value.find((course) => course.id === id)?.name)
+    .filter(Boolean)
+    .join("、");
+}
 async function openPreferences() {
+  preferencesTrigger =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
   preferencesOpen.value = true;
   await nextTick();
   const dialog = preferencesDialog.value;
   if (dialog && !dialog.open) dialog.showModal();
+}
+
+function closePreferences() {
+  preferencesOpen.value = false;
+  preferencesTrigger?.focus();
+  preferencesTrigger = null;
 }
 async function loadJobs() {
   if (!user.value) {
@@ -214,6 +231,7 @@ watch(
     jobsError.value = "";
     if (notifications.value) notifications.value.open = false;
     if (userId && !mockEnabled) {
+      void refresh();
       void syncPreferences().catch(() => {
         /* 偏好弹窗或偏好页展示同步错误。 */
       });
@@ -306,6 +324,9 @@ onUnmounted(() => {
           >
             <Setting class="ep-icon" aria-hidden="true" />偏好设置
           </a>
+        </RouterLink>
+        <RouterLink v-if="!mockEnabled" to="/health">
+          <DataAnalysis class="ep-icon" aria-hidden="true" />服务状态
         </RouterLink>
       </nav>
       <RouterLink class="ep-account" to="/auth">
@@ -401,12 +422,6 @@ onUnmounted(() => {
           aria-label="本地演示服务状态"
           ><Files class="ep-icon" aria-hidden="true" />本地原型</RouterLink
         >
-        <RouterLink
-          v-else
-          to="/health"
-          class="ep-button ep-btn-sm tone-indigo ep-service-link"
-          >服务状态</RouterLink
-        >
         <span class="ep-sync-state"
           ><i></i
           >{{ mockEnabled ? "本地演示" : user ? "已登录" : "访客模式" }}</span
@@ -435,25 +450,37 @@ onUnmounted(() => {
               >
                 <RouterLink
                   class="ep-button ep-btn-sm tone-teal"
-                  :to="jobLinks[job.kind].path"
+                  :to="jobStatusRoute(job)"
                   @click="notifications && (notifications.open = false)"
-                  >{{ jobLinks[job.kind].label }}</RouterLink
+                  >{{ jobDestinations[job.kind].label }}</RouterLink
                 >
-                <span class="ep-badge" :data-state="job.status">{{
-                  jobStates[job.status]
-                }}</span>
+                <div class="ep-job-details">
+                  <span class="ep-badge" :data-state="job.status">{{
+                    describeJob(job)
+                  }}</span>
+                  <small class="ep-muted">
+                    {{ jobCourseNames(job.courseIds) || "课程范围" }} ·
+                    {{
+                      new Date(job.createdAt).toLocaleString("zh-CN", {
+                        timeZone: "Asia/Shanghai",
+                      })
+                    }}
+                  </small>
+                </div>
               </li>
             </ul>
           </section>
         </details>
       </header>
-      <main id="main-content" class="ep-content" tabindex="-1"><slot /></main>
+      <main id="main-content" class="ep-content" tabindex="-1">
+        <LinkedJobStatus /><slot />
+      </main>
     </div>
     <dialog
       ref="preferencesDialog"
       class="ep-dialog"
       aria-labelledby="dialog-preferences-title"
-      @close="preferencesOpen = false"
+      @close="closePreferences"
       @click.self="preferencesDialog?.close()"
     >
       <PreferencesView

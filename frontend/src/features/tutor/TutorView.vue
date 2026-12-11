@@ -7,12 +7,16 @@ import {
   User,
 } from "@element-plus/icons-vue";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
 import AppSelect from "../../components/AppSelect.vue";
+import TextHighlight from "../../components/TextHighlight.vue";
 import type { components } from "../../types/api.generated";
 import { useCourses } from "../../workspace/courses";
+import { formatUserError } from "../../workspace/jobPresentation";
 import { findActiveConsent } from "../consents/data";
+import ConsentAction from "../consents/ConsentAction.vue";
 import {
   cancelJob,
   getJob,
@@ -38,6 +42,7 @@ type Evidence = {
 type AnswerSection = {
   type: Schema["AnswerPart"]["type"];
   text: string;
+  highlights: string[];
   sources: Evidence[];
 };
 
@@ -81,6 +86,7 @@ const busy = ref(false);
 const error = ref("");
 const activeJob = ref<Schema["Job"] | null>(null);
 const activeQuestionId = ref("");
+const route = useRoute();
 const consentHint = ref(false);
 const qaConsentReady = ref<boolean | null>(null);
 let generation = 0;
@@ -101,10 +107,7 @@ function clearPollTimer() {
 }
 
 function formatError(cause: unknown, fallback: string) {
-  if (cause instanceof ApiError) {
-    return `${cause.code} · ${cause.message}`;
-  }
-  return cause instanceof Error ? cause.message : fallback;
+  return formatUserError(cause, fallback);
 }
 
 function mapSourceRefs(refs: Schema["SourceRef"][]): Evidence[] {
@@ -213,12 +216,19 @@ async function pollCourseQuestionJob(
       return;
     }
     if (job.status === "succeeded") {
-      const questionId = job.resourceId ?? fallbackQuestionId;
+      if (job.result.type !== "course_question") {
+        error.value = "找不到此课程问答的结果。";
+        busy.value = false;
+        return;
+      }
+      const questionId = job.result.questionId ?? fallbackQuestionId;
       const answer = await getCourseQuestion(questionId);
       if (token !== generation) return;
+      submitted.value = answer.question;
       const mappedParts: AnswerSection[] = answer.answerParts.map((part) => ({
         type: part.type,
         text: part.text,
+        highlights: part.highlights ?? [],
         sources: mapSourceRefs(part.sources),
       }));
       answerParts.value = mappedParts;
@@ -236,9 +246,8 @@ async function pollCourseQuestionJob(
       void keepLatestVisible();
       return;
     }
-    error.value = job.error
-      ? `${job.error.code} · ${job.error.message}`
-      : "课程问答处理失败，可稍后重试或切换为原文检索。";
+    error.value =
+      job.error?.message || "课程问答处理失败，可稍后重试或切换为原文检索。";
     busy.value = false;
     void keepLatestVisible();
   } catch (cause) {
@@ -246,6 +255,36 @@ async function pollCourseQuestionJob(
     error.value = formatError(cause, "无法查询问答任务进度。");
     busy.value = false;
     void keepLatestVisible();
+  }
+}
+
+watch(
+  [() => route.query.job, () => route.query.answer, () => selected.value?.id],
+  ([job, answer, course]) => {
+    if (
+      mockEnabled ||
+      typeof job !== "string" ||
+      answer !== "1" ||
+      !course ||
+      (route.query.course && route.query.course !== course)
+    )
+      return;
+    clearConversation();
+    submitted.value = "课程问答";
+    submittedMode.value = "qa";
+    tutorMode.value = "qa";
+    busy.value = true;
+    void pollCourseQuestionJob(job, "", generation);
+  },
+  { immediate: true, flush: "post" },
+);
+
+function consentGranted() {
+  qaConsentReady.value = true;
+  consentHint.value = false;
+  if (submittedMode.value === "qa" && error.value) {
+    query.value = submitted.value;
+    error.value = "";
   }
 }
 
@@ -418,6 +457,9 @@ async function ask(append = false) {
   } catch (cause) {
     if (token === generation) {
       error.value = formatError(cause, "资料暂不可读取，可以重试。");
+      consentHint.value =
+        error.value.includes("授权") ||
+        (cause instanceof ApiError && /CONSENT/.test(cause.code));
       busy.value = false;
       void keepLatestVisible();
     }
@@ -545,6 +587,11 @@ function switchToSourceSearch() {
                     v-for="(part, partIndex) in turn.answerParts"
                     :key="partIndex"
                     class="tutor-excerpt"
+                    :class="{
+                      'is-course-evidence': part.type === 'course_evidence',
+                      'is-general-explanation':
+                        part.type === 'general_explanation',
+                    }"
                   >
                     <span
                       class="ep-badge"
@@ -557,7 +604,12 @@ function switchToSourceSearch() {
                           : "通用补充说明"
                       }}</span
                     >
-                    <p>{{ part.text }}</p>
+                    <p>
+                      <TextHighlight
+                        :text="part.text"
+                        :phrases="part.highlights"
+                      />
+                    </p>
                     <div
                       v-if="part.sources.length"
                       class="ep-actions tutor-part-sources"
@@ -596,7 +648,9 @@ function switchToSourceSearch() {
                     :key="item.key"
                     class="tutor-excerpt"
                   >
-                    <p>{{ item.text }}</p>
+                    <p>
+                      <TextHighlight :text="item.text" :query="turn.question" />
+                    </p>
                     <RouterLink
                       v-if="item.valid"
                       class="ep-button ep-btn-sm tone-teal"
@@ -653,11 +707,13 @@ function switchToSourceSearch() {
                 <div v-if="error" class="ep-error" role="alert">
                   <span>{{ error }}</span>
                   <div class="ep-actions">
-                    <RouterLink
+                    <ConsentAction
                       v-if="consentHint"
-                      class="ep-button primary"
-                      to="/consents"
-                      >前往模型授权</RouterLink
+                      class="primary"
+                      purpose="course_question"
+                      :courses="selected ? [selected] : []"
+                      @granted="consentGranted"
+                      >模型授权</ConsentAction
                     >
                     <button
                       v-if="submittedMode === 'qa' && activeJob?.canRetry"
@@ -690,6 +746,11 @@ function switchToSourceSearch() {
                     v-for="(part, partIndex) in answerParts"
                     :key="partIndex"
                     class="tutor-excerpt"
+                    :class="{
+                      'is-course-evidence': part.type === 'course_evidence',
+                      'is-general-explanation':
+                        part.type === 'general_explanation',
+                    }"
                   >
                     <span
                       class="ep-badge"
@@ -702,7 +763,12 @@ function switchToSourceSearch() {
                           : "通用补充说明"
                       }}</span
                     >
-                    <p>{{ part.text }}</p>
+                    <p>
+                      <TextHighlight
+                        :text="part.text"
+                        :phrases="part.highlights"
+                      />
+                    </p>
                     <div
                       v-if="part.sources.length"
                       class="ep-actions tutor-part-sources"
@@ -741,7 +807,9 @@ function switchToSourceSearch() {
                     :key="item.key"
                     class="tutor-excerpt"
                   >
-                    <p>{{ item.text }}</p>
+                    <p>
+                      <TextHighlight :text="item.text" :query="submitted" />
+                    </p>
                     <RouterLink
                       v-if="item.valid"
                       class="ep-button ep-btn-sm tone-teal"
@@ -781,8 +849,12 @@ function switchToSourceSearch() {
             role="status"
           >
             <span>当前课程尚未开通「课程资料问答」授权</span>
-            <RouterLink class="ep-button primary" to="/consents"
-              >前往授权</RouterLink
+            <ConsentAction
+              class="primary"
+              purpose="course_question"
+              :courses="selected ? [selected] : []"
+              @granted="consentGranted"
+              >授权课程问答</ConsentAction
             >
           </div>
           <div v-if="suggestions.length" class="ep-actions tutor-suggestions">
@@ -962,6 +1034,20 @@ function switchToSourceSearch() {
 }
 .tutor-excerpt .ep-badge {
   margin-bottom: 6px;
+}
+.tutor-excerpt.is-course-evidence {
+  padding: 10px 12px;
+  border: 1px solid var(--teal-line);
+  border-inline-start: 3px solid var(--teal);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--teal) 5%, var(--surface));
+}
+.tutor-excerpt.is-general-explanation {
+  padding: 10px 12px;
+  border: 1px dashed var(--line);
+  border-inline-start: 3px solid var(--indigo);
+  border-radius: 8px;
+  background: var(--surface-alt);
 }
 .tutor-excerpt + .tutor-excerpt {
   margin-top: 10px;

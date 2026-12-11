@@ -24,6 +24,7 @@ import { currentTasks, draft, taskStats, version } from "../features/plan/demo";
 import type { components } from "../types/api.generated";
 import { daysToExam, useCourses } from "../workspace/courses";
 import { activeMode } from "../workspace/preferences";
+import { recentReading } from "../workspace/readingPosition";
 import { useSession } from "../workspace/session";
 
 type Schema = components["schemas"];
@@ -31,6 +32,7 @@ const { courses, selected, select, refresh, loading, error } = useCourses();
 const { user } = useSession();
 const overview = ref<Schema["Overview"] | null>(null);
 const overviewLoading = ref(false);
+let overviewRequest = 0;
 const overviewError = ref("");
 const unauthenticated = ref(false);
 const reviewPoints = ref<
@@ -39,6 +41,8 @@ const reviewPoints = ref<
 const reviewLoading = ref(false);
 const reviewError = ref("");
 const courseMaterials = ref<Schema["Material"][]>([]);
+const materialsLoading = ref(false);
+const materialsError = ref(false);
 const coursePoints = ref<Schema["KnowledgePoint"][]>([]);
 const savingTask = ref("");
 const taskError = ref("");
@@ -51,6 +55,8 @@ watch(
       active = false;
     });
     courseMaterials.value = [];
+    materialsLoading.value = Boolean(id);
+    materialsError.value = false;
     coursePoints.value = [];
     reviewPoints.value = [];
     reviewError.value = "";
@@ -65,6 +71,8 @@ watch(
       if (!active) return;
       if (materials.status === "fulfilled")
         courseMaterials.value = materials.value;
+      else materialsError.value = true;
+      materialsLoading.value = false;
       if (points.status === "fulfilled") coursePoints.value = points.value;
       if (points.status === "rejected" || mastery.status === "rejected") {
         reviewError.value = "暂时无法取得当前课程的知识点测量记录。";
@@ -336,8 +344,14 @@ const activeReview = computed(() => {
       : [];
   });
 });
-const reading = computed(() =>
-  courseMaterials.value.find((item) => item.status === "ready"),
+const reading = computed(
+  () =>
+    courseMaterials.value.find(
+      (item) =>
+        item.status === "ready" &&
+        selected.value &&
+        item.id === recentReading(selected.value.id)?.material,
+    ) ?? courseMaterials.value.find((item) => item.status === "ready"),
 );
 const modeCopy = computed(
   () =>
@@ -386,10 +400,48 @@ const reviewLink = (point: { source?: Schema["SourceRef"] }) =>
       }
     : "/assessment";
 const modeLink = computed(() => {
-  if (!selected.value) return unauthenticated.value ? "/auth" : "/courses";
-  if (activeMode.value === "sprint")
-    return activeReview.value[0] ? reviewLink(activeReview.value[0]) : "/plan";
-  return { path: "/learning", query: { mode: activeMode.value } };
+  const course = selected.value;
+  if (!mockEnabled && !user.value) return { label: "登录后开始", to: "/auth" };
+  if (!course) return { label: "添加首门课程", to: "/courses?create=1" };
+  const material = reading.value;
+  const materialsPath = { path: "/materials", query: { course: course.id } };
+  if (!material) {
+    if (materialsLoading.value || materialsError.value)
+      return { label: "查看课程资料", to: materialsPath };
+    if (
+      courseMaterials.value.some((item) =>
+        ["pending", "processing"].includes(item.status),
+      )
+    )
+      return { label: "查看资料处理进度", to: materialsPath };
+    if (courseMaterials.value.length)
+      return { label: "检查资料状态", to: materialsPath };
+    return {
+      label: "上传课程资料",
+      to: { ...materialsPath, hash: "#upload-material" },
+    };
+  }
+  const decision = mockEnabled
+    ? (demoAttempts[course.id]?.decision ?? course.diagnosticDecision)
+    : course.diagnosticDecision;
+  if (!mockEnabled && decision === "undecided")
+    return {
+      label: "选择是否诊断",
+      to: { path: "/assessment", query: { course: course.id } },
+    };
+  if (activeMode.value === "sprint") {
+    return {
+      label: modeCopy.value.action,
+      to: activeReview.value[0] ? reviewLink(activeReview.value[0]) : "/plan",
+    };
+  }
+  return {
+    label: modeCopy.value.action,
+    to: {
+      path: "/learning",
+      query: { mode: activeMode.value, course: course.id },
+    },
+  };
 });
 const activeJobs = computed(() => overview.value?.jobs ?? []);
 const steps = computed(() => [
@@ -435,12 +487,15 @@ const steps = computed(() => [
 
 async function loadOverview() {
   if (mockEnabled || overviewLoading.value) return;
+  const request = ++overviewRequest;
   overviewLoading.value = true;
   overviewError.value = "";
   unauthenticated.value = false;
   try {
-    overview.value = await apiClient.get<Schema["Overview"]>("/overview");
+    const next = await apiClient.get<Schema["Overview"]>("/overview");
+    if (request === overviewRequest) overview.value = next;
   } catch (cause) {
+    if (request !== overviewRequest) return;
     if (cause instanceof ApiError && cause.status === 401) {
       unauthenticated.value = true;
       overview.value = null;
@@ -448,7 +503,7 @@ async function loadOverview() {
       overviewError.value =
         cause instanceof Error ? cause.message : "学习概览暂不可用。";
   } finally {
-    overviewLoading.value = false;
+    if (request === overviewRequest) overviewLoading.value = false;
   }
 }
 async function completeTask(key: string) {
@@ -492,19 +547,19 @@ function reloadAll() {
 }
 watch(
   () => user.value?.id,
-  (nextId, prevId) => {
+  (nextId) => {
     if (mockEnabled) return;
+    overviewRequest++;
+    overviewLoading.value = false;
+    overview.value = null;
     if (!nextId) {
-      overview.value = null;
       overviewError.value = "";
       taskError.value = "";
       taskNotice.value = "";
       unauthenticated.value = true;
       return;
     }
-    if ((prevId && prevId !== nextId) || unauthenticated.value) {
-      reloadAll();
-    }
+    reloadAll();
   },
 );
 onMounted(reloadAll);
@@ -526,17 +581,17 @@ onMounted(reloadAll);
         </p>
       </div>
       <div class="ep-actions">
-        <RouterLink class="ep-button primary home-primary" :to="modeLink"
+        <RouterLink class="ep-button primary home-primary" :to="modeLink.to"
           ><VideoPlay class="ep-icon" aria-hidden="true" />{{
-            selected
-              ? modeCopy.action
-              : unauthenticated
-                ? "登录后开始"
-                : "选择课程"
+            modeLink.label
           }}</RouterLink
         >
         <RouterLink
-          v-if="activeMode !== 'focus' && selected"
+          v-if="
+            activeMode !== 'focus' &&
+            reading &&
+            modeLink.label !== '选择是否诊断'
+          "
           class="ep-button tone-amber"
           to="/assessment"
           >{{
@@ -566,23 +621,24 @@ onMounted(reloadAll);
     </p>
     <p v-if="taskNotice" class="ep-banner" role="status">{{ taskNotice }}</p>
 
-    <article class="home-mode" :data-mode="activeMode">
+    <article v-if="selected" class="home-mode" :data-mode="activeMode">
       <span class="ep-metric-icon"
         ><component :is="modeCopy.icon" aria-hidden="true"
       /></span>
       <div>
         <div class="eyebrow">{{ modeCopy.label }}</div>
-        <h2>{{ modeCopy.title }}</h2>
+        <h2>{{ reading ? modeCopy.title : modeLink.label }}</h2>
         <p v-if="activeMode === 'sprint' && nextExam">
           距最近考试 {{ nextExam.days }} 天
         </p>
       </div>
       <div class="home-mode-links">
-        <RouterLink class="ep-button ep-btn-sm tone-teal" :to="modeLink"
-          >{{ selected ? modeCopy.action : "查看课程" }}
-          <ArrowRight class="ep-icon" aria-hidden="true" /></RouterLink
-        ><RouterLink
-          v-if="activeMode !== 'focus' && selected"
+        <RouterLink
+          v-if="
+            activeMode !== 'focus' &&
+            reading &&
+            modeLink.label !== '选择是否诊断'
+          "
           class="ep-button ep-btn-sm tone-amber"
           to="/assessment"
           >选择诊断</RouterLink

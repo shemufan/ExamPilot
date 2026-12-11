@@ -3,7 +3,11 @@ import { Aim, Close, Moon, Sunny, Timer } from "@element-plus/icons-vue";
 import { onMounted, ref, watch } from "vue";
 import { mockEnabled } from "../../api";
 import AppSelect from "../../components/AppSelect.vue";
-import { studyModes, usePreferences } from "../../workspace/preferences";
+import {
+  studyModes,
+  usePreferences,
+  type LocalPreferences,
+} from "../../workspace/preferences";
 import { useSession } from "../../workspace/session";
 
 const props = defineProps<{ embedded?: boolean }>();
@@ -19,9 +23,19 @@ const {
   savePreferencesRemote,
 } = usePreferences();
 const draft = ref({ ...preferences.value });
+let baseline = { ...preferences.value };
 const saved = ref(false);
+function changedFields() {
+  return Object.fromEntries(
+    (Object.keys(draft.value) as (keyof LocalPreferences)[])
+      .filter((key) => draft.value[key] !== baseline[key])
+      .map((key) => [key, draft.value[key]]),
+  ) as Partial<LocalPreferences>;
+}
 watch(preferences, (next) => {
-  draft.value = { ...next };
+  const edits = changedFields();
+  baseline = { ...next };
+  draft.value = { ...next, ...edits };
 });
 onMounted(() => {
   if (!mockEnabled && user.value) {
@@ -45,27 +59,7 @@ const appearanceOptions = [
   { value: "system", label: "跟随系统" },
 ] as const;
 async function save() {
-  const patch = { ...draft.value };
-  const payload =
-    patch.mode === preferences.value.mode &&
-    patch.autoSprint === preferences.value.autoSprint &&
-    patch.sprintDays === preferences.value.sprintDays
-      ? {
-          theme: patch.theme,
-          appearance: patch.appearance,
-          preferredTaskMinutes: patch.preferredTaskMinutes,
-          fontSize: patch.fontSize,
-        }
-      : patch.mode === preferences.value.mode
-        ? {
-            theme: patch.theme,
-            appearance: patch.appearance,
-            autoSprint: patch.autoSprint,
-            sprintDays: patch.sprintDays,
-            preferredTaskMinutes: patch.preferredTaskMinutes,
-            fontSize: patch.fontSize,
-          }
-        : patch;
+  const payload = changedFields();
 
   if (!mockEnabled && user.value) {
     try {
@@ -168,11 +162,11 @@ async function save() {
       </div>
       <div class="prefs-grid">
         <label
-          >主题颜色
+          >主题颜色（当前浏览器）
           <AppSelect
             v-model="draft.theme"
             :options="themeOptions"
-            aria-label="主题颜色"
+            aria-label="主题颜色（当前浏览器）"
             :teleported="!embedded"
           />
         </label>
@@ -200,7 +194,9 @@ async function save() {
             min="15"
             max="120"
             required
-        /></label>
+          />
+          <small class="ep-muted">此偏好会保存到账户，当前排程尚未使用。</small>
+        </label>
       </div>
       <div class="prefs-section">
         <span class="ep-metric-icon"><Timer aria-hidden="true" /></span>

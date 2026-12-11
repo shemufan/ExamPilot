@@ -2,11 +2,12 @@
 import { Aim, Lightning, Timer } from "@element-plus/icons-vue";
 import {
   activeMode,
+  retryPreferences,
   studyModes,
   usePreferences,
 } from "../workspace/preferences";
 defineProps<{ label: string }>();
-const { update } = usePreferences();
+const { update, saving, syncError, pendingSync } = usePreferences();
 const icons = { focus: Aim, fragment: Lightning, sprint: Timer };
 </script>
 <template>
@@ -22,5 +23,23 @@ const icons = { focus: Aim, fragment: Lightning, sprint: Timer };
         mode.label
       }}
     </button>
+    <span v-if="saving" class="ep-mode-feedback" role="status">同步中</span>
+    <button
+      v-else-if="pendingSync && syncError"
+      type="button"
+      class="ep-mode-feedback"
+      aria-label="偏好尚未同步，重试"
+      @click="retryPreferences"
+    >
+      重试同步
+    </button>
   </div>
 </template>
+
+<style scoped>
+.ep-mode-feedback {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+</style>

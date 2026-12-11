@@ -6,10 +6,16 @@ import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
 import AppSelect from "../../components/AppSelect.vue";
 import { useCourses } from "../../workspace/courses";
+import {
+  describeJob,
+  formatPlanImpactReasons,
+  formatUserError,
+} from "../../workspace/jobPresentation";
 import type { components } from "../../types/api.generated";
 import { setDiagnosticDecision } from "../assessment/api";
 import { chooseDemo, demoAttempts } from "../assessment/demo";
 import { getCourse, updateCourse } from "../courses/api";
+import ConsentAction from "../consents/ConsentAction.vue";
 import {
   cancelJob,
   confirmDeleteMaterial,
@@ -84,6 +90,7 @@ const files = ref<File[]>([]);
 const uploadKey = ref("");
 const uploading = ref(false);
 const uploadError = ref("");
+const uploadConsentRecovery = ref(false);
 const fileInput = ref<HTMLInputElement | null>(null);
 const dragging = ref(false);
 const knowledgeFormOpen = ref(false);
@@ -95,6 +102,12 @@ const opNotice = ref("");
 const planImpact = ref<Schema["PlanImpact"] | null>(null);
 const scopeEditMode = ref(false);
 const scopeDraftIds = ref<string[]>([]);
+const scopeBaseline = ref<Schema["KnowledgePoint"][]>([]);
+const scopeConflict = ref<{
+  revision: number;
+  points: Schema["KnowledgePoint"][];
+} | null>(null);
+const scopeRevision = ref(0);
 const kpSearch = ref("");
 const kpFilter = ref<"all" | "included" | "excluded">("all");
 const filteredPoints = computed(() => {
@@ -157,8 +170,7 @@ function clearSourceSearch() {
 watch(searchQuery, clearSourceSearch, { flush: "sync" });
 
 function formatError(cause: unknown, fallback: string) {
-  if (cause instanceof ApiError) return `${cause.code} · ${cause.message}`;
-  return cause instanceof Error ? cause.message : fallback;
+  return formatUserError(cause, fallback);
 }
 
 watch(
@@ -201,6 +213,7 @@ async function upload() {
   uploadError.value = "";
   jobNotice.value = "";
   failedJob.value = null;
+  uploadConsentRecovery.value = false;
   try {
     const receipt = await uploadDocuments(id, files.value, uploadKey.value);
     if (id !== selected.value?.id) return;
@@ -215,11 +228,21 @@ async function upload() {
     );
     reload.value++;
   } catch (cause) {
-    if (id === selected.value?.id)
+    if (id === selected.value?.id) {
       uploadError.value = formatError(cause, "上传失败。");
+      uploadConsentRecovery.value =
+        (cause instanceof ApiError && /CONSENT/.test(cause.code)) ||
+        uploadError.value.includes("授权");
+    }
   } finally {
     uploading.value = false;
   }
+}
+
+function materialConsentGranted() {
+  uploadConsentRecovery.value = false;
+  uploadError.value = "";
+  opNotice.value = "授权已生效；请再次执行刚才的上传或重新处理操作。";
 }
 
 async function handleCancelJob(jobId: string) {
@@ -228,7 +251,7 @@ async function handleCancelJob(jobId: string) {
   uploadError.value = "";
   try {
     await cancelJob(jobId, crypto.randomUUID());
-    opNotice.value = `已请求取消任务 ${jobId}。`;
+    opNotice.value = "已请求取消当前解析任务。";
     reload.value++;
   } catch (cause) {
     uploadError.value = formatError(cause, "取消任务失败。");
@@ -248,10 +271,13 @@ async function handleRetryJob(jobId: string) {
     activeJobIds.value = Array.from(
       new Set([...activeJobIds.value, receipt.jobId]),
     );
-    opNotice.value = `已重新提交任务 ${receipt.jobId}。`;
+    opNotice.value = "已重新提交资料处理任务，正在后台解析…";
     reload.value++;
   } catch (cause) {
     uploadError.value = formatError(cause, "重试任务失败。");
+    uploadConsentRecovery.value =
+      (cause instanceof ApiError && /CONSENT/.test(cause.code)) ||
+      uploadError.value.includes("授权");
   } finally {
     opBusy.value = false;
   }
@@ -261,6 +287,9 @@ async function handleReprocess(material: Schema["Material"]) {
   if (opBusy.value || !selected.value) return;
   opBusy.value = true;
   uploadError.value = "";
+  failedJob.value = null;
+  jobNotice.value = "";
+  uploadConsentRecovery.value = false;
   try {
     const receipt = await reprocessMaterial(
       material.id,
@@ -269,12 +298,18 @@ async function handleReprocess(material: Schema["Material"]) {
       crypto.randomUUID(),
     );
     activeJobIds.value = Array.from(
-      new Set([...activeJobIds.value, receipt.jobId]),
+      new Set([
+        ...activeJobIds.value.filter((id) => id !== material.jobId),
+        receipt.jobId,
+      ]),
     );
     opNotice.value = `已触发重新处理「${material.fileName}」。`;
     reload.value++;
   } catch (cause) {
     uploadError.value = formatError(cause, "重新处理失败。");
+    uploadConsentRecovery.value =
+      (cause instanceof ApiError && /CONSENT/.test(cause.code)) ||
+      uploadError.value.includes("授权");
   } finally {
     opBusy.value = false;
   }
@@ -433,11 +468,46 @@ async function toggleIncluded(point: Schema["KnowledgePoint"]) {
 }
 
 function startScopeEdit() {
-  scopeDraftIds.value = points.value
+  const course = selected.value;
+  if (!course) return;
+  scopeBaseline.value = [...points.value];
+  scopeRevision.value = course.revision;
+  scopeConflict.value = null;
+  scopeDraftIds.value = scopeBaseline.value
     .filter((item) => item.included)
     .map((item) => item.id);
   scopeEditMode.value = true;
   uploadError.value = "";
+}
+
+function sameScope(
+  before: Schema["KnowledgePoint"][],
+  after: Schema["KnowledgePoint"][],
+) {
+  const included = new Map(before.map((point) => [point.id, point.included]));
+  return (
+    before.length === after.length &&
+    after.every((point) => included.get(point.id) === point.included)
+  );
+}
+
+function reviewScopeConflict() {
+  const latest = scopeConflict.value;
+  if (!latest) return;
+  const selectedIds = new Set(scopeDraftIds.value);
+  const intended = new Map(
+    scopeBaseline.value
+      .filter((point) => point.included !== selectedIds.has(point.id))
+      .map((point) => [point.id, selectedIds.has(point.id)]),
+  );
+  scopeDraftIds.value = latest.points
+    .filter((point) => intended.get(point.id) ?? point.included)
+    .map((point) => point.id);
+  points.value = latest.points;
+  scopeBaseline.value = [...latest.points];
+  scopeRevision.value = latest.revision;
+  scopeConflict.value = null;
+  opNotice.value = "已加载最新学习范围，并保留你本次的勾选改动。请核对后保存。";
 }
 
 function toggleScopeDraft(pointId: string) {
@@ -448,15 +518,25 @@ function toggleScopeDraft(pointId: string) {
 
 async function saveBulkScope() {
   const course = selected.value;
-  if (!course || mockEnabled || opBusy.value) return;
+  if (!course || mockEnabled || opBusy.value || scopeConflict.value) return;
   opBusy.value = true;
   uploadError.value = "";
   planImpact.value = null;
   try {
-    const latest = await getCourse(course.id);
+    const [latest, latestPoints] = await Promise.all([
+      getCourse(course.id),
+      listKnowledge(course.id),
+    ]);
     if (selected.value?.id !== course.id) return;
+    if (
+      latest.revision !== scopeRevision.value ||
+      !sameScope(scopeBaseline.value, latestPoints)
+    ) {
+      scopeConflict.value = { revision: latest.revision, points: latestPoints };
+      return;
+    }
     const res = await updateCourse(course.id, {
-      revision: latest.revision,
+      revision: scopeRevision.value,
       includedKnowledgePointIds: scopeDraftIds.value,
     });
     if (selected.value?.id !== course.id) return;
@@ -467,7 +547,10 @@ async function saveBulkScope() {
     reload.value++;
   } catch (cause) {
     if (selected.value?.id === course.id) {
-      uploadError.value = formatError(cause, "批量更新学习范围失败。");
+      uploadError.value =
+        cause instanceof ApiError && cause.code === "VERSION_CONFLICT"
+          ? "课程刚刚发生变更，勾选已保留。请再次点击保存以核对最新范围。"
+          : formatError(cause, "批量更新学习范围失败。");
     }
   } finally {
     opBusy.value = false;
@@ -503,16 +586,20 @@ async function runSourceSearch(offset = 0) {
 onMounted(loadCourses);
 watch(
   [() => selected.value?.id, reload],
-  async ([id], _, onCleanup) => {
+  async ([id], previous, onCleanup) => {
     let active = true;
     onCleanup(() => {
       active = false;
     });
     materials.value = [];
-    points.value = [];
+    const keepScope = id === previous?.[0] && scopeEditMode.value;
+    if (!keepScope) {
+      points.value = [];
+      scopeEditMode.value = false;
+      scopeDraftIds.value = [];
+      scopeConflict.value = null;
+    }
     error.value = "";
-    scopeEditMode.value = false;
-    scopeDraftIds.value = [];
     planImpact.value = null;
     if (!id) return;
     loading.value = true;
@@ -523,7 +610,17 @@ watch(
       ]);
       if (!active) return;
       materials.value = nextMaterials;
-      points.value = nextPoints;
+      if (
+        failedJob.value &&
+        !nextMaterials.some(
+          (item) =>
+            item.status === "failed" && item.jobId === failedJob.value?.jobId,
+        )
+      ) {
+        failedJob.value = null;
+        jobNotice.value = "";
+      }
+      if (!keepScope || !scopeEditMode.value) points.value = nextPoints;
       activeJobIds.value = Array.from(
         new Set(
           nextMaterials
@@ -561,15 +658,17 @@ watch(
         activeJobs.value = results.filter(
           (item) => item.status === "pending" || item.status === "running",
         );
-        const failed = results.find(
-          (item) => item.status === "failed" || item.status === "cancelled",
-        );
-        if (
-          failed &&
-          (failed.status === "failed" || failed.status === "cancelled")
-        ) {
+        const failed = results
+          .filter(
+            (item) => item.status === "failed" || item.status === "cancelled",
+          )
+          .at(-1);
+        if (failed) {
           failedJob.value = failed.status === "failed" ? failed : null;
-          jobNotice.value = `任务 ${failed.stage} 阶段${failed.status === "failed" ? "失败" : "已取消"}：${failed.error.message}`;
+          jobNotice.value = `${describeJob(failed)}：${failed.error.message}`;
+        } else if (results.some((item) => item.status === "succeeded")) {
+          failedJob.value = null;
+          jobNotice.value = "";
         }
         if (activeJobs.value.length < results.length) {
           reload.value++;
@@ -603,11 +702,12 @@ const statuses = {
         <h1 id="materials-title">课程资料与知识结构</h1>
       </div>
       <div class="ep-actions">
-        <RouterLink
+        <ConsentAction
           v-if="!mockEnabled"
-          class="ep-button tone-amber"
-          to="/consents"
-          >模型授权</RouterLink
+          class="tone-amber"
+          purpose="material_processing"
+          :courses="selected ? [selected] : []"
+          >模型授权</ConsentAction
         >
         <label v-if="courses.length" class="ep-course-select"
           >当前课程
@@ -643,7 +743,7 @@ const statuses = {
           项任务），建议重规划：</strong
         >
         <span v-if="planImpact.reasons.length">{{
-          planImpact.reasons.join("；")
+          formatPlanImpactReasons(planImpact.reasons).join("；")
         }}</span>
       </div>
       <RouterLink class="ep-button tone-teal" to="/plan"
@@ -651,9 +751,12 @@ const statuses = {
       >
     </div>
     <div v-for="item in activeJobs" :key="item.jobId" class="ep-actions">
-      <span role="status"
-        >任务状态 · {{ item.status }}（{{ item.stage }}）</span
-      >
+      <span role="status">
+        任务状态 · {{ describeJob(item) }}
+        <small v-if="item.status === 'running' && item.stage === 'parse_pages'">
+          · 正在读取文字或在本机识别扫描页
+        </small>
+      </span>
       <button
         type="button"
         :disabled="opBusy"
@@ -705,6 +808,7 @@ const statuses = {
       <div class="materials-column">
         <form
           v-if="!mockEnabled"
+          id="upload-material"
           class="ep-card ep-fields"
           @submit.prevent="upload"
         >
@@ -783,6 +887,20 @@ const statuses = {
           <p v-if="uploadError" class="ep-error" role="alert">
             {{ uploadError }}
           </p>
+          <div
+            v-if="uploadConsentRecovery && selected"
+            class="ep-banner consent-recovery-inline"
+          >
+            <span>补充授权后，请再次点击“上传资料”；当前已选文件会保留。</span>
+            <ConsentAction
+              class="tone-amber"
+              purpose="material_processing"
+              :courses="[selected]"
+              @granted="materialConsentGranted"
+            >
+              创建课程授权
+            </ConsentAction>
+          </div>
         </form>
 
         <article class="ep-card">
@@ -808,6 +926,15 @@ const statuses = {
                 <small v-if="item.pageCount" class="ep-muted"
                   >{{ item.pageCount }} 页</small
                 >
+                <p
+                  v-if="item.unparsedPages.length"
+                  class="materials-unparsed-warning"
+                  role="status"
+                >
+                  第
+                  {{ item.unparsedPages.join("、") }}
+                  页未识别到可用正文；其他已解析页面仍可阅读。
+                </p>
                 <div class="ep-actions">
                   <RouterLink
                     v-if="item.status === 'ready'"
@@ -934,7 +1061,18 @@ const statuses = {
               >（清空后暂无法生成新计划）</small
             >
           </span>
+          <p v-if="scopeConflict" role="alert">
+            学习范围已有更新。请载入最新范围，核对保留的勾选后再保存。
+          </p>
           <div class="ep-actions">
+            <button
+              v-if="scopeConflict"
+              class="primary"
+              type="button"
+              @click="reviewScopeConflict"
+            >
+              载入最新范围
+            </button>
             <button
               type="button"
               :disabled="opBusy"
@@ -952,7 +1090,7 @@ const statuses = {
             <button
               type="button"
               class="primary"
-              :disabled="opBusy"
+              :disabled="opBusy || !!scopeConflict"
               @click="saveBulkScope"
             >
               {{ opBusy ? "正在保存…" : "保存范围" }}

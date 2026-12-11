@@ -29,7 +29,7 @@ export const CONSENT_PURPOSE_LABELS: Record<Schema["ConsentPurpose"], string> =
     material_processing: "课程资料处理（解析与知识点抽取）",
     assessment_generation: "诊断/复测出题",
     plan_generation: "复习计划生成与重规划",
-    course_question: "课程资料问答（P1）",
+    course_question: "课程资料问答",
   };
 
 export const CONSENT_CATEGORY_LABELS: Record<Schema["DataCategory"], string> = {
@@ -44,26 +44,52 @@ export const CONSENT_CATEGORY_LABELS: Record<Schema["DataCategory"], string> = {
 };
 
 export async function listConsents(status?: Schema["ConsentStatus"]) {
-  const query = status ? `?status=${encodeURIComponent(status)}` : "";
-  return (await apiClient.get<Schema["ConsentList"]>(`/model-consents${query}`))
-    .items;
+  const params = new URLSearchParams({ limit: "100" });
+  if (status) params.set("status", status);
+  return (
+    await apiClient.get<Schema["ConsentList"]>(`/model-consents?${params}`)
+  ).items;
+}
+
+export async function listActiveConsentsByPurpose(
+  purpose: Schema["ConsentPurpose"],
+) {
+  const items = await listConsents("active");
+  const now = Date.now();
+  return items.filter(
+    (item) =>
+      item.status === "active" &&
+      item.purpose === purpose &&
+      Date.parse(item.expiresAt) > now,
+  );
+}
+
+export function consentCoversCourses(
+  item: Schema["ModelConsent"],
+  courseIds: string[],
+) {
+  if (!courseIds.length) return false;
+  if (item.purpose === "plan_generation") {
+    return courseIds.every((id) => item.courseIds.includes(id));
+  }
+  return (
+    item.courseIds.length === courseIds.length &&
+    courseIds.every((id) => item.courseIds.includes(id))
+  );
 }
 
 export async function findActiveConsent(
   purpose: Schema["ConsentPurpose"],
   courseIds: string[],
 ) {
-  const items = await listConsents("active");
-  const now = Date.now();
-  return (
-    items.find(
-      (item) =>
-        item.status === "active" &&
-        item.purpose === purpose &&
-        Date.parse(item.expiresAt) > now &&
-        courseIds.every((id) => item.courseIds.includes(id)),
-    ) ?? null
+  const items = await listActiveConsentsByPurpose(purpose);
+  const exact = items.find(
+    (item) =>
+      item.courseIds.length === courseIds.length &&
+      courseIds.every((id) => item.courseIds.includes(id)),
   );
+  if (exact) return exact;
+  return items.find((item) => consentCoversCourses(item, courseIds)) ?? null;
 }
 
 export async function createConsent(
