@@ -31,6 +31,7 @@ import { findEvidenceMatch } from "./search";
 type Schema = components["schemas"];
 
 type Evidence = {
+  score?: number;
   key: string;
   text: string;
   materialId: string;
@@ -64,6 +65,17 @@ const {
 } = useCourses();
 const tutorMode = ref<"search" | "qa">("search");
 const query = ref("");
+const promptExample = computed(() => {
+  const course = selected.value?.name ?? "";
+  const ask = tutorMode.value === "qa";
+  if (course.includes("操作系统"))
+    return ask ? "例如，进程同步和互斥有什么区别？" : "例如，进程同步、信号量";
+  if (course.includes("网络"))
+    return ask ? "例如，滑动窗口如何控制流量？" : "例如，滑动窗口、拥塞控制";
+  return ask
+    ? "例如，第一章的核心概念之间有什么联系？"
+    : "输入讲义中的术语、章节名或原句";
+});
 const messages = ref<HTMLElement | null>(null);
 const history = ref<HistoryTurn[]>([]);
 const suggestions = computed(() => {
@@ -83,6 +95,13 @@ const answerParts = ref<AnswerSection[]>([]);
 const limitations = ref<string[]>([]);
 const total = ref(0);
 const busy = ref(false);
+const starting = computed(
+  () =>
+    !!selected.value &&
+    !history.value.length &&
+    !submitted.value &&
+    !busy.value,
+);
 const error = ref("");
 const activeJob = ref<Schema["Job"] | null>(null);
 const activeQuestionId = ref("");
@@ -376,8 +395,7 @@ async function ask(append = false) {
       if (token !== generation) return;
       if (!consent) {
         consentHint.value = true;
-        error.value =
-          "当前课程尚未开通“课程资料问答（P1）”外部模型授权，请先前往模型授权页开通。";
+        error.value = "请先授权当前课程使用资料问答。";
         busy.value = false;
         void keepLatestVisible();
         return;
@@ -416,6 +434,7 @@ async function ask(append = false) {
           .map((item) => ({
             key: item.chunkId,
             text: item.text,
+            score: item.score,
             materialId: item.source.materialId,
             fileName: item.source.fileName,
             page: item.source.page,
@@ -498,7 +517,10 @@ function switchToSourceSearch() {
       {{ courseError }} <button type="button" @click="refresh">重试</button>
     </p>
     <p v-if="loading" class="ep-banner" role="status">正在加载课程…</p>
-    <div class="tutor-layout">
+    <div
+      class="tutor-layout"
+      :class="{ 'tutor-start': starting, 'without-sources': !evidence.length }"
+    >
       <article class="ep-card tutor-panel">
         <header class="ep-card-head tutor-header">
           <div class="ep-row">
@@ -506,18 +528,14 @@ function switchToSourceSearch() {
               ><ChatDotRound aria-hidden="true"
             /></span>
             <div>
-              <h2>ExamPilot 学习助手</h2>
-              <small
-                ><i class="tutor-live-dot" aria-hidden="true"></i
-                >{{ selected?.name ?? "未选课程" }} ·
-                {{
-                  mockEnabled
-                    ? "示例资料检索"
-                    : tutorMode === "qa"
-                      ? "课程问答"
-                      : "课程原文检索"
-                }}</small
-              >
+              <h2>{{ selected?.name ?? "请选择课程" }}</h2>
+              <small>{{
+                mockEnabled
+                  ? "示例资料检索"
+                  : tutorMode === "qa"
+                    ? "课程问答"
+                    : "课程原文检索"
+              }}</small>
             </div>
           </div>
           <div class="ep-actions">
@@ -561,6 +579,18 @@ function switchToSourceSearch() {
           aria-label="资料检索记录"
           tabindex="0"
         >
+          <div v-if="starting" class="tutor-welcome">
+            <h2>
+              {{ tutorMode === "qa" ? "想弄懂哪个问题？" : "在讲义中查找原文" }}
+            </h2>
+            <p>
+              {{
+                tutorMode === "qa"
+                  ? "围绕当前课程提问，结合回答中的引用回到原文核对。"
+                  : "输入关键词或一句话，查看相关段落和所在页码。"
+              }}
+            </p>
+          </div>
           <div v-if="!selected && !loading" class="tutor-message">
             <span class="ep-metric-icon"
               ><ChatDotRound aria-hidden="true"
@@ -651,6 +681,10 @@ function switchToSourceSearch() {
                     <p>
                       <TextHighlight :text="item.text" :query="turn.question" />
                     </p>
+                    <small v-if="item.score !== undefined" class="ep-muted"
+                      >相关度 {{ item.score.toFixed(3) }}</small
+                    >
+
                     <RouterLink
                       v-if="item.valid"
                       class="ep-button ep-btn-sm tone-teal"
@@ -810,6 +844,10 @@ function switchToSourceSearch() {
                     <p>
                       <TextHighlight :text="item.text" :query="submitted" />
                     </p>
+                    <small v-if="item.score !== undefined" class="ep-muted"
+                      >相关度 {{ item.score.toFixed(3) }}</small
+                    >
+
                     <RouterLink
                       v-if="item.valid"
                       class="ep-button ep-btn-sm tone-teal"
@@ -878,11 +916,7 @@ function switchToSourceSearch() {
               aria-label="问题或检索词"
               maxlength="1000"
               :disabled="!selected"
-              :placeholder="
-                !mockEnabled && tutorMode === 'qa'
-                  ? '输入课程问题…'
-                  : '输入问题或检索词'
-              "
+              :placeholder="promptExample"
             />
             <button
               type="submit"
@@ -896,11 +930,16 @@ function switchToSourceSearch() {
           </form>
         </div>
       </article>
-      <div class="tutor-sidebar">
+      <div v-if="evidence.length" class="tutor-sidebar">
         <aside class="ep-card">
-          <h2>当前引用</h2>
-          <p v-if="!evidence.length" class="ep-empty">暂无引用来源。</p>
-          <ul v-else class="ep-list tutor-sources">
+          <h2>{{ submittedMode === "search" ? "检索来源" : "当前引用" }}</h2>
+          <p
+            v-if="evidence.some((item) => item.score !== undefined)"
+            class="ep-muted"
+          >
+            相关度越高，原文与检索词越匹配。
+          </p>
+          <ul class="ep-list tutor-sources">
             <li v-for="item in evidence" :key="item.key" class="tutor-source">
               <span class="tutor-pdf-badge" aria-hidden="true">PDF</span>
               <RouterLink
@@ -982,13 +1021,40 @@ function switchToSourceSearch() {
   align-items: center;
   gap: 5px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
-.tutor-live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #2ca583;
+.tutor-layout.without-sources {
+  grid-template-columns: minmax(0, 1fr);
+}
+.tutor-start .tutor-panel {
+  min-height: clamp(360px, 53vh, 530px);
+}
+.tutor-start .tutor-messages {
+  min-height: 0;
+  background: var(--surface);
+  display: grid;
+  align-items: end;
+  justify-content: center;
+  padding: 32px 18px 12px;
+  text-align: center;
+}
+.tutor-welcome h2 {
+  font-size: 22px;
+}
+.tutor-welcome p {
+  color: var(--muted);
+  line-height: 1.7;
+  margin: 10px 0;
+}
+.tutor-start .tutor-compose {
+  width: min(100%, 720px);
+  margin: 0 auto auto;
+  padding-bottom: clamp(56px, 12vh, 136px);
+}
+.tutor-start .tutor-form {
+  padding: 10px;
+  border-color: var(--line);
+  box-shadow: var(--shadow);
 }
 .tutor-messages {
   flex: 1;
@@ -1150,7 +1216,7 @@ function switchToSourceSearch() {
   min-height: 28px;
   padding: 4px 11px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .tutor-form {

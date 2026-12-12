@@ -169,7 +169,6 @@ watch(matches, () => {
 });
 
 function navigate(target: { path: string; courseId?: string }) {
-  if (target.courseId) select(target.courseId);
   searchOpen.value = false;
   search.value = "";
   searchActiveIndex.value = 0;
@@ -178,8 +177,14 @@ function navigate(target: { path: string; courseId?: string }) {
     return;
   }
   void router
-    .push(target.path)
-    .then(() => document.getElementById("main-content")?.focus());
+    .push(
+      target.courseId
+        ? { path: target.path, query: { course: target.courseId } }
+        : target.path,
+    )
+    .then((failure) => {
+      if (!failure) document.getElementById("main-content")?.focus();
+    });
 }
 function moveSearchSelection(step: number) {
   if (!matches.value.length) return;

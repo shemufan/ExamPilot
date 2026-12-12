@@ -187,6 +187,12 @@ async function save() {
             max="24"
             required
         /></label>
+      </div>
+      <div class="prefs-section">
+        <span class="ep-metric-icon"><Timer aria-hidden="true" /></span>
+        <h3>排程设置</h3>
+      </div>
+      <div class="prefs-grid">
         <label
           >单次任务偏好（15–120 分钟）<input
             v-model.number="draft.preferredTaskMinutes"
@@ -195,19 +201,17 @@ async function save() {
             max="120"
             required
           />
-          <small class="ep-muted">此偏好会保存到账户，当前排程尚未使用。</small>
+          <small class="ep-muted"
+            >仅保存时长偏好，暂不影响计划中的任务时长。</small
+          >
         </label>
+        <RouterLink
+          to="/availability"
+          class="ep-button tone-teal prefs-link"
+          @click="embedded && emit('close')"
+          >配置学习可用时间</RouterLink
+        >
       </div>
-      <div class="prefs-section">
-        <span class="ep-metric-icon"><Timer aria-hidden="true" /></span>
-        <h3>排程设置</h3>
-      </div>
-      <RouterLink
-        to="/availability"
-        class="ep-button tone-teal prefs-link"
-        @click="embedded && emit('close')"
-        >配置学习可用时间</RouterLink
-      >
       <div class="prefs-actions">
         <span v-if="saved" role="status">已保存</span>
         <button v-if="embedded" type="button" @click="emit('close')">
@@ -263,7 +267,7 @@ async function save() {
 }
 .prefs-section small {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .prefs-section .ep-metric-icon {
   width: 28px;
@@ -277,6 +281,7 @@ async function save() {
 }
 .prefs-link {
   justify-self: start;
+  align-self: center;
 }
 .prefs-actions {
   display: flex;

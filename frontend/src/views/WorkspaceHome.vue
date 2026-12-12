@@ -15,7 +15,7 @@ import {
 import { computed, onMounted, ref, watch } from "vue";
 import { apiClient, mockEnabled } from "../api";
 import { ApiError } from "../api/errors";
-import StudyModeSwitch from "../components/StudyModeSwitch.vue";
+import { findDraft } from "../features/assessment/answerDrafts";
 import { listMastery } from "../features/assessment/api";
 import { demoAttempts, questionsByCourse } from "../features/assessment/demo";
 import { listKnowledge, listMaterials } from "../features/materials/data";
@@ -353,6 +353,33 @@ const reading = computed(
         item.id === recentReading(selected.value.id)?.material,
     ) ?? courseMaterials.value.find((item) => item.status === "ready"),
 );
+const lastPage = computed(() => {
+  const recent = selected.value && recentReading(selected.value.id);
+  return recent &&
+    recent.material === reading.value?.id &&
+    recent.page <= reading.value.pageCount
+    ? recent.page
+    : null;
+});
+const pendingQuiz = computed(
+  () => !mockEnabled && findDraft(selected.value?.id),
+);
+const nextTask = computed(() =>
+  todayTasks.value.find((t) => !t.assessment && t.canComplete),
+);
+const taskLink = (key: string) => ({ path: "/plan", query: { task: key } });
+const assessmentLink = computed(() =>
+  pendingQuiz.value
+    ? {
+        path: "/assessment",
+        query: {
+          course: pendingQuiz.value.course,
+          assessment: pendingQuiz.value.assessment,
+        },
+      }
+    : "/assessment",
+);
+
 const modeCopy = computed(
   () =>
     ({
@@ -360,28 +387,32 @@ const modeCopy = computed(
         icon: Reading,
         label: "专注学习 · 连续阅读",
         title: reading.value
-          ? `继续阅读：${reading.value.fileName}`
+          ? reading.value.fileName.replace(/\.pdf$/i, "") +
+            (lastPage.value ? " · 第 " + lastPage.value + " 页" : "")
           : "从课程正文开始",
-        note: "对照资料、关联知识点和标注，集中复习一个主题。",
-        action: "继续在线学习",
+        action: lastPage.value ? "继续上次阅读" : "开始阅读",
       },
       fragment: {
         icon: Lightning,
         label: "碎片学习 · 短时回顾",
         title: "快速回顾重点笔记",
-        note: mockEnabled
-          ? "先看标注，再按需完成两题快速测验。"
-          : "先看标注，也可以按需参加测评。",
         action: "查看重点笔记",
       },
       sprint: {
         icon: Timer,
         label: "冲刺学习 · 考前重点",
         title: activeReview.value[0]
-          ? `优先复习：${activeReview.value[0].title}`
-          : "优先处理高优先级任务",
-        note: "先回顾测量较低的知识点。最终诊断按需参加。",
-        action: activeReview.value.length ? "复习薄弱点" : "查看复习计划",
+          ? "复习薄弱点 · " + activeReview.value[0].title
+          : nextTask.value
+            ? nextTask.value.title + " · " + nextTask.value.minutes + " 分钟"
+            : "查看接下来的复习安排",
+        action: activeReview.value[0]
+          ? activeReview.value[0].source
+            ? "打开来源页"
+            : "查看测评"
+          : nextTask.value
+            ? "查看任务"
+            : "查看复习计划",
       },
     })[activeMode.value],
 );
@@ -432,7 +463,11 @@ const modeLink = computed(() => {
   if (activeMode.value === "sprint") {
     return {
       label: modeCopy.value.action,
-      to: activeReview.value[0] ? reviewLink(activeReview.value[0]) : "/plan",
+      to: activeReview.value[0]
+        ? reviewLink(activeReview.value[0])
+        : nextTask.value
+          ? taskLink(nextTask.value.key)
+          : "/plan",
     };
   }
   return {
@@ -581,22 +616,11 @@ onMounted(reloadAll);
         </p>
       </div>
       <div class="ep-actions">
-        <RouterLink class="ep-button primary home-primary" :to="modeLink.to"
-          ><VideoPlay class="ep-icon" aria-hidden="true" />{{
-            modeLink.label
-          }}</RouterLink
-        >
         <RouterLink
-          v-if="
-            activeMode !== 'focus' &&
-            reading &&
-            modeLink.label !== '选择是否诊断'
-          "
-          class="ep-button tone-amber"
-          to="/assessment"
-          >{{
-            activeMode === "fragment" && mockEnabled ? "快速测验" : "按需诊断"
-          }}</RouterLink
+          v-if="!selected"
+          class="ep-button primary home-primary"
+          :to="modeLink.to"
+          >{{ modeLink.label }}</RouterLink
         >
       </div>
     </header>
@@ -627,25 +651,41 @@ onMounted(reloadAll);
       /></span>
       <div>
         <div class="eyebrow">{{ modeCopy.label }}</div>
-        <h2>{{ reading ? modeCopy.title : modeLink.label }}</h2>
+        <h2>
+          {{
+            reading && modeLink.label !== "选择是否诊断"
+              ? modeCopy.title
+              : selected.name
+          }}
+        </h2>
         <p v-if="activeMode === 'sprint' && nextExam">
-          距最近考试 {{ nextExam.days }} 天
+          距{{ nextExam.name }}考试 {{ nextExam.days }} 天
         </p>
       </div>
       <div class="home-mode-links">
+        <RouterLink class="ep-button primary home-primary" :to="modeLink.to"
+          ><VideoPlay class="ep-icon" aria-hidden="true" />{{
+            modeLink.label
+          }}</RouterLink
+        >
         <RouterLink
           v-if="
-            activeMode !== 'focus' &&
-            reading &&
-            modeLink.label !== '选择是否诊断'
+            pendingQuiz ||
+            (activeMode !== 'focus' &&
+              reading &&
+              modeLink.label !== '选择是否诊断' &&
+              modeLink.to !== '/assessment')
           "
-          class="ep-button ep-btn-sm tone-amber"
-          to="/assessment"
-          >选择诊断</RouterLink
+          class="ep-button"
+          :to="assessmentLink"
+          >{{
+            pendingQuiz
+              ? "继续未完成测验"
+              : activeMode === "fragment"
+                ? "快速测验"
+                : "按需诊断"
+          }}</RouterLink
         >
-      </div>
-      <div class="home-mode-switch">
-        <span>当前学习场景</span><StudyModeSwitch label="当前学习场景" />
       </div>
     </article>
 
@@ -673,7 +713,7 @@ onMounted(reloadAll);
       <article class="ep-card home-panel">
         <header class="ep-card-head">
           <h2>今日复习计划</h2>
-          <RouterLink class="ep-button ep-btn-sm tone-teal" to="/plan"
+          <RouterLink class="ep-button ep-btn-sm" to="/plan"
             >查看日历 <ArrowRight class="ep-icon" aria-hidden="true"
           /></RouterLink>
         </header>
@@ -740,7 +780,7 @@ onMounted(reloadAll);
             >
             <RouterLink
               class="ep-button ep-btn-sm"
-              :to="task.assessment ? '/assessment' : '/plan'"
+              :to="task.assessment ? '/assessment' : taskLink(task.key)"
               :aria-label="'查看 ' + task.title"
               @click="task.assessment && select(task.courseId)"
               ><ArrowRight class="ep-icon" aria-hidden="true"
@@ -748,9 +788,17 @@ onMounted(reloadAll);
           </li>
         </ul>
       </article>
-      <article class="ep-card home-panel">
-        <header class="ep-card-head">
-          <h2>学习流程</h2>
+      <details
+        class="ep-card home-panel home-workflow"
+        :open="
+          !planVersion ||
+          !!activeJobs.length ||
+          !!materialsError ||
+          !!previewDraft
+        "
+      >
+        <summary class="ep-card-head">
+          <strong>学习流程</strong>
           <span
             class="ep-badge home-live-badge"
             :data-state="planVersion || previewDraft ? 'ready' : undefined"
@@ -763,7 +811,7 @@ onMounted(reloadAll);
                   : "备考准备"
             }}</span
           >
-        </header>
+        </summary>
         <ol class="ep-list home-pipeline">
           <li v-for="step in steps" :key="step.label">
             <RouterLink :to="step.path"
@@ -781,13 +829,13 @@ onMounted(reloadAll);
             >后台有 {{ activeJobs.length }} 项任务处理中</span
           >
         </p>
-      </article>
+      </details>
     </div>
     <div class="home-grid home-lower">
       <article class="ep-card home-panel">
         <header class="ep-card-head">
           <h2>课程进度</h2>
-          <RouterLink class="ep-button ep-btn-sm tone-indigo" to="/courses"
+          <RouterLink class="ep-button ep-btn-sm" to="/courses"
             >管理课程 <ArrowRight class="ep-icon" aria-hidden="true"
           /></RouterLink>
         </header>
@@ -873,7 +921,7 @@ onMounted(reloadAll);
 }
 .home-mode {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 16px;
   align-items: center;
   min-height: 96px;
@@ -888,12 +936,6 @@ onMounted(reloadAll);
   );
   box-shadow: var(--shadow);
 }
-.home-mode[data-mode="fragment"] {
-  border-inline-start-color: #b5792d;
-}
-.home-mode[data-mode="sprint"] {
-  border-inline-start-color: #b04f50;
-}
 .home-mode .ep-metric-icon {
   width: 44px;
   height: 44px;
@@ -903,7 +945,7 @@ onMounted(reloadAll);
   height: 23px;
 }
 .home-mode h2 {
-  font-size: 15px;
+  font-size: 17px;
   margin-top: 4px;
   overflow-wrap: anywhere;
 }
@@ -912,16 +954,32 @@ onMounted(reloadAll);
   color: var(--muted);
   font-size: 12px;
 }
-.home-mode-links,
-.home-mode-switch {
-  display: grid;
-  justify-items: end;
-  gap: 5px;
-  font-size: 11px;
+.home-mode-links {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
 }
-.home-mode-switch > span {
-  color: var(--muted);
+.home-workflow {
+  align-self: start;
 }
+.home-workflow summary {
+  cursor: pointer;
+  padding: 20px;
+  font-size: 16px;
+}
+.home-workflow summary::after {
+  content: "展开";
+  color: var(--accent);
+  font-size: 13px;
+}
+.home-workflow[open] summary::after {
+  content: "收起";
+}
+.home-workflow summary .ep-badge {
+  margin-right: auto;
+}
+
 .home-mode-links a,
 .home-panel header > a {
   display: inline-flex;
@@ -975,7 +1033,7 @@ onMounted(reloadAll);
   align-self: end;
   margin-inline-start: auto;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   text-align: end;
 }
@@ -1065,7 +1123,7 @@ onMounted(reloadAll);
 .home-task time,
 .home-course-list small {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .home-task time {
   display: flex;
@@ -1124,7 +1182,7 @@ onMounted(reloadAll);
 .home-pipeline small {
   display: block;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .workflow-note {
   display: flex;
@@ -1155,7 +1213,7 @@ onMounted(reloadAll);
   border-radius: 9px;
   display: grid;
   place-items: center;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 750;
   letter-spacing: 0.04em;
   color: var(--accent);
@@ -1190,13 +1248,6 @@ onMounted(reloadAll);
   text-decoration: none;
 }
 @media (max-width: 1180px) {
-  .home-mode {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-  }
-  .home-mode-switch {
-    grid-column: 2 / -1;
-    justify-items: start;
-  }
   .home-stat-note {
     display: none;
   }

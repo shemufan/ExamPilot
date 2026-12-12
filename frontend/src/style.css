@@ -297,7 +297,7 @@ pre {
 .ep-brand small,
 .ep-account small {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: #93a1b3;
   letter-spacing: 0.04em;
@@ -585,14 +585,15 @@ pre {
 .ep-shell :is(.ep-button, button).primary:not(:disabled):hover {
   background: color-mix(in srgb, var(--accent-fill) 86%, #0b1b2a);
 }
-.ep-shell :is(.ep-button, button).tone-teal {
-  background: var(--teal-soft);
-  color: var(--teal);
-  border-color: var(--teal-line);
+.ep-shell :is(.ep-button, button):is(.tone-teal, .tone-indigo) {
+  background: var(--surface);
+  color: var(--accent);
+  border-color: var(--line);
 }
-.ep-shell :is(.ep-button, button).tone-teal:not(:disabled):hover {
-  background: color-mix(in srgb, var(--teal) 14%, var(--surface));
-  border-color: var(--teal);
+.ep-shell
+  :is(.ep-button, button):is(.tone-teal, .tone-indigo):not(:disabled):hover {
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  border-color: var(--accent);
 }
 .ep-shell :is(.ep-button, button).tone-amber {
   background: var(--warning-soft);
@@ -602,15 +603,6 @@ pre {
 .ep-shell :is(.ep-button, button).tone-amber:not(:disabled):hover {
   background: color-mix(in srgb, var(--warning) 15%, var(--surface));
   border-color: var(--warning);
-}
-.ep-shell :is(.ep-button, button).tone-indigo {
-  background: var(--indigo-soft);
-  color: var(--indigo);
-  border-color: var(--indigo-line);
-}
-.ep-shell :is(.ep-button, button).tone-indigo:not(:disabled):hover {
-  background: color-mix(in srgb, var(--indigo) 14%, var(--surface));
-  border-color: var(--indigo);
 }
 .ep-shell :is(.ep-button, button).tone-danger {
   background: var(--surface);
@@ -624,7 +616,7 @@ pre {
 .ep-mode button {
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   border: 0;
   border-radius: 6px;
@@ -660,7 +652,7 @@ pre {
   border: 1px solid transparent;
   background: var(--surface-alt);
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.25;
   white-space: nowrap;
   font-weight: 700;
@@ -686,7 +678,7 @@ pre {
   color: var(--muted);
   background: var(--surface-alt);
   border-color: var(--line);
-  font-size: 11px;
+  font-size: 12px;
   text-decoration: none;
   padding: 5px 10px;
 }
@@ -702,7 +694,7 @@ pre {
   gap: 7px;
   white-space: nowrap;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .ep-sync-state i {
   width: 6px;
@@ -792,7 +784,7 @@ pre {
   gap: 14px;
 }
 .ep-fields label {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--muted);
 }
@@ -1155,7 +1147,7 @@ html[data-appearance="dark"]
 .ep-course-select {
   display: grid;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--muted);
   min-width: min(100%, 175px);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Aim, Check, Collection, UploadFilled } from "@element-plus/icons-vue";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
@@ -91,6 +91,11 @@ const uploadKey = ref("");
 const uploading = ref(false);
 const uploadError = ref("");
 const uploadConsentRecovery = ref(false);
+const rowRecovery = ref<{
+  id: string;
+  message: string;
+  needsConsent: boolean;
+} | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const dragging = ref(false);
 const knowledgeFormOpen = ref(false);
@@ -177,6 +182,8 @@ watch(
   () => selected.value?.id,
   () => {
     files.value = [];
+    rowRecovery.value = null;
+    uploadConsentRecovery.value = false;
     uploadKey.value = "";
     activeJobIds.value = [];
     activeJobs.value = [];
@@ -242,7 +249,7 @@ async function upload() {
 function materialConsentGranted() {
   uploadConsentRecovery.value = false;
   uploadError.value = "";
-  opNotice.value = "授权已生效；请再次执行刚才的上传或重新处理操作。";
+  opNotice.value = "授权已生效，请点击“上传资料”继续。";
 }
 
 async function handleCancelJob(jobId: string) {
@@ -263,9 +270,10 @@ async function handleCancelJob(jobId: string) {
 async function handleRetryJob(jobId: string) {
   if (opBusy.value) return;
   opBusy.value = true;
-  uploadError.value = "";
+  const courseId = selected.value?.id;
   try {
     const receipt = await retryJob(jobId, crypto.randomUUID());
+    if (courseId !== selected.value?.id) return;
     failedJob.value = null;
     jobNotice.value = "";
     activeJobIds.value = Array.from(
@@ -274,10 +282,28 @@ async function handleRetryJob(jobId: string) {
     opNotice.value = "已重新提交资料处理任务，正在后台解析…";
     reload.value++;
   } catch (cause) {
-    uploadError.value = formatError(cause, "重试任务失败。");
-    uploadConsentRecovery.value =
-      (cause instanceof ApiError && /CONSENT/.test(cause.code)) ||
-      uploadError.value.includes("授权");
+    if (courseId !== selected.value?.id) return;
+    const message = formatError(cause, "重试任务失败。");
+    const material = materials.value.find((item) => item.jobId === jobId);
+    if (
+      material &&
+      ((cause instanceof ApiError && /CONSENT/.test(cause.code)) ||
+        message.includes("授权"))
+    ) {
+      jobNotice.value = "";
+      failedJob.value = null;
+      rowRecovery.value = {
+        id: material.id,
+        message: "原任务的授权已失效。请为当前课程确认授权后重新处理这份资料。",
+        needsConsent: true,
+      };
+      await nextTick();
+      document
+        .getElementById("material-" + material.id)
+        ?.scrollIntoView({ block: "center" });
+    } else {
+      jobNotice.value = message;
+    }
   } finally {
     opBusy.value = false;
   }
@@ -286,10 +312,9 @@ async function handleRetryJob(jobId: string) {
 async function handleReprocess(material: Schema["Material"]) {
   if (opBusy.value || !selected.value) return;
   opBusy.value = true;
-  uploadError.value = "";
-  failedJob.value = null;
-  jobNotice.value = "";
-  uploadConsentRecovery.value = false;
+  const courseId = selected.value.id;
+  rowRecovery.value = null;
+
   try {
     const receipt = await reprocessMaterial(
       material.id,
@@ -297,6 +322,11 @@ async function handleReprocess(material: Schema["Material"]) {
       selected.value.id,
       crypto.randomUUID(),
     );
+    if (selected.value?.id !== courseId) return;
+    if (failedJob.value?.jobId === material.jobId) {
+      failedJob.value = null;
+      jobNotice.value = "";
+    }
     activeJobIds.value = Array.from(
       new Set([
         ...activeJobIds.value.filter((id) => id !== material.jobId),
@@ -306,10 +336,15 @@ async function handleReprocess(material: Schema["Material"]) {
     opNotice.value = `已触发重新处理「${material.fileName}」。`;
     reload.value++;
   } catch (cause) {
-    uploadError.value = formatError(cause, "重新处理失败。");
-    uploadConsentRecovery.value =
-      (cause instanceof ApiError && /CONSENT/.test(cause.code)) ||
-      uploadError.value.includes("授权");
+    if (selected.value?.id !== courseId) return;
+    const message = formatError(cause, "重新处理失败。");
+    rowRecovery.value = {
+      id: material.id,
+      message,
+      needsConsent:
+        (cause instanceof ApiError && /CONSENT/.test(cause.code)) ||
+        message.includes("授权"),
+    };
   } finally {
     opBusy.value = false;
   }
@@ -913,6 +948,7 @@ const statuses = {
             <li
               v-for="item in materials"
               :key="item.id"
+              :id="'material-' + item.id"
               class="materials-doc-row"
             >
               <span class="pdf-badge" aria-hidden="true">PDF</span>
@@ -935,6 +971,26 @@ const statuses = {
                   {{ item.unparsedPages.join("、") }}
                   页未识别到可用正文；其他已解析页面仍可阅读。
                 </p>
+                <div
+                  v-if="rowRecovery?.id === item.id && item.status === 'failed'"
+                  class="ep-banner"
+                  role="status"
+                >
+                  {{ rowRecovery.message }}
+                  <ConsentAction
+                    v-if="rowRecovery.needsConsent && selected"
+                    purpose="material_processing"
+                    :courses="[selected]"
+                    @granted="
+                      rowRecovery = {
+                        id: item.id,
+                        message: '授权已生效，请重新处理这份资料。',
+                        needsConsent: false,
+                      }
+                    "
+                    >为当前课程补授权</ConsentAction
+                  >
+                </div>
                 <div class="ep-actions">
                   <RouterLink
                     v-if="item.status === 'ready'"
@@ -957,7 +1013,11 @@ const statuses = {
                     :disabled="opBusy"
                     @click="handleReprocess(item)"
                   >
-                    重新处理
+                    {{
+                      rowRecovery?.id === item.id
+                        ? "重新处理这份资料"
+                        : "重新处理"
+                    }}
                   </button>
                   <button
                     v-if="!mockEnabled && item.status !== 'deleted'"

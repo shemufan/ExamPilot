@@ -68,6 +68,7 @@ const calendarRef = ref<InstanceType<typeof FullCalendar> | null>(null);
 const hideCompleted = ref(false);
 const planCourseIds = ref<string[]>([]);
 const planConsentReady = ref<boolean | null>(null);
+const consentCheckFailed = ref(false);
 const activePlanConsents = ref<Schema["ModelConsent"][]>([]);
 const consentRecovery = ref(false);
 const viewingHistory = ref<Schema["PlanVersion"] | null>(null);
@@ -177,11 +178,10 @@ function applyPlanConsentScope(ids: string[]) {
 }
 let consentCheckSeq = 0;
 async function checkPlanConsent(courseIds: string[]) {
-  if (mockEnabled || !courseIds.length) {
-    planConsentReady.value = null;
-    return;
-  }
   const seq = ++consentCheckSeq;
+  planConsentReady.value = null;
+  consentCheckFailed.value = false;
+  if (mockEnabled || !courseIds.length) return;
   try {
     const items = await listActiveConsentsByPurpose("plan_generation");
     if (seq !== consentCheckSeq) return;
@@ -189,7 +189,7 @@ async function checkPlanConsent(courseIds: string[]) {
     const matched = items.find((item) => consentCoversCourses(item, courseIds));
     planConsentReady.value = Boolean(matched);
   } catch {
-    if (seq === consentCheckSeq) planConsentReady.value = null;
+    if (seq === consentCheckSeq) consentCheckFailed.value = true;
   }
 }
 
@@ -216,22 +216,62 @@ const canPublish = computed(
       : !!remoteDraft.value?.canConfirm && !remoteDraft.value.stale),
 );
 const calendarRange = ref<{ start: number; end: number } | null>(null);
+const focusedKey = ref("");
+const weekLabel = computed(() => {
+  const range = calendarRange.value;
+  if (!range) return "—";
+  const format = new Intl.DateTimeFormat("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+  });
+  return format.format(range.start) + " – " + format.format(range.end - 1);
+});
+function taskReading(task: Schema["StudyTask"]) {
+  const source = task.sourceRefs?.find((ref) => ref.valid);
+  if (!source || task.executionState !== "valid") return;
+  return {
+    path: "/learning",
+    query: {
+      course: task.courseId,
+      material: source.materialId,
+      page: source.page,
+      chunk: source.chunkId,
+    },
+  };
+}
+
 watch(
-  visible,
-  async (tasks) => {
+  [
+    () => route.query.task,
+    () => {
+      if (mockEnabled)
+        return showDraft.value && draft.value ? draft.value : version.value;
+      if (showDraft.value && remoteDraft.value)
+        return "draft:" + remoteDraft.value.draftId;
+      return (viewingHistory.value ?? remote.value)?.id;
+    },
+  ],
+  async ([key]) => {
+    focusedKey.value = "";
+    const tasks = visible.value;
     const earliest = [...tasks]
       .filter((task) => Number.isFinite(Date.parse(task.start)))
       .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0];
-    if (!earliest) return;
     await nextTick();
-    calendarRef.value?.getApi().gotoDate(earliest.start);
+    const requested =
+      typeof key === "string" && !showDraft.value && !viewingHistory.value
+        ? key
+        : "";
+    const target = tasks.find((item) => item.key === requested);
+    calendarRef.value
+      ?.getApi()
+      .gotoDate(target?.start ?? earliest?.start ?? new Date());
+    if (target) await openCalendarTask(target.key);
+    else if (requested && remote.value)
+      notice.value = "当前计划中已找不到这项任务，请查看最新安排。";
   },
   { flush: "post", immediate: true },
 );
-function generate() {
-  if (mockEnabled) createDraft();
-  else void startRemoteDraft(remote.value ? "replan" : "initial");
-}
 async function openCalendarTask(key: string) {
   const task = visible.value.find((item) => item.key === key);
   if (!task) return;
@@ -246,6 +286,15 @@ async function openCalendarTask(key: string) {
     void router.push("/assessment");
     return;
   }
+  if (
+    !mockEnabled &&
+    !showDraft.value &&
+    !viewingHistory.value &&
+    !filteredRemoteTasks.value.some((t) => t.taskKey === key)
+  )
+    taskListFilter.value = "all";
+  if (task.done) hideCompleted.value = false;
+  focusedKey.value = key;
   expandedTasks.value = true;
   await nextTick();
   const row = document.getElementById("plan-task-" + key);
@@ -386,24 +435,42 @@ watch(pendingJobId, (jobId, _, onCleanup) => {
         timer = setTimeout(tick, 2000);
         return;
       }
-      pendingJobId.value = "";
       if (job.status === "succeeded" && job.result?.type === "plan_draft") {
-        remoteDraft.value = await getPlanDraft(job.result.draftId);
+        const generated = await getPlanDraft(job.result.draftId);
+        if (!active) return;
+        remoteDraft.value = generated;
+        viewingHistory.value = null;
         showDraft.value = true;
         notice.value = "新计划草案已生成，请核对差异与冲突后显式确认发布。";
       } else if (job.status === "failed" || job.status === "cancelled") {
+        notice.value = "";
         error.value = `计划生成${job.status === "failed" ? "失败" : "已取消"}：${job.error.message}`;
       }
+      pendingJobId.value = "";
     } catch (cause) {
-      if (active)
-        error.value = formatError(cause, "暂时无法查询计划任务状态。");
+      if (!active) return;
+      if (cause instanceof ApiError && !cause.retryable) {
+        pendingJobId.value = "";
+        notice.value = "";
+        error.value = formatError(cause, "无法查询计划任务或读取草案。");
+      } else {
+        pendingJobStatus.value = "进度暂不可用，正在重新连接…";
+        timer = setTimeout(tick, 5000);
+      }
     }
   }
   void tick();
 });
 
 async function startRemoteDraft(mode: "initial" | "replan" | "manual") {
-  if (mockEnabled || busy.value) return;
+  if (
+    mockEnabled ||
+    busy.value ||
+    loading.value ||
+    pendingJobId.value ||
+    (mode !== "manual" && !planConsentReady.value)
+  )
+    return;
   const courseIds = [...planCourseIds.value];
   if (!courseIds.length) {
     error.value = "请选择至少一门课程后再生成计划草案。";
@@ -680,11 +747,10 @@ function draftTaskTitle(taskKey: string) {
           type="button"
           class="tone-teal"
           :disabled="busy || loading"
-          @click="generate"
+          v-if="mockEnabled"
+          @click="createDraft"
         >
-          <Refresh class="ep-icon" aria-hidden="true" />{{
-            mockEnabled || remote ? "重新规划" : "生成计划草案"
-          }}</button
+          <Refresh class="ep-icon" aria-hidden="true" />重新规划</button
         ><button
           v-if="hasDraft && !showDraft"
           type="button"
@@ -695,9 +761,112 @@ function draftTaskTitle(taskKey: string) {
         </button>
       </div>
     </header>
+    <section
+      v-if="!mockEnabled"
+      class="ep-card plan-generation"
+      aria-label="生成计划草案"
+    >
+      <fieldset
+        class="plan-course-scope"
+        :disabled="busy || loading || !!pendingJobId"
+      >
+        <legend>本次计划课程范围</legend>
+        <label v-for="course in courses" :key="course.id">
+          <input v-model="planCourseIds" type="checkbox" :value="course.id" />
+          {{ course.name }}
+        </label>
+        <RouterLink v-if="!courses.length" to="/courses"
+          >前往课程与考试</RouterLink
+        >
+        <small v-else-if="!planCourseIds.length">请至少选择一门课程。</small>
+        <span v-else-if="consentCheckFailed" role="alert" class="ep-row">
+          授权状态读取失败。
+          <button
+            type="button"
+            class="ep-btn-sm"
+            @click="checkPlanConsent(planCourseIds)"
+          >
+            重试读取
+          </button>
+        </span>
+        <small v-else-if="planConsentReady === null" role="status"
+          >正在检查授权…</small
+        >
+        <div v-else class="ep-row">
+          <span
+            class="ep-badge"
+            :data-state="planConsentReady ? 'ready' : 'pending'"
+          >
+            {{ planConsentReady ? "已匹配计划授权" : "当前课程集合尚未授权" }}
+          </span>
+          <button
+            v-if="alternativePlanConsent"
+            type="button"
+            class="ep-btn-sm tone-teal"
+            @click="applyPlanConsentScope(alternativePlanConsent.courseIds)"
+          >
+            改用已授权课程（{{
+              formatPlanCourseNames(alternativePlanConsent.courseIds)
+            }}）
+          </button>
+          <ConsentAction
+            v-if="!planConsentReady"
+            class="ep-btn-sm tone-amber"
+            purpose="plan_generation"
+            :courses="selectedPlanCourses"
+            @granted="planConsentGranted"
+          >
+            创建匹配授权
+          </ConsentAction>
+        </div>
+      </fieldset>
+
+      <div class="plan-generate-actions ep-actions">
+        <a v-if="pendingJobId" href="#plan-job" class="ep-button"
+          >正在生成 · 查看进度</a
+        >
+        <button
+          v-else-if="!remote"
+          class="primary"
+          type="button"
+          :disabled="
+            busy ||
+            loading ||
+            !planCourseIds.length ||
+            planConsentReady !== true
+          "
+          @click="startRemoteDraft('initial')"
+        >
+          生成初次计划草案
+        </button>
+        <template v-else>
+          <button
+            class="primary"
+            type="button"
+            :disabled="
+              busy ||
+              loading ||
+              !planCourseIds.length ||
+              planConsentReady !== true
+            "
+            @click="startRemoteDraft('replan')"
+          >
+            生成重规划草案
+          </button>
+          <button
+            type="button"
+            class="tone-indigo"
+            :disabled="busy || loading || !planCourseIds.length"
+            @click="startRemoteDraft('manual')"
+          >
+            手动改期草案
+          </button>
+        </template>
+      </div>
+    </section>
     <p v-if="loading" role="status">正在查看当前计划…</p>
-    <p v-if="pendingJobStatus" role="status">
-      计划生成状态 · {{ pendingJobStatus }}
+    <p v-if="pendingJobId" id="plan-job" role="status">
+      计划生成状态 · {{ pendingJobStatus || "正在获取进度…" }}
     </p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="error" class="ep-error" role="alert">
@@ -769,10 +938,21 @@ function draftTaskTitle(taskKey: string) {
                 class="calendar-task-content"
                 type="button"
                 @click="openCalendarTask(event.event.id)"
+                :aria-label="
+                  event.event.title +
+                  ' · ' +
+                  event.timeText +
+                  ' · ' +
+                  event.event.extendedProps.minutes +
+                  ' 分钟'
+                "
+                :title="event.event.title"
               >
                 <span class="calendar-task-meta"
-                  >{{ event.timeText }} ·
-                  {{ event.event.extendedProps.minutes }} 分钟</span
+                  ><span>{{ event.timeText }}</span
+                  ><span
+                    >{{ event.event.extendedProps.minutes }} 分钟</span
+                  ></span
                 ><strong>{{ event.event.title }}</strong
                 ><span class="calendar-task-course"
                   >{{ event.event.extendedProps.course
@@ -837,6 +1017,7 @@ function draftTaskTitle(taskKey: string) {
               :id="'plan-task-' + task.taskKey"
               tabindex="-1"
               class="ep-actions ep-row-card"
+              :class="{ 'task-located': focusedKey === task.taskKey }"
             >
               <span>
                 {{ task.title }} · {{ task.required ? "必做" : "可选" }} ·
@@ -846,6 +1027,12 @@ function draftTaskTitle(taskKey: string) {
               <span v-if="task.executionState !== 'valid'" class="ep-badge">
                 {{ executionStateLabels[task.executionState] }}
               </span>
+              <RouterLink
+                v-if="taskReading(task)"
+                class="ep-button ep-btn-sm"
+                :to="taskReading(task)!"
+                >打开复习资料</RouterLink
+              >
               <template
                 v-if="
                   task.executionState === 'valid' && task.status !== 'completed'
@@ -878,6 +1065,7 @@ function draftTaskTitle(taskKey: string) {
               :id="'plan-task-' + item.key"
               tabindex="-1"
               class="ep-row-card"
+              :class="{ 'task-located': focusedKey === item.key }"
             >
               {{ item.title }} · {{ item.required ? "必做" : "可选" }}
               <label
@@ -899,7 +1087,7 @@ function draftTaskTitle(taskKey: string) {
         <article class="ep-card plan-week">
           <header class="ep-card-head">
             <h2 class="ep-row">
-              <Timer class="ep-icon" aria-hidden="true" />本周负荷
+              <Timer class="ep-icon" aria-hidden="true" />所选周进度
             </h2>
           </header>
           <div
@@ -907,21 +1095,23 @@ function draftTaskTitle(taskKey: string) {
             :style="{ '--completion': (weekSummary.percent ?? 0) + '%' }"
             role="img"
             :aria-label="
-              '本周计划 ' +
-              weekSummary.minutes +
-              ' 分钟，必做完成率 ' +
-              (weekSummary.percent ?? 0) +
-              '%'
+              weekSummary.required
+                ? '必做完成率 ' + weekSummary.percent + '%'
+                : '本周没有必做任务'
             "
           >
             <div>
-              <strong>{{ (weekSummary.minutes / 60).toFixed(1) }}h</strong
-              ><span>计划时长</span>
+              <strong>{{
+                weekSummary.percent === null ? "—" : weekSummary.percent + "%"
+              }}</strong
+              ><span>必做完成率</span>
             </div>
           </div>
           <dl>
             <dt>日期范围</dt>
-            <dd>当前日历周</dd>
+            <dd>{{ weekLabel }}</dd>
+            <dt>计划时长</dt>
+            <dd>{{ weekSummary.minutes }} 分钟</dd>
             <dt>排定任务</dt>
             <dd>{{ weekSummary.count }} 项</dd>
             <dt>必做任务完成</dt>
@@ -960,80 +1150,6 @@ function draftTaskTitle(taskKey: string) {
             >
               待确认草案
             </button>
-          </div>
-
-          <fieldset class="plan-course-scope" :disabled="busy">
-            <legend>本次计划课程范围</legend>
-            <label v-for="course in courses" :key="course.id">
-              <input
-                v-model="planCourseIds"
-                type="checkbox"
-                :value="course.id"
-              />
-              {{ course.name }}
-            </label>
-            <div
-              v-if="planCourseIds.length && planConsentReady !== null"
-              class="ep-row"
-            >
-              <span
-                class="ep-badge"
-                :data-state="planConsentReady ? 'ready' : 'pending'"
-              >
-                {{
-                  planConsentReady ? "已匹配计划授权" : "当前课程集合尚未授权"
-                }}
-              </span>
-              <button
-                v-if="alternativePlanConsent"
-                type="button"
-                class="ep-btn-sm tone-teal"
-                @click="applyPlanConsentScope(alternativePlanConsent.courseIds)"
-              >
-                改用已授权课程（{{
-                  formatPlanCourseNames(alternativePlanConsent.courseIds)
-                }}）
-              </button>
-              <ConsentAction
-                v-if="!planConsentReady"
-                class="ep-btn-sm tone-amber"
-                purpose="plan_generation"
-                :courses="selectedPlanCourses"
-                @granted="planConsentGranted"
-              >
-                创建匹配授权
-              </ConsentAction>
-            </div>
-          </fieldset>
-
-          <div class="plan-version-actions">
-            <button
-              v-if="!remote"
-              class="primary"
-              type="button"
-              :disabled="busy"
-              @click="startRemoteDraft('initial')"
-            >
-              生成初次计划草案
-            </button>
-            <template v-else>
-              <button
-                class="primary"
-                type="button"
-                :disabled="busy"
-                @click="startRemoteDraft('replan')"
-              >
-                生成重规划草案
-              </button>
-              <button
-                type="button"
-                class="tone-indigo"
-                :disabled="busy"
-                @click="startRemoteDraft('manual')"
-              >
-                手动改期草案
-              </button>
-            </template>
           </div>
 
           <label v-if="remoteVersions.length" class="plan-version-select">
@@ -1199,6 +1315,7 @@ function draftTaskTitle(taskKey: string) {
               class="tone-amber plan-shortcut-btn"
               purpose="plan_generation"
               :courses="selectedPlanCourses"
+              @granted="planConsentGranted"
               ><Lock
                 class="ep-icon"
                 aria-hidden="true"
@@ -1353,9 +1470,17 @@ function draftTaskTitle(taskKey: string) {
 .plan-scope-label {
   font-size: 12px;
 }
-.plan-course-scope {
+.plan-generation {
+  margin-bottom: 16px;
   display: grid;
-  gap: 8px;
+  gap: 12px;
+}
+.plan-course-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  min-width: 0;
   margin: 0;
   padding: 12px;
   border: 1px solid var(--line-soft);
@@ -1389,13 +1514,6 @@ function draftTaskTitle(taskKey: string) {
   margin: 5px 0 0;
 }
 .plan-view-tabs {
-  width: 100%;
-}
-.plan-version-actions {
-  display: grid;
-  gap: 8px;
-}
-.plan-version-actions button {
   width: 100%;
 }
 .plan-version-select {
@@ -1481,7 +1599,7 @@ function draftTaskTitle(taskKey: string) {
   margin-top: 14px;
 }
 .plan-calendar-shell :deep(.fc) {
-  min-width: 560px;
+  min-width: 610px;
   --fc-border-color: var(--line-soft);
   --fc-today-bg-color: color-mix(in srgb, var(--accent) 4%, var(--surface));
   --fc-page-bg-color: var(--surface);
@@ -1597,7 +1715,8 @@ function draftTaskTitle(taskKey: string) {
   gap: 4px;
   width: 100%;
   min-height: 68px;
-  padding: 8px 9px;
+  padding: 8px 6px;
+  grid-template-columns: minmax(0, 1fr);
   border: 0;
   text-align: left;
   color: inherit;
@@ -1608,11 +1727,25 @@ function draftTaskTitle(taskKey: string) {
   overflow-wrap: anywhere;
 }
 .calendar-task-meta {
-  font-size: 10.5px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.calendar-task-meta span {
+  white-space: nowrap;
+}
+.plan-task-details li {
+  scroll-margin-block: 100px;
+}
+.plan-task-details .task-located {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+
 .calendar-task-content strong {
   font-size: 12px;
   font-weight: 650;
@@ -1624,7 +1757,8 @@ function draftTaskTitle(taskKey: string) {
   justify-content: space-between;
   gap: 6px;
   width: 100%;
-  font-size: 10.5px;
+  font-size: 11.5px;
+  flex-wrap: wrap;
   color: var(--muted);
 }
 .calendar-task-course em {

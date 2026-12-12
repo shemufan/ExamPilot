@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   CircleCheck,
+  View,
   Collection,
   Connection,
   DataAnalysis,
@@ -10,7 +11,12 @@ import {
   Star,
 } from "@element-plus/icons-vue";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import {
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  useRoute,
+  useRouter,
+} from "vue-router";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
 import AppSelect from "../../components/AppSelect.vue";
@@ -46,7 +52,6 @@ const { preferences } = usePreferences();
 const {
   courses,
   selected,
-  select,
   refresh,
   error: coursesError,
   loading: coursesLoading,
@@ -83,6 +88,34 @@ const tabs = {
 } as const;
 const notes = ref<string[]>([]);
 const noteComposerOpen = ref(false);
+const noteOrigin = ref({ material: "", page: 1 });
+const suggestedQuote = computed(
+  () =>
+    pages.value
+      .find((p) => p.page === noteOrigin.value.page)
+      ?.text?.trim()
+      .split(/[。！？\n]/)[0]
+      ?.trim()
+      .slice(0, 80) ?? "",
+);
+const savedNote = ref("");
+function canLeaveNotes() {
+  if (noteBusy.value) return false;
+  const dirty =
+    (noteComposerOpen.value &&
+      (noteTextDraft.value.trim() || noteQuoteDraft.value)) ||
+    (editingNoteId.value &&
+      editingNoteText.value !==
+        remoteNotes.value.find((n) => n.id === editingNoteId.value)?.text);
+  return !dirty || window.confirm("笔记还未保存，确定放弃修改并离开吗？");
+}
+onBeforeRouteLeave((to) => to.path === "/auth" || canLeaveNotes());
+onBeforeRouteUpdate(
+  (to, from) =>
+    ["course", "material", "page", "chunk"].every(
+      (key) => to.query[key] === from.query[key],
+    ) || canLeaveNotes(),
+);
 const noteQuoteDraft = ref("");
 const noteTextDraft = ref("");
 const editingNoteId = ref("");
@@ -299,12 +332,14 @@ const readerFontSize = computed(
 );
 
 function changeCourse(id: string) {
-  if (id === selected.value?.id) return;
-  select(id);
-  void router.replace({ path: "/learning" });
+  if (id !== selected.value?.id)
+    void router.replace({ path: "/learning", query: { course: id } });
 }
 function changeMaterial(id: string) {
-  void router.replace({ path: "/learning", query: { material: id } });
+  void router.replace({
+    path: "/learning",
+    query: { course: selected.value?.id, material: id },
+  });
 }
 function turnPage(number?: number) {
   if (
@@ -319,6 +354,7 @@ function turnPage(number?: number) {
   readerText.value?.scrollTo({ top: 0 });
 }
 function retry() {
+  if (!canLeaveNotes()) return;
   void refresh();
   reload.value++;
 }
@@ -397,6 +433,7 @@ watch(
     sourceNotice.value = "";
     noteError.value = "";
     noteComposerOpen.value = false;
+    savedNote.value = "";
     editingNoteId.value = "";
     if (!id) return;
     try {
@@ -515,13 +552,23 @@ async function reloadRemoteNotes() {
 }
 
 function openNoteComposer() {
+  if (noteBusy.value) return;
   noteError.value = "";
+  savedNote.value = "";
   companionVisible.value = true;
   tab.value = "notes";
+  if (noteComposerOpen.value && noteOrigin.value.page === pageNumber.value) {
+    if (selection.value) {
+      noteQuoteDraft.value = selection.value;
+      selection.value = "";
+      window.getSelection()?.removeAllRanges();
+    }
+    return;
+  }
+  if (noteComposerOpen.value && !canLeaveNotes()) return;
+  noteOrigin.value = { material: materialId.value, page: pageNumber.value };
   noteComposerOpen.value = true;
-  noteQuoteDraft.value = selection.value
-    ? selection.value.slice(0, 400)
-    : (page.value?.text?.trim().slice(0, 120) ?? "");
+  noteQuoteDraft.value = selection.value;
   noteTextDraft.value = "";
   if (selection.value) {
     selection.value = "";
@@ -533,21 +580,24 @@ async function submitRemoteNote() {
   if (mockEnabled || !materialId.value || noteBusy.value) return;
   const text = noteTextDraft.value.trim();
   const quote = noteQuoteDraft.value.trim();
-  if (!text) return;
+  const origin = noteOrigin.value;
+  if (!text || !quote || origin.material !== materialId.value) return;
   noteBusy.value = true;
   noteError.value = "";
-  const signature = `${materialId.value}:${pageNumber.value}:${quote}:${text}`;
+  const signature = JSON.stringify([origin.material, origin.page, quote, text]);
   if (pendingNoteCreate?.signature !== signature) {
     pendingNoteCreate = { signature, key: crypto.randomUUID() };
   }
   try {
-    const created = await createMaterialNote(materialId.value, {
-      page: pageNumber.value,
+    const created = await createMaterialNote(origin.material, {
+      page: origin.page,
       quote,
       text,
       idempotencyKey: pendingNoteCreate.key,
     });
+    if (origin.material !== materialId.value) return;
     remoteNotes.value = [created, ...remoteNotes.value];
+    savedNote.value = "笔记已保存到第 " + origin.page + " 页。";
     noteComposerOpen.value = false;
     noteQuoteDraft.value = "";
     noteTextDraft.value = "";
@@ -675,7 +725,10 @@ const pageOptions = computed(() =>
             @change="changeCourse(String($event))"
           />
         </label>
-        <label v-if="materials.length" class="ep-course-select"
+        <label
+          v-if="materials.length"
+          class="ep-course-select reader-material-select"
+          :title="activeMaterial?.fileName"
           >资料
           <AppSelect
             :model-value="materialId"
@@ -747,11 +800,11 @@ const pageOptions = computed(() =>
           <h2>阅读覆盖</h2>
           <dl class="summary-metrics">
             <div>
-              <dt>已读页数</dt>
+              <dt>已浏览页数</dt>
               <dd>{{ viewedPages }} / {{ pages.length }}</dd>
               <progress
                 class="ep-meter"
-                aria-label="已读页数"
+                aria-label="已浏览页数"
                 :value="viewedPages"
                 :max="pages.length"
               />
@@ -871,7 +924,7 @@ const pageOptions = computed(() =>
             <Collection class="ep-icon" aria-hidden="true" />
             <div>
               <h2>目录</h2>
-              <small>{{ activeMaterial.fileName }}</small>
+              <small>已浏览 {{ viewedPages }} / {{ pages.length }} 页</small>
             </div>
           </header>
           <ol class="ep-list">
@@ -889,10 +942,10 @@ const pageOptions = computed(() =>
                   class="ep-icon"
                   aria-label="已有笔记"
                 />
-                <CircleCheck
+                <View
                   v-else-if="visited[materialId]?.includes(item.page)"
                   class="ep-icon read-icon"
-                  aria-label="已读"
+                  aria-label="已浏览"
                 />
               </button>
             </li>
@@ -902,7 +955,7 @@ const pageOptions = computed(() =>
           <div class="ep-card-head reader-toolbar">
             <span class="ep-row"
               ><Reading class="ep-icon" aria-hidden="true" /><strong>{{
-                activeMaterial.fileName
+                "正文 · 第 " + pageNumber + " 页"
               }}</strong></span
             >
             <div class="ep-actions" role="group" aria-label="正文字号">
@@ -1155,7 +1208,13 @@ const pageOptions = computed(() =>
             <p v-if="noteError" class="ep-error" role="alert">
               {{ noteError }}
             </p>
-            <div v-if="!mockEnabled" class="reader-note-actions">
+            <p v-if="savedNote" role="status" class="ep-muted">
+              {{ savedNote }}
+            </p>
+            <div
+              v-if="!mockEnabled && !noteComposerOpen"
+              class="reader-note-actions"
+            >
               <button
                 type="button"
                 class="primary"
@@ -1170,6 +1229,27 @@ const pageOptions = computed(() =>
               class="ep-row-card ep-fields reader-note-form"
               @submit.prevent="submitRemoteNote"
             >
+              <strong>笔记来源 · 第 {{ noteOrigin.page }} 页</strong>
+              <button
+                v-if="pageNumber !== noteOrigin.page"
+                type="button"
+                @click="turnPage(noteOrigin.page)"
+              >
+                回到来源页
+              </button>
+              <template v-if="!noteQuoteDraft">
+                <p class="ep-muted">
+                  请在来源页选中文字，点击「摘录并记笔记」后再保存。
+                </p>
+                <button
+                  v-if="suggestedQuote"
+                  class="note-suggestion"
+                  type="button"
+                  @click="noteQuoteDraft = suggestedQuote"
+                >
+                  选用原文「{{ suggestedQuote }}」
+                </button>
+              </template>
               <div v-if="noteQuoteDraft" class="reader-quote-preview">
                 <blockquote class="reader-note-quote">
                   {{ noteQuoteDraft }}
@@ -1187,7 +1267,8 @@ const pageOptions = computed(() =>
                   v-model="noteTextDraft"
                   rows="3"
                   maxlength="1000"
-                  placeholder="记录本页要点或疑问（选中正文可自动带入摘录）"
+                  placeholder="记录自己的理解或疑问"
+                  :disabled="noteBusy"
                   required
                 />
               </label>
@@ -1195,7 +1276,9 @@ const pageOptions = computed(() =>
                 <button
                   type="submit"
                   class="primary"
-                  :disabled="noteBusy || !noteTextDraft.trim()"
+                  :disabled="
+                    noteBusy || !noteTextDraft.trim() || !noteQuoteDraft.trim()
+                  "
                 >
                   {{ noteBusy ? "保存中…" : "保存" }}
                 </button>
@@ -1372,8 +1455,10 @@ const pageOptions = computed(() =>
   gap: 8px;
 }
 .reader-controls label {
-  min-width: 125px;
-  max-width: 245px;
+  width: clamp(145px, 12vw, 200px);
+}
+.reader-controls .reader-material-select {
+  width: clamp(215px, 21vw, 330px);
 }
 .reader-context {
   display: grid;
@@ -1411,9 +1496,10 @@ const pageOptions = computed(() =>
 }
 .reader-grid {
   display: grid;
-  grid-template-columns: minmax(136px, 210px) minmax(0, 1fr) minmax(
+  grid-template-columns: minmax(136px, 168px) minmax(0, 1fr) clamp(
       270px,
-      336px
+      22vw,
+      320px
     );
   gap: 12px;
   align-items: start;
@@ -1466,7 +1552,7 @@ const pageOptions = computed(() =>
   border-color: var(--soft-line);
 }
 .read-icon {
-  color: var(--positive);
+  color: var(--muted);
 }
 .reader-pane {
   overflow: hidden;
@@ -1495,9 +1581,9 @@ const pageOptions = computed(() =>
   overflow-wrap: anywhere;
 }
 .reader-paper {
-  background: var(--surface-alt);
-  border-block: 1px solid var(--line);
-  padding: clamp(12px, 2.1vw, 26px);
+  background: var(--surface);
+  border-block: 1px solid var(--line-soft);
+  padding: 0;
 }
 .reader-pdf {
   display: block;
@@ -1522,12 +1608,15 @@ const pageOptions = computed(() =>
 .reader-sheet {
   max-width: 760px;
   margin: 0 auto;
-  background: var(--surface-elevated);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  min-height: 600px;
-  padding: clamp(24px, 3.6vw, 46px) clamp(24px, 4vw, 54px);
-  box-shadow: 0 4px 18px rgba(17, 29, 44, 0.05);
+  min-height: 540px;
+  padding: clamp(18px, 2vw, 30px);
+}
+.reader-note-form .note-suggestion {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.65;
+  padding: 8px 12px;
 }
 .reader-sheet-meta {
   color: var(--muted);
