@@ -11,3 +11,16 @@ export const workspaceRoutes = Object.values(
 )
   .map((entry) => entry.default)
   .sort((a, b) => a.meta.order - b.meta.order);
+
+export function requiresAccount(path: string) {
+  return (
+    path !== "/auth" &&
+    path !== "/preferences" &&
+    workspaceRoutes.some((route) => route.path === path)
+  );
+}
+
+export function accountReturnPath(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.includes("\\")) return;
+  if (requiresAccount(value.split(/[?#]/, 1)[0])) return value;
+}

@@ -15,7 +15,7 @@ import {
 import { computed, onMounted, ref, watch } from "vue";
 import { apiClient, mockEnabled } from "../api";
 import { ApiError } from "../api/errors";
-import StudyModeSwitch from "../components/StudyModeSwitch.vue";
+import { findDraft } from "../features/assessment/answerDrafts";
 import { listMastery } from "../features/assessment/api";
 import { demoAttempts, questionsByCourse } from "../features/assessment/demo";
 import { listKnowledge, listMaterials } from "../features/materials/data";
@@ -24,6 +24,7 @@ import { currentTasks, draft, taskStats, version } from "../features/plan/demo";
 import type { components } from "../types/api.generated";
 import { daysToExam, useCourses } from "../workspace/courses";
 import { activeMode } from "../workspace/preferences";
+import { recentReading } from "../workspace/readingPosition";
 import { useSession } from "../workspace/session";
 
 type Schema = components["schemas"];
@@ -31,6 +32,7 @@ const { courses, selected, select, refresh, loading, error } = useCourses();
 const { user } = useSession();
 const overview = ref<Schema["Overview"] | null>(null);
 const overviewLoading = ref(false);
+let overviewRequest = 0;
 const overviewError = ref("");
 const unauthenticated = ref(false);
 const reviewPoints = ref<
@@ -39,6 +41,8 @@ const reviewPoints = ref<
 const reviewLoading = ref(false);
 const reviewError = ref("");
 const courseMaterials = ref<Schema["Material"][]>([]);
+const materialsLoading = ref(false);
+const materialsError = ref(false);
 const coursePoints = ref<Schema["KnowledgePoint"][]>([]);
 const savingTask = ref("");
 const taskError = ref("");
@@ -51,6 +55,8 @@ watch(
       active = false;
     });
     courseMaterials.value = [];
+    materialsLoading.value = Boolean(id);
+    materialsError.value = false;
     coursePoints.value = [];
     reviewPoints.value = [];
     reviewError.value = "";
@@ -65,6 +71,8 @@ watch(
       if (!active) return;
       if (materials.status === "fulfilled")
         courseMaterials.value = materials.value;
+      else materialsError.value = true;
+      materialsLoading.value = false;
       if (points.status === "fulfilled") coursePoints.value = points.value;
       if (points.status === "rejected" || mastery.status === "rejected") {
         reviewError.value = "暂时无法取得当前课程的知识点测量记录。";
@@ -336,9 +344,42 @@ const activeReview = computed(() => {
       : [];
   });
 });
-const reading = computed(() =>
-  courseMaterials.value.find((item) => item.status === "ready"),
+const reading = computed(
+  () =>
+    courseMaterials.value.find(
+      (item) =>
+        item.status === "ready" &&
+        selected.value &&
+        item.id === recentReading(selected.value.id)?.material,
+    ) ?? courseMaterials.value.find((item) => item.status === "ready"),
 );
+const lastPage = computed(() => {
+  const recent = selected.value && recentReading(selected.value.id);
+  return recent &&
+    recent.material === reading.value?.id &&
+    recent.page <= reading.value.pageCount
+    ? recent.page
+    : null;
+});
+const pendingQuiz = computed(
+  () => !mockEnabled && findDraft(selected.value?.id),
+);
+const nextTask = computed(() =>
+  todayTasks.value.find((t) => !t.assessment && t.canComplete),
+);
+const taskLink = (key: string) => ({ path: "/plan", query: { task: key } });
+const assessmentLink = computed(() =>
+  pendingQuiz.value
+    ? {
+        path: "/assessment",
+        query: {
+          course: pendingQuiz.value.course,
+          assessment: pendingQuiz.value.assessment,
+        },
+      }
+    : "/assessment",
+);
+
 const modeCopy = computed(
   () =>
     ({
@@ -346,28 +387,32 @@ const modeCopy = computed(
         icon: Reading,
         label: "专注学习 · 连续阅读",
         title: reading.value
-          ? `继续阅读：${reading.value.fileName}`
+          ? reading.value.fileName.replace(/\.pdf$/i, "") +
+            (lastPage.value ? " · 第 " + lastPage.value + " 页" : "")
           : "从课程正文开始",
-        note: "对照资料、关联知识点和标注，集中复习一个主题。",
-        action: "继续在线学习",
+        action: lastPage.value ? "继续上次阅读" : "开始阅读",
       },
       fragment: {
         icon: Lightning,
         label: "碎片学习 · 短时回顾",
         title: "快速回顾重点笔记",
-        note: mockEnabled
-          ? "先看标注，再按需完成两题快速测验。"
-          : "先看标注，也可以按需参加测评。",
         action: "查看重点笔记",
       },
       sprint: {
         icon: Timer,
         label: "冲刺学习 · 考前重点",
         title: activeReview.value[0]
-          ? `优先复习：${activeReview.value[0].title}`
-          : "优先处理高优先级任务",
-        note: "先回顾测量较低的知识点。最终诊断按需参加。",
-        action: activeReview.value.length ? "复习薄弱点" : "查看复习计划",
+          ? "复习薄弱点 · " + activeReview.value[0].title
+          : nextTask.value
+            ? nextTask.value.title + " · " + nextTask.value.minutes + " 分钟"
+            : "查看接下来的复习安排",
+        action: activeReview.value[0]
+          ? activeReview.value[0].source
+            ? "打开来源页"
+            : "查看测评"
+          : nextTask.value
+            ? "查看任务"
+            : "查看复习计划",
       },
     })[activeMode.value],
 );
@@ -386,10 +431,52 @@ const reviewLink = (point: { source?: Schema["SourceRef"] }) =>
       }
     : "/assessment";
 const modeLink = computed(() => {
-  if (!selected.value) return unauthenticated.value ? "/auth" : "/courses";
-  if (activeMode.value === "sprint")
-    return activeReview.value[0] ? reviewLink(activeReview.value[0]) : "/plan";
-  return { path: "/learning", query: { mode: activeMode.value } };
+  const course = selected.value;
+  if (!mockEnabled && !user.value) return { label: "登录后开始", to: "/auth" };
+  if (!course) return { label: "添加首门课程", to: "/courses?create=1" };
+  const material = reading.value;
+  const materialsPath = { path: "/materials", query: { course: course.id } };
+  if (!material) {
+    if (materialsLoading.value || materialsError.value)
+      return { label: "查看课程资料", to: materialsPath };
+    if (
+      courseMaterials.value.some((item) =>
+        ["pending", "processing"].includes(item.status),
+      )
+    )
+      return { label: "查看资料处理进度", to: materialsPath };
+    if (courseMaterials.value.length)
+      return { label: "检查资料状态", to: materialsPath };
+    return {
+      label: "上传课程资料",
+      to: { ...materialsPath, hash: "#upload-material" },
+    };
+  }
+  const decision = mockEnabled
+    ? (demoAttempts[course.id]?.decision ?? course.diagnosticDecision)
+    : course.diagnosticDecision;
+  if (!mockEnabled && decision === "undecided")
+    return {
+      label: "选择是否诊断",
+      to: { path: "/assessment", query: { course: course.id } },
+    };
+  if (activeMode.value === "sprint") {
+    return {
+      label: modeCopy.value.action,
+      to: activeReview.value[0]
+        ? reviewLink(activeReview.value[0])
+        : nextTask.value
+          ? taskLink(nextTask.value.key)
+          : "/plan",
+    };
+  }
+  return {
+    label: modeCopy.value.action,
+    to: {
+      path: "/learning",
+      query: { mode: activeMode.value, course: course.id },
+    },
+  };
 });
 const activeJobs = computed(() => overview.value?.jobs ?? []);
 const steps = computed(() => [
@@ -435,12 +522,15 @@ const steps = computed(() => [
 
 async function loadOverview() {
   if (mockEnabled || overviewLoading.value) return;
+  const request = ++overviewRequest;
   overviewLoading.value = true;
   overviewError.value = "";
   unauthenticated.value = false;
   try {
-    overview.value = await apiClient.get<Schema["Overview"]>("/overview");
+    const next = await apiClient.get<Schema["Overview"]>("/overview");
+    if (request === overviewRequest) overview.value = next;
   } catch (cause) {
+    if (request !== overviewRequest) return;
     if (cause instanceof ApiError && cause.status === 401) {
       unauthenticated.value = true;
       overview.value = null;
@@ -448,7 +538,7 @@ async function loadOverview() {
       overviewError.value =
         cause instanceof Error ? cause.message : "学习概览暂不可用。";
   } finally {
-    overviewLoading.value = false;
+    if (request === overviewRequest) overviewLoading.value = false;
   }
 }
 async function completeTask(key: string) {
@@ -492,19 +582,19 @@ function reloadAll() {
 }
 watch(
   () => user.value?.id,
-  (nextId, prevId) => {
+  (nextId) => {
     if (mockEnabled) return;
+    overviewRequest++;
+    overviewLoading.value = false;
+    overview.value = null;
     if (!nextId) {
-      overview.value = null;
       overviewError.value = "";
       taskError.value = "";
       taskNotice.value = "";
       unauthenticated.value = true;
       return;
     }
-    if ((prevId && prevId !== nextId) || unauthenticated.value) {
-      reloadAll();
-    }
+    reloadAll();
   },
 );
 onMounted(reloadAll);
@@ -526,31 +616,25 @@ onMounted(reloadAll);
         </p>
       </div>
       <div class="ep-actions">
-        <RouterLink class="ep-button primary home-primary" :to="modeLink"
-          ><VideoPlay class="ep-icon" aria-hidden="true" />{{
-            selected
-              ? modeCopy.action
-              : unauthenticated
-                ? "登录后开始"
-                : "选择课程"
-          }}</RouterLink
-        >
         <RouterLink
-          v-if="activeMode !== 'focus' && selected"
-          class="ep-button"
-          to="/assessment"
-          >{{
-            activeMode === "fragment" && mockEnabled ? "快速测验" : "按需诊断"
-          }}</RouterLink
+          v-if="!selected"
+          class="ep-button primary home-primary"
+          :to="modeLink.to"
+          >{{ modeLink.label }}</RouterLink
         >
       </div>
     </header>
     <p v-if="loading || overviewLoading" role="status">正在加载学习概览…</p>
-    <p v-else-if="unauthenticated" class="ep-banner" role="status">
-      登录后可查看课程、任务与进度。<RouterLink to="/auth"
+    <div
+      v-else-if="unauthenticated"
+      class="ep-banner ep-card-head"
+      role="status"
+    >
+      <span>请先登录</span>
+      <RouterLink class="ep-button ep-btn-sm primary" to="/auth"
         >登录 / 注册</RouterLink
       >
-    </p>
+    </div>
     <p v-else-if="error || overviewError" class="ep-error" role="alert">
       {{ overviewError || error }}
       <button type="button" @click="reloadAll">重试</button>
@@ -561,30 +645,47 @@ onMounted(reloadAll);
     </p>
     <p v-if="taskNotice" class="ep-banner" role="status">{{ taskNotice }}</p>
 
-    <article class="home-mode" :data-mode="activeMode">
+    <article v-if="selected" class="home-mode" :data-mode="activeMode">
       <span class="ep-metric-icon"
         ><component :is="modeCopy.icon" aria-hidden="true"
       /></span>
       <div>
         <div class="eyebrow">{{ modeCopy.label }}</div>
-        <h2>{{ modeCopy.title }}</h2>
-        <p>
-          {{ modeCopy.note
-          }}<span v-if="activeMode === 'sprint' && nextExam">
-            距最近考试 {{ nextExam.days }} 天。</span
-          >
+        <h2>
+          {{
+            reading && modeLink.label !== "选择是否诊断"
+              ? modeCopy.title
+              : selected.name
+          }}
+        </h2>
+        <p v-if="activeMode === 'sprint' && nextExam">
+          距{{ nextExam.name }}考试 {{ nextExam.days }} 天
         </p>
       </div>
       <div class="home-mode-links">
-        <RouterLink :to="modeLink"
-          >{{ selected ? modeCopy.action : "查看课程" }}
-          <ArrowRight class="ep-icon" aria-hidden="true" /></RouterLink
-        ><RouterLink v-if="activeMode !== 'focus' && selected" to="/assessment"
-          >选择诊断</RouterLink
+        <RouterLink class="ep-button primary home-primary" :to="modeLink.to"
+          ><VideoPlay class="ep-icon" aria-hidden="true" />{{
+            modeLink.label
+          }}</RouterLink
         >
-      </div>
-      <div class="home-mode-switch">
-        <span>当前学习场景</span><StudyModeSwitch label="当前学习场景" />
+        <RouterLink
+          v-if="
+            pendingQuiz ||
+            (activeMode !== 'focus' &&
+              reading &&
+              modeLink.label !== '选择是否诊断' &&
+              modeLink.to !== '/assessment')
+          "
+          class="ep-button"
+          :to="assessmentLink"
+          >{{
+            pendingQuiz
+              ? "继续未完成测验"
+              : activeMode === "fragment"
+                ? "快速测验"
+                : "按需诊断"
+          }}</RouterLink
+        >
       </div>
     </article>
 
@@ -612,17 +713,13 @@ onMounted(reloadAll);
       <article class="ep-card home-panel">
         <header class="ep-card-head">
           <h2>今日复习计划</h2>
-          <RouterLink to="/plan"
+          <RouterLink class="ep-button ep-btn-sm" to="/plan"
             >查看日历 <ArrowRight class="ep-icon" aria-hidden="true"
           /></RouterLink>
         </header>
         <p v-if="!todayTasks.length" class="ep-empty">
           {{
-            !ready
-              ? "等待学习概览数据。"
-              : planVersion
-                ? "今天没有排定的复习任务。"
-                : "确认复习计划后，今天的任务会出现在这里。"
+            !ready ? "等待数据" : planVersion ? "今日无安排" : "暂无今日任务"
           }}
         </p>
         <ul v-else class="ep-list home-task-list">
@@ -682,7 +779,8 @@ onMounted(reloadAll);
               }}</time
             >
             <RouterLink
-              :to="task.assessment ? '/assessment' : '/plan'"
+              class="ep-button ep-btn-sm"
+              :to="task.assessment ? '/assessment' : taskLink(task.key)"
               :aria-label="'查看 ' + task.title"
               @click="task.assessment && select(task.courseId)"
               ><ArrowRight class="ep-icon" aria-hidden="true"
@@ -690,9 +788,17 @@ onMounted(reloadAll);
           </li>
         </ul>
       </article>
-      <article class="ep-card home-panel">
-        <header class="ep-card-head">
-          <h2>学习流程</h2>
+      <details
+        class="ep-card home-panel home-workflow"
+        :open="
+          !planVersion ||
+          !!activeJobs.length ||
+          !!materialsError ||
+          !!previewDraft
+        "
+      >
+        <summary class="ep-card-head">
+          <strong>学习流程</strong>
           <span
             class="ep-badge home-live-badge"
             :data-state="planVersion || previewDraft ? 'ready' : undefined"
@@ -705,7 +811,7 @@ onMounted(reloadAll);
                   : "备考准备"
             }}</span
           >
-        </header>
+        </summary>
         <ol class="ep-list home-pipeline">
           <li v-for="step in steps" :key="step.label">
             <RouterLink :to="step.path"
@@ -723,17 +829,17 @@ onMounted(reloadAll);
             >后台有 {{ activeJobs.length }} 项任务处理中</span
           >
         </p>
-      </article>
+      </details>
     </div>
     <div class="home-grid home-lower">
       <article class="ep-card home-panel">
         <header class="ep-card-head">
           <h2>课程进度</h2>
-          <RouterLink to="/courses"
+          <RouterLink class="ep-button ep-btn-sm" to="/courses"
             >管理课程 <ArrowRight class="ep-icon" aria-hidden="true"
           /></RouterLink>
         </header>
-        <p v-if="!progress.length" class="ep-empty">添加课程后可以查看进度。</p>
+        <p v-if="!progress.length" class="ep-empty">暂无课程</p>
         <ul v-else class="ep-list home-course-list">
           <li
             v-for="(course, index) in progress"
@@ -765,7 +871,7 @@ onMounted(reloadAll);
       <article class="ep-card home-panel">
         <header class="ep-card-head">
           <h2>需要加强</h2>
-          <RouterLink to="/assessment"
+          <RouterLink class="ep-button ep-btn-sm tone-amber" to="/assessment"
             >查看测评 <ArrowRight class="ep-icon" aria-hidden="true"
           /></RouterLink>
         </header>
@@ -773,17 +879,15 @@ onMounted(reloadAll);
           正在查看测量记录…
         </p>
         <p v-else-if="reviewError || !activeReview.length" class="ep-empty">
-          {{
-            reviewError ||
-            (mockEnabled
-              ? "完成演示测评后，可查看结果与错题来源。"
-              : "完成测评后，这里会列出得分靠后的复习知识点。")
-          }}
+          {{ reviewError || "暂无待加强知识点" }}
         </p>
         <ul v-else class="ep-list home-review">
           <li v-for="point in activeReview" :key="point.id">
             <div class="ep-card-head">
-              <RouterLink :to="reviewLink(point)">{{ point.title }}</RouterLink
+              <RouterLink
+                class="ep-button ep-btn-sm tone-teal"
+                :to="reviewLink(point)"
+                >{{ point.title }}</RouterLink
               ><strong v-if="point.score !== null">{{ point.score }} 分</strong
               ><span v-else class="ep-badge">错题来源</span>
             </div>
@@ -817,26 +921,13 @@ onMounted(reloadAll);
 }
 .home-mode {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  gap: 16px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  min-height: 96px;
-  padding: 16px 20px;
-  border: 1px solid var(--line);
-  border-inline-start: 3px solid var(--accent);
-  border-radius: 10px;
-  background: linear-gradient(
-    90deg,
-    var(--surface) 45%,
-    color-mix(in srgb, var(--accent) 5%, var(--surface))
-  );
-  box-shadow: var(--shadow);
-}
-.home-mode[data-mode="fragment"] {
-  border-inline-start-color: #b5792d;
-}
-.home-mode[data-mode="sprint"] {
-  border-inline-start-color: #b04f50;
+  gap: 16px;
+  padding: 18px var(--space-6);
+  background: var(--soft);
+  border: 1px solid var(--soft-line);
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
 }
 .home-mode .ep-metric-icon {
   width: 44px;
@@ -847,45 +938,63 @@ onMounted(reloadAll);
   height: 23px;
 }
 .home-mode h2 {
-  font-size: 15px;
+  font-size: 17px;
   margin-top: 4px;
   overflow-wrap: anywhere;
 }
 .home-mode p {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
-.home-mode-links,
-.home-mode-switch {
-  display: grid;
-  justify-items: end;
-  gap: 5px;
-  font-size: 11px;
+.home-mode-links {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
 }
-.home-mode-switch > span {
-  color: var(--muted);
+.home-workflow {
+  align-self: start;
 }
+.home-workflow summary {
+  cursor: pointer;
+  padding: var(--space-5);
+  font-size: var(--text-heading);
+}
+.home-workflow summary::after {
+  content: "展开";
+  color: var(--accent);
+  font-size: var(--text-ui);
+}
+.home-workflow[open] summary::after {
+  content: "收起";
+}
+.home-workflow summary .ep-badge {
+  margin-right: auto;
+}
+
 .home-mode-links a,
 .home-panel header > a {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   text-decoration: none;
 }
 .home-stats {
   gap: 0;
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-top: 0;
+  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
   overflow: hidden;
   box-shadow: var(--shadow);
-  margin-block: 18px 20px;
+  margin: 0 0 20px;
 }
 .home-stat {
   display: flex;
   align-items: center;
   gap: 13px;
-  min-height: 104px;
+  min-height: 92px;
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -896,21 +1005,11 @@ onMounted(reloadAll);
   border-inline-end: 0;
 }
 .home-stat .ep-metric-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 9px;
-}
-.home-stat[data-tone="slate"] .ep-metric-icon {
-  color: #557483;
-  background: color-mix(in srgb, #557483 12%, var(--surface));
-}
-.home-stat[data-tone="green"] .ep-metric-icon {
-  color: var(--positive);
-  background: var(--positive-soft);
-}
-.home-stat[data-tone="amber"] .ep-metric-icon {
-  color: var(--warning);
-  background: var(--warning-soft);
+  width: 32px;
+  height: 32px;
+  color: var(--muted);
+  background: none;
+  border: none;
 }
 .home-stat .ep-stat-label {
   margin: 0 0 4px;
@@ -919,9 +1018,11 @@ onMounted(reloadAll);
   align-self: end;
   margin-inline-start: auto;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 600;
   text-align: end;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .home-stat[data-tone="green"] .home-stat-note {
   color: var(--positive);
@@ -938,10 +1039,10 @@ onMounted(reloadAll);
   margin-top: 20px;
 }
 .home-upper {
-  grid-template-columns: minmax(0, 1.83fr) minmax(260px, 1fr);
+  grid-template-columns: minmax(0, 1.75fr) minmax(260px, 1fr);
 }
 .home-lower {
-  grid-template-columns: minmax(0, 1.67fr) minmax(260px, 1fr);
+  grid-template-columns: minmax(0, 1.75fr) minmax(260px, 1fr);
 }
 .home-grid > .home-panel {
   padding: 0;
@@ -949,13 +1050,13 @@ onMounted(reloadAll);
   margin: 0;
 }
 .home-panel header {
-  min-height: 78px;
+  min-height: 62px;
   padding: 16px 21px;
 }
-.home-panel header > a {
-  font-size: 12px;
-}
 .home-panel .ep-empty {
+  display: grid;
+  align-content: center;
+  min-height: 108px;
   margin: 0 18px 18px;
 }
 .home-task-list {
@@ -981,7 +1082,7 @@ onMounted(reloadAll);
 .home-task .home-check {
   min-height: 22px;
   width: 22px;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   padding: 0;
 }
 .home-task[data-done="true"] .home-check {
@@ -998,21 +1099,14 @@ onMounted(reloadAll);
   display: grid;
   gap: 2px;
   min-width: 0;
-  padding-inline-start: 12px;
-  border-inline-start: 3px solid var(--accent-fill);
+
   overflow-wrap: anywhere;
-}
-.home-task:nth-child(even) .home-task-info {
-  border-inline-start-color: var(--accent-alt);
-}
-.home-task[data-optional="true"] .home-task-info {
-  border-inline-start-color: #c88932;
 }
 .home-task-info small,
 .home-task time,
 .home-course-list small {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .home-task time {
   display: flex;
@@ -1022,7 +1116,7 @@ onMounted(reloadAll);
 }
 .workflow-copy {
   margin: 0 21px 10px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .home-pipeline {
   margin: 0 21px;
@@ -1043,7 +1137,7 @@ onMounted(reloadAll);
 .home-pipeline .ep-metric-icon {
   width: 29px;
   height: 29px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   background: var(--surface-alt);
   color: var(--muted);
   position: relative;
@@ -1061,7 +1155,7 @@ onMounted(reloadAll);
   gap: 11px;
   color: var(--ink);
   text-decoration: none;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   padding-inline: 4px;
   transition: background 0.14s ease;
 }
@@ -1071,7 +1165,7 @@ onMounted(reloadAll);
 .home-pipeline small {
   display: block;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .workflow-note {
   display: flex;
@@ -1082,28 +1176,28 @@ onMounted(reloadAll);
   background: var(--surface-alt);
   border: 1px solid var(--line-soft);
   color: var(--muted);
-  border-radius: 8px;
-  font-size: 12px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-caption);
 }
 .home-course-list,
 .home-review {
   margin: 0 21px 20px;
-  gap: 16px;
+  gap: var(--space-4);
 }
 .home-course-list li {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr) 40px;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .course-code-badge {
   width: 40px;
   height: 40px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 650;
   letter-spacing: 0.04em;
   color: var(--accent);
   background: var(--soft);
@@ -1122,7 +1216,7 @@ onMounted(reloadAll);
 }
 .home-course-list li > strong:last-child {
   text-align: right;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 .home-review .ep-meter::-webkit-progress-value {
@@ -1130,22 +1224,15 @@ onMounted(reloadAll);
 }
 .home-review strong {
   color: var(--warning);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .home-review a {
   font-weight: 650;
   text-decoration: none;
 }
 @media (max-width: 1180px) {
-  .home-mode {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-  }
-  .home-mode-switch {
-    grid-column: 2 / -1;
-    justify-items: start;
-  }
   .home-stat-note {
-    display: none;
+    font-weight: 500;
   }
 }
 @media (max-width: 900px) {
@@ -1165,6 +1252,18 @@ onMounted(reloadAll);
   .home-task {
     padding-inline: 12px;
     gap: 7px;
+  }
+}
+@media (max-width: 1180px) {
+  .home-stat {
+    padding: 14px;
+    gap: 8px;
+  }
+  .home-stat:nth-child(even) {
+    border-inline-end: none;
+  }
+  .home-stat:nth-child(n + 3) {
+    border-top: 1px solid var(--line-soft);
   }
 }
 </style>

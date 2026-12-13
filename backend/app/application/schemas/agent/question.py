@@ -20,12 +20,14 @@ class EvidenceAnswer(StrictDTO):
     type: Literal["course_evidence"]
     text: ReasonText
     source_chunk_ids: Annotated[UniqueIds, Field(min_length=1, max_length=5)]
+    highlights: list[str] | None = Field(default_factory=list)
 
 
 class GeneralAnswer(StrictDTO):
     type: Literal["general_explanation"]
     text: ReasonText
     source_chunk_ids: Annotated[UniqueIds, Field(max_length=0)]
+    highlights: list[str] | None = Field(default_factory=list)
 
 
 type QuestionAnswerPart = Annotated[EvidenceAnswer | GeneralAnswer, Field(discriminator="type")]

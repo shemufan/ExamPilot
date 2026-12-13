@@ -28,7 +28,45 @@ general_explanation 只用于普适概念，不包含本课程、教师、考试
 授课安排或评分的事实断言，source_chunk_ids 必须为空。
 缺少课程依据就把无法确认的内容写进 limitations；如果没有可以支持的内容，
 answer_parts 返回空列表。limitations 说明缺少哪些依据，不能推测答案。
+每个分块可选提供 1 到 3 条 highlights，每条必须逐字摘自该分块自己的 text，
+用于标注最关键的概念或结论，不得改写或编造不存在于 text 中的片段。
 """.strip()
+
+
+_HIGHLIGHT_WRAPPERS = (
+    ("**", "**"),
+    ("`", "`"),
+    ("“", "”"),
+    ('"', '"'),
+    ("「", "」"),
+    ("《", "》"),
+)
+
+
+def sanitize_highlights(text: str, highlights: list[str] | None) -> list[str]:
+    if not highlights:
+        return []
+    verified: list[str] = []
+    seen: set[str] = set()
+    for raw in highlights:
+        item = raw.strip()
+        if not item or "\x00" in item:
+            continue
+        if item not in text:
+            for left, right in _HIGHLIGHT_WRAPPERS:
+                if item.startswith(left) and item.endswith(right):
+                    unwrapped = item[len(left) : len(item) - len(right)].strip()
+                    if unwrapped and unwrapped in text:
+                        item = unwrapped
+                        break
+        if len(item) < 2 and len(text) >= 2:
+            continue
+        if item in text and item not in seen:
+            seen.add(item)
+            verified.append(item)
+            if len(verified) == 5:
+                break
+    return verified
 
 
 def validate_answer(input: QuestionInput, output: QuestionOutput) -> None:
@@ -43,6 +81,9 @@ def validate_answer(input: QuestionInput, output: QuestionOutput) -> None:
             part.type == "general_explanation" and _COURSE_FACTS.search(part.text)
         ):
             raise ContractError("MODEL_OUTPUT_INVALID", "通用解释或答复文本不符合要求。", True)
+        for highlight in part.highlights or ():
+            if "\x00" in highlight:
+                raise ContractError("MODEL_OUTPUT_INVALID", "高亮重点含无效字符。", True)
     if any("\x00" in limitation for limitation in output.limitations):
         raise ContractError("MODEL_OUTPUT_INVALID", "限制说明含无效字符。", True)
     if (
@@ -76,10 +117,20 @@ async def answer_question(
         ),
         allowed_tools=[],
     )
-    return await generate_typed(
+    output = await generate_typed(
         model=model,
         ctx=ctx,
         request=request,
         output_type=QuestionOutput,
-        validate_context=lambda output: validate_answer(input, output),
+        validate_context=lambda candidate: validate_answer(input, candidate),
+    )
+    return output.model_copy(
+        update={
+            "answer_parts": [
+                part.model_copy(
+                    update={"highlights": sanitize_highlights(part.text, part.highlights)}
+                )
+                for part in output.answer_parts
+            ]
+        }
     )

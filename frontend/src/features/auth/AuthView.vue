@@ -3,8 +3,9 @@ import { ArrowLeft, Lock } from "@element-plus/icons-vue";
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { mockEnabled } from "../../api";
-import { ApiError } from "../../api/errors";
 import { useCourses } from "../../workspace/courses";
+import { formatUserError } from "../../workspace/jobPresentation";
+import { accountReturnPath } from "../../workspace/routes";
 import { useSession } from "../../workspace/session";
 
 const route = useRoute();
@@ -34,6 +35,7 @@ const confirmNewPassword = ref("");
 const busy = ref(false);
 const error = ref("");
 const notice = ref("");
+const returnPath = computed(() => accountReturnPath(route.query.redirect));
 
 const isPasswordView = computed(
   () =>
@@ -56,10 +58,7 @@ function backToAccount() {
 }
 
 function formatError(cause: unknown, fallback: string) {
-  if (cause instanceof ApiError) {
-    return `${cause.code} · ${cause.message}`;
-  }
-  return cause instanceof Error ? cause.message : fallback;
+  return formatUserError(cause, fallback);
 }
 
 async function refreshSession() {
@@ -68,6 +67,7 @@ async function refreshSession() {
   try {
     const current = await loadSession();
     newNickname.value = current?.nickname ?? "";
+    if (current && returnPath.value) await router.replace(returnPath.value);
   } catch (cause) {
     error.value = formatError(cause, "暂时无法读取账号会话。");
   }
@@ -87,6 +87,10 @@ async function submitLogin() {
     });
     password.value = "";
     newNickname.value = res.user.nickname;
+    if (returnPath.value) {
+      await router.replace(returnPath.value);
+      return;
+    }
     void refreshCourses();
     notice.value = `已登录为 ${res.user.nickname}。`;
   } catch (cause) {
@@ -199,13 +203,22 @@ async function handleLogout() {
       </div>
       <div v-else-if="!mockEnabled && user" class="ep-actions">
         <RouterLink class="ep-button primary" to="/">学习概览</RouterLink>
-        <RouterLink class="ep-button" to="/courses">课程与考试</RouterLink>
+        <RouterLink class="ep-button tone-teal" to="/courses"
+          >课程与考试</RouterLink
+        >
       </div>
     </header>
     <p v-if="mockEnabled" class="ep-banner">
       当前为本地演示模式，已跳过登录校验。
     </p>
     <p v-if="loading" class="ep-banner" role="status">正在检查会话…</p>
+    <p v-if="returnPath && !user && !loading" class="ep-banner" role="status">
+      {{
+        route.query.expired === "1"
+          ? "会话已过期，请重新登录后继续。"
+          : "请先登录，随后会返回刚才的页面。"
+      }}
+    </p>
     <p v-if="error" class="ep-error" role="alert">
       {{ error }}
       <button v-if="!mockEnabled" type="button" @click="refreshSession">
@@ -283,12 +296,17 @@ async function handleLogout() {
         </div>
       </form>
       <div class="auth-security-row">
-        <button type="button" :disabled="busy" @click="openPasswordView">
+        <button
+          type="button"
+          class="tone-indigo"
+          :disabled="busy"
+          @click="openPasswordView"
+        >
           <Lock class="ep-icon" aria-hidden="true" />修改密码
         </button>
         <button
           type="button"
-          class="auth-logout-btn"
+          class="tone-danger"
           :disabled="busy"
           @click="handleLogout"
         >
@@ -296,9 +314,15 @@ async function handleLogout() {
         </button>
       </div>
       <div class="auth-quick-links">
-        <RouterLink to="/courses">课程与考试</RouterLink>
-        <RouterLink to="/availability">可用时间</RouterLink>
-        <RouterLink to="/consents">模型授权</RouterLink>
+        <RouterLink class="ep-button tone-indigo" to="/courses"
+          >课程与考试</RouterLink
+        >
+        <RouterLink class="ep-button tone-teal" to="/availability"
+          >可用时间</RouterLink
+        >
+        <RouterLink class="ep-button tone-amber" to="/consents"
+          >模型授权</RouterLink
+        >
       </div>
     </article>
 
@@ -410,8 +434,8 @@ async function handleLogout() {
 <style scoped>
 .auth-card,
 .auth-profile-card {
-  max-width: 480px;
-  padding: 26px;
+  max-width: 560px;
+  padding: var(--space-6);
 }
 .auth-submit {
   width: 100%;
@@ -421,7 +445,7 @@ async function handleLogout() {
 .auth-account-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   padding-bottom: 14px;
   border-bottom: 1px solid var(--line-soft);
 }
@@ -434,7 +458,7 @@ async function handleLogout() {
   background: var(--soft);
   border: 1px solid var(--soft-line);
   color: var(--accent);
-  font-size: 16px;
+  font-size: var(--text-heading);
   font-weight: 700;
 }
 .auth-security-row {
@@ -446,30 +470,33 @@ async function handleLogout() {
   padding-top: 14px;
   border-top: 1px solid var(--line-soft);
 }
-.auth-logout-btn {
-  color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 30%, var(--line));
-}
-.auth-logout-btn:hover:not(:disabled) {
-  background: var(--danger-soft);
-  border-color: var(--danger);
-}
 .auth-password-actions {
   padding-top: 4px;
 }
 .auth-quick-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  padding-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  padding-top: 14px;
   border-top: 1px solid var(--line-soft);
-  font-size: 12.5px;
 }
-.auth-quick-links a {
-  text-decoration: none;
-  color: var(--muted);
+.auth-quick-links .ep-button {
+  width: 100%;
+  padding-inline: 8px;
 }
-.auth-quick-links a:hover {
-  color: var(--accent);
+section:has(article.auth-card) {
+  width: min(100%, 448px);
+  margin: clamp(24px, 6vh, 72px) auto;
+}
+section:has(article.auth-card) .ep-page-head {
+  justify-content: center;
+  text-align: center;
+}
+.auth-card {
+  gap: 18px;
+  padding: clamp(20px, 2.4vw, 32px);
+}
+.auth-card input {
+  min-height: 42px;
 }
 </style>

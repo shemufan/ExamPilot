@@ -4,7 +4,10 @@ import { ApiError } from "./errors";
 
 export { ApiError } from "./errors";
 
-export function createApiClient(useMock: boolean) {
+export function createApiClient(
+  useMock: boolean,
+  onUnauthorized?: (path: string) => void,
+) {
   async function request<ResponseType>(
     path: string,
     input: RequestInit = {},
@@ -27,6 +30,7 @@ export function createApiClient(useMock: boolean) {
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
+      if (response.status === 401) onUnauthorized?.(path);
       let envelope: ErrorEnvelope;
       try {
         envelope = (await response.json()) as ErrorEnvelope;

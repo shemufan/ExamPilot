@@ -2242,6 +2242,7 @@ export interface components {
       type: "course_evidence";
       text: components["schemas"]["ReasonText"];
       sources: components["schemas"]["SourceRef"][];
+      highlights?: components["schemas"]["ReasonText"][];
     } & {
       [key: string]: unknown;
     };
@@ -2253,6 +2254,7 @@ export interface components {
       type: "general_explanation";
       text: components["schemas"]["ReasonText"];
       sources: components["schemas"]["SourceRef"][];
+      highlights?: components["schemas"]["ReasonText"][];
     } & {
       [key: string]: unknown;
     };

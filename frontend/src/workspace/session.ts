@@ -1,5 +1,5 @@
 import { computed, ref } from "vue";
-import { apiClient, mockEnabled } from "../api";
+import { apiClient, mockEnabled, onUnauthorizedSession } from "../api";
 import { ApiError } from "../api/errors";
 import type { components } from "../types/api.generated";
 
@@ -10,35 +10,53 @@ const user = ref<Schema["User"] | null>(null);
 const csrfToken = ref("");
 const loading = ref(false);
 const checked = ref(false);
+let sessionRequest: Promise<Schema["User"] | null> | undefined;
+let sessionGeneration = 0;
 
 export function clearSession() {
+  sessionGeneration++;
   user.value = null;
   csrfToken.value = "";
 }
 
-export async function loadSession(): Promise<Schema["User"] | null> {
+export function loadSession(): Promise<Schema["User"] | null> {
   if (mockEnabled) {
     checked.value = true;
-    return null;
+    return Promise.resolve(null);
   }
+  if (sessionRequest) return sessionRequest;
+  const generation = sessionGeneration;
   loading.value = true;
-  try {
-    const data =
-      await apiClient.get<Schema["CurrentUserResponse"]>("/users/me");
-    user.value = data.user;
-    csrfToken.value = data.csrfToken;
-    return data.user;
-  } catch (cause) {
-    if (cause instanceof ApiError && cause.status === 401) {
-      clearSession();
-      return null;
-    }
-    throw cause;
-  } finally {
-    loading.value = false;
-    checked.value = true;
-  }
+  sessionRequest = apiClient
+    .get<Schema["CurrentUserResponse"]>("/users/me")
+    .then(
+      (data) => {
+        if (generation !== sessionGeneration) return user.value;
+        csrfToken.value = data.csrfToken;
+        checked.value = true;
+        user.value = data.user;
+        return data.user;
+      },
+      (cause: unknown) => {
+        if (generation !== sessionGeneration) return user.value;
+        if (cause instanceof ApiError && cause.status === 401) {
+          checked.value = true;
+          clearSession();
+          return null;
+        }
+        throw cause;
+      },
+    )
+    .finally(() => {
+      sessionRequest = undefined;
+      loading.value = false;
+    });
+  return sessionRequest;
 }
+
+onUnauthorizedSession(() => {
+  if (user.value) void loadSession().catch(() => {});
+});
 
 export async function ensureCsrfToken(): Promise<string> {
   if (csrfToken.value) return csrfToken.value;
@@ -58,9 +76,10 @@ export async function loginAccount(payload: Schema["LoginRequest"]) {
     "/sessions",
     payload,
   );
-  user.value = data.user;
+  sessionGeneration++;
   csrfToken.value = data.csrfToken;
   checked.value = true;
+  user.value = data.user;
   return data;
 }
 

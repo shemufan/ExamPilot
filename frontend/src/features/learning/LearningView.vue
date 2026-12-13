@@ -3,16 +3,27 @@ import {
   ArrowLeft,
   ArrowRight,
   CircleCheck,
+  View,
   Collection,
   Connection,
   DataAnalysis,
   Reading,
   Star,
 } from "@element-plus/icons-vue";
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import {
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  useRoute,
+  useRouter,
+} from "vue-router";
 import { mockEnabled } from "../../api";
+import { usePdfPage } from "./usePdfPage";
+import { findQuoteRange } from "./quoteRange";
+import "./pdfPage.css";
 import { ApiError } from "../../api/errors";
+import AppSelect from "../../components/AppSelect.vue";
+import { formatUserError } from "../../workspace/jobPresentation";
 import {
   createMaterialNote,
   deleteMaterialNote,
@@ -31,6 +42,10 @@ import {
   usePreferences,
 } from "../../workspace/preferences";
 import { browserState } from "../../workspace/storage";
+import {
+  recentReading,
+  rememberReading,
+} from "../../workspace/readingPosition";
 import type { components } from "../../types/api.generated";
 
 type Schema = components["schemas"];
@@ -40,7 +55,6 @@ const { preferences } = usePreferences();
 const {
   courses,
   selected,
-  select,
   refresh,
   error: coursesError,
   loading: coursesLoading,
@@ -52,8 +66,13 @@ const points = ref<Schema["KnowledgePoint"][]>([]);
 const remoteNotes = ref<Schema["Note"][]>([]);
 const pageNumber = ref(1);
 const tab = ref<"points" | "notes">("points");
+const pointsScope = ref<"page" | "all">("page");
 const summaryVisible = ref(false);
+const pdfVisible = ref(false);
 const companionVisible = ref(true);
+const activeNoteId = ref("");
+const activeNoteQuote = ref("");
+const highlightMark = ref<HTMLElement | null>(null);
 const visited = browserState<Record<string, number[]>>(
   "ep-reader-visits",
   {},
@@ -72,6 +91,34 @@ const tabs = {
 } as const;
 const notes = ref<string[]>([]);
 const noteComposerOpen = ref(false);
+const noteOrigin = ref({ material: "", page: 1 });
+const suggestedQuote = computed(
+  () =>
+    pages.value
+      .find((p) => p.page === noteOrigin.value.page)
+      ?.text?.trim()
+      .split(/[。！？\n]/)[0]
+      ?.trim()
+      .slice(0, 80) ?? "",
+);
+const savedNote = ref("");
+function canLeaveNotes() {
+  if (noteBusy.value) return false;
+  const dirty =
+    (noteComposerOpen.value &&
+      (noteTextDraft.value.trim() || noteQuoteDraft.value)) ||
+    (editingNoteId.value &&
+      editingNoteText.value !==
+        remoteNotes.value.find((n) => n.id === editingNoteId.value)?.text);
+  return !dirty || window.confirm("笔记还未保存，确定放弃修改并离开吗？");
+}
+onBeforeRouteLeave((to) => to.path === "/auth" || canLeaveNotes());
+onBeforeRouteUpdate(
+  (to, from) =>
+    ["course", "material", "page", "chunk"].every(
+      (key) => to.query[key] === from.query[key],
+    ) || canLeaveNotes(),
+);
 const noteQuoteDraft = ref("");
 const noteTextDraft = ref("");
 const editingNoteId = ref("");
@@ -79,6 +126,12 @@ const editingNoteText = ref("");
 const confirmDeleteNoteId = ref("");
 const noteBusy = ref(false);
 const noteError = ref("");
+const notesReadError = ref("");
+const notesLoading = ref(false);
+const pointsError = ref("");
+const pointsLoading = ref(false);
+const pointsReload = ref(0);
+let noteReadSequence = 0;
 let pendingNoteCreate: { signature: string; key: string } | null = null;
 
 const scale = ref(100);
@@ -103,6 +156,7 @@ const viewedPages = computed(
 watch([materialId, pageNumber], ([id, number]) => {
   selection.value = "";
   if (!id || !pages.value.some((item) => item.page === number)) return;
+  if (selected.value) rememberReading(selected.value.id, id, number);
   const previous = visited.value[id] ?? [];
   if (!previous.includes(number)) visited.value[id] = [...previous, number];
 });
@@ -126,19 +180,58 @@ const pagePoints = computed(() =>
 const pageRemoteNotes = computed(() =>
   remoteNotes.value.filter((item) => item.page === pageNumber.value),
 );
+const displayedPoints = computed(() =>
+  pointsScope.value === "page" ? pagePoints.value : points.value,
+);
 const noteKey = computed(() => materialId.value + ":" + pageNumber.value);
+
+const pdfHost = ref<HTMLElement | null>(null);
+const {
+  state: pdfState,
+  rendered,
+  reloadPdf,
+} = usePdfPage(
+  pdfHost,
+  () =>
+    mockEnabled || !materialId.value ? "" : getMaterialPdfUrl(materialId.value),
+  pageNumber,
+  () => ((scale.value / 100) * preferences.value.fontSize) / 14,
+  () =>
+    activeNoteQuote.value ||
+    pageRemoteNotes.value.find((item) => item.quote)?.quote ||
+    "",
+);
+let locatingNote = false;
+function scrollToQuote() {
+  if (!locatingNote || !activeNoteQuote.value) return;
+  const marker = rendered.value?.querySelector(".pdf-highlight");
+  if (
+    !rendered.value &&
+    pdfState.value !== "image" &&
+    pdfState.value !== "failed"
+  )
+    return;
+  locatingNote = false;
+  sourceNotice.value = marker
+    ? `已跳转到第 ${pageNumber.value} 页并高亮笔记摘录。`
+    : `已定位第 ${pageNumber.value} 页，未能在原页中精确定位这段摘录。`;
+  marker?.scrollIntoView({ block: "center", inline: "nearest" });
+}
+watch([rendered, pdfState], () => nextTick(scrollToQuote), { flush: "post" });
+
 const highlight = computed(() => {
   const text = page.value?.text;
   if (!text) return null;
   const excerpt = mockEnabled
     ? excerpts.value[noteKey.value]
-    : (pageRemoteNotes.value.find((item) => item.quote)?.quote ?? "");
-  const start = excerpt ? text.indexOf(excerpt) : -1;
-  return start >= 0 && excerpt
+    : activeNoteQuote.value ||
+      (pageRemoteNotes.value.find((item) => item.quote)?.quote ?? "");
+  const range = excerpt ? findQuoteRange(text, excerpt) : null;
+  return range
     ? {
-        before: text.slice(0, start),
-        excerpt,
-        after: text.slice(start + excerpt.length),
+        before: text.slice(0, range.start),
+        excerpt: text.slice(range.start, range.end),
+        after: text.slice(range.end),
       }
     : null;
 });
@@ -151,33 +244,107 @@ const chapters = computed(() => {
   return Array.from(groups.entries());
 });
 function formatError(cause: unknown, fallback: string) {
-  if (cause instanceof ApiError) {
-    return `${cause.code} · ${cause.message}`;
-  }
-  return cause instanceof Error ? cause.message : fallback;
+  return formatUserError(cause, fallback);
 }
 function captureSelection() {
   const selectedText = window.getSelection();
-  selection.value =
+  const container = mockEnabled ? content.value : pdfHost.value;
+  const picked =
     selectedText?.anchorNode &&
     selectedText.focusNode &&
-    content.value?.contains(selectedText.anchorNode) &&
-    content.value?.contains(selectedText.focusNode)
+    container?.contains(selectedText.anchorNode) &&
+    container?.contains(selectedText.focusNode)
       ? selectedText.toString().trim().slice(0, 320)
       : "";
+  if (mockEnabled || !picked) {
+    selection.value = picked;
+    return;
+  }
+  const original = page.value?.text ?? "";
+  const match = findQuoteRange(original, picked);
+  selection.value = match
+    ? original.slice(match.start, match.end).trim().slice(0, 400)
+    : "";
+  if (!match)
+    sourceNotice.value =
+      "这段文字与资料索引不一致，请缩短选区，或在笔记中核对可用摘录。";
 }
-function openPoint(point: Schema["KnowledgePoint"]) {
-  const source = point.sources.find(
-    (item) => item.valid && item.materialId === materialId.value,
-  );
-  if (source) turnPage(source.page);
+function validSourcesOf(point: Schema["KnowledgePoint"]) {
+  return point.sources.filter((item) => item.valid);
+}
+function openPointSource(
+  point: Schema["KnowledgePoint"],
+  preferred?: Schema["SourceRef"],
+) {
+  const source =
+    (preferred?.valid ? preferred : undefined) ??
+    point.sources.find(
+      (item) => item.valid && item.materialId === materialId.value,
+    ) ??
+    point.sources.find((item) => item.valid);
+  if (!source) {
+    sourceNotice.value = "该知识点没有可用的资料来源，暂时无法定位原文。";
+    return;
+  }
+  activeNoteId.value = "";
+  activeNoteQuote.value = "";
+  pdfVisible.value = false;
   summaryVisible.value = false;
   tab.value = "points";
+  sourceNotice.value = `已定位到「${point.title}」来源页（${source.fileName} · 第 ${source.page} 页）。`;
+  if (source.materialId === materialId.value) {
+    pageNumber.value = source.page;
+    readerText.value?.scrollTo({ top: 0 });
+    return;
+  }
+  void router.push({
+    path: "/learning",
+    query: {
+      material: source.materialId,
+      page: String(source.page),
+      ...(mockEnabled ? {} : { chunk: source.chunkId }),
+    },
+  });
 }
-function openNote(targetPage: number) {
-  turnPage(targetPage);
+function openPoint(point: Schema["KnowledgePoint"]) {
+  openPointSource(point);
+}
+async function openNote(
+  target: number | Pick<Schema["Note"], "id" | "page" | "quote">,
+) {
+  const targetPage = typeof target === "number" ? target : target.page;
+  const quote =
+    typeof target === "number"
+      ? (excerpts.value[materialId.value + ":" + target] ?? "")
+      : (target.quote ?? "");
+  activeNoteId.value = typeof target === "number" ? "" : target.id;
+  activeNoteQuote.value = quote;
+  pdfVisible.value = false;
   summaryVisible.value = false;
   tab.value = "notes";
+  if (pages.value.some((item) => item.page === targetPage)) {
+    pageNumber.value = targetPage;
+  }
+  await nextTick();
+  const currentText = page.value?.text ?? "";
+  if (!quote.trim()) {
+    sourceNotice.value = `已跳转到第 ${targetPage} 页（该笔记未附带原文摘录）。`;
+    readerText.value?.scrollTo({ top: 0 });
+    return;
+  }
+  if (!mockEnabled) {
+    locatingNote = true;
+    scrollToQuote();
+  } else if (findQuoteRange(currentText, quote)) {
+    sourceNotice.value = `已跳转到第 ${targetPage} 页并高亮笔记摘录。`;
+    highlightMark.value?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+  } else {
+    sourceNotice.value = `已跳转到第 ${targetPage} 页，但未能在本页正文中匹配到该笔记的摘录文字。`;
+    readerText.value?.scrollTo({ top: 0 });
+  }
 }
 const marked = computed(() =>
   mockEnabled
@@ -201,12 +368,14 @@ const readerFontSize = computed(
 );
 
 function changeCourse(id: string) {
-  if (id === selected.value?.id) return;
-  select(id);
-  void router.replace({ path: "/learning" });
+  if (id !== selected.value?.id)
+    void router.replace({ path: "/learning", query: { course: id } });
 }
 function changeMaterial(id: string) {
-  void router.replace({ path: "/learning", query: { material: id } });
+  void router.replace({
+    path: "/learning",
+    query: { course: selected.value?.id, material: id },
+  });
 }
 function turnPage(number?: number) {
   if (
@@ -215,22 +384,25 @@ function turnPage(number?: number) {
     !pages.value.some((item) => item.page === number)
   )
     return;
+  activeNoteId.value = "";
+  activeNoteQuote.value = "";
   pageNumber.value = number;
   readerText.value?.scrollTo({ top: 0 });
 }
 function retry() {
+  if (!canLeaveNotes()) return;
   void refresh();
   reload.value++;
 }
 function handleReaderKeydown(event: KeyboardEvent) {
-  if (summaryVisible.value || !pages.value.length) return;
-  const target = event.target as HTMLElement | null;
   if (
-    target &&
-    (target.tagName === "INPUT" ||
-      target.tagName === "TEXTAREA" ||
-      target.tagName === "SELECT" ||
-      target.isContentEditable)
+    event.target !== event.currentTarget ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    summaryVisible.value ||
+    !pages.value.length
   )
     return;
   if (event.key === "ArrowLeft" && pageIndex.value > 0) {
@@ -246,7 +418,6 @@ function handleReaderKeydown(event: KeyboardEvent) {
 }
 onMounted(() => {
   void refresh();
-  window.addEventListener("keydown", handleReaderKeydown);
   try {
     const stored: unknown = JSON.parse(
       sessionStorage.getItem("ep-study-marks") ?? "[]",
@@ -258,9 +429,6 @@ onMounted(() => {
   } catch {
     /* use empty marks */
   }
-});
-onUnmounted(() => {
-  window.removeEventListener("keydown", handleReaderKeydown);
 });
 watch(
   [activeMode, () => route.query.mode],
@@ -295,11 +463,13 @@ watch(
     remoteNotes.value = [];
     materials.value = [];
     activeMaterial.value = null;
+    pdfVisible.value = false;
     summaryVisible.value = false;
     error.value = "";
     sourceNotice.value = "";
     noteError.value = "";
     noteComposerOpen.value = false;
+    savedNote.value = "";
     editingNoteId.value = "";
     if (!id) return;
     try {
@@ -331,33 +501,33 @@ watch(
       );
       if (!active) return;
       materials.value = ready;
+      const recent =
+        !resolvedMaterial && !requestedChunk && !resolvedPage
+          ? recentReading(id)
+          : undefined;
+      const resumed =
+        recent && ready.find((item) => item.id === recent.material);
+      if (recent && !resumed)
+        sourceNotice.value =
+          "上次阅读的资料暂不可用。可从资料列表选择其他讲义。";
+      if (resumed) resolvedPage = recent?.page;
       const target = resolvedMaterial
         ? ready.find((item) => item.id === resolvedMaterial)
-        : ready[0];
+        : resumed || ready[0];
       if (!target) {
         if (resolvedMaterial)
           error.value = "所请求的资料不在当前课程中，或尚不可阅读。";
         return;
       }
-      const [nextPages, nextPoints, nextNotes] = await Promise.all([
-        listPages(target.id, target.pageCount),
-        listKnowledge(id),
-        mockEnabled
-          ? Promise.resolve<Schema["Note"][]>([])
-          : listMaterialNotes(target.id)
-              .then((res) => res.items)
-              .catch(() => []),
-      ]);
+      const nextPages = await listPages(target.id, target.pageCount);
       if (!active) return;
-      activeMaterial.value = target;
       pages.value = nextPages;
-      points.value = nextPoints;
-      remoteNotes.value = nextNotes;
       const requested = resolvedPage ?? nextPages[0]?.page;
       pageNumber.value =
         nextPages.find((item) => item.page === requested)?.page ??
         nextPages[0]?.page ??
         1;
+      activeMaterial.value = target;
     } catch (cause) {
       if (active)
         error.value = cause instanceof Error ? cause.message : "正文暂不可用。";
@@ -368,24 +538,73 @@ watch(
   { immediate: true },
 );
 
+watch(
+  [materialId, pointsReload],
+  async ([material], _, onCleanup) => {
+    const id = selected.value?.id;
+    pointsError.value = "";
+    pointsLoading.value = Boolean(id && material);
+    if (!id || !material) return;
+    let active = true;
+    onCleanup(() => {
+      active = false;
+    });
+    try {
+      const loaded = await listKnowledge(id);
+      if (active) points.value = loaded;
+    } catch (cause) {
+      if (active)
+        pointsError.value = formatError(cause, "暂时无法读取关联知识点。");
+    } finally {
+      if (active) pointsLoading.value = false;
+    }
+  },
+  { immediate: true },
+);
+
+watch(materialId, (material) => {
+  noteReadSequence++;
+  notesReadError.value = "";
+  notesLoading.value = false;
+  if (material) void reloadRemoteNotes();
+});
+
 async function reloadRemoteNotes() {
   if (mockEnabled || !materialId.value) return;
+  const material = materialId.value;
+  const request = ++noteReadSequence;
+  notesLoading.value = true;
+  notesReadError.value = "";
   try {
-    const res = await listMaterialNotes(materialId.value);
-    remoteNotes.value = res.items;
+    const res = await listMaterialNotes(material);
+    if (request === noteReadSequence && material === materialId.value)
+      remoteNotes.value = res.items;
   } catch (cause) {
-    noteError.value = formatError(cause, "无法刷新笔记列表。");
+    if (request === noteReadSequence && material === materialId.value)
+      notesReadError.value = formatError(cause, "暂时无法读取笔记。");
+  } finally {
+    if (request === noteReadSequence) notesLoading.value = false;
   }
 }
 
 function openNoteComposer() {
+  if (noteBusy.value) return;
   noteError.value = "";
+  savedNote.value = "";
   companionVisible.value = true;
   tab.value = "notes";
+  if (noteComposerOpen.value && noteOrigin.value.page === pageNumber.value) {
+    if (selection.value) {
+      noteQuoteDraft.value = selection.value;
+      selection.value = "";
+      window.getSelection()?.removeAllRanges();
+    }
+    return;
+  }
+  if (noteComposerOpen.value && !canLeaveNotes()) return;
+  noteOrigin.value = { material: materialId.value, page: pageNumber.value };
   noteComposerOpen.value = true;
-  noteQuoteDraft.value = selection.value
-    ? selection.value.slice(0, 400)
-    : (page.value?.text?.trim().slice(0, 120) ?? "");
+  noteQuoteDraft.value = selection.value;
   noteTextDraft.value = "";
   if (selection.value) {
     selection.value = "";
@@ -397,21 +616,24 @@ async function submitRemoteNote() {
   if (mockEnabled || !materialId.value || noteBusy.value) return;
   const text = noteTextDraft.value.trim();
   const quote = noteQuoteDraft.value.trim();
-  if (!text) return;
+  const origin = noteOrigin.value;
+  if (!text || !quote || origin.material !== materialId.value) return;
   noteBusy.value = true;
   noteError.value = "";
-  const signature = `${materialId.value}:${pageNumber.value}:${quote}:${text}`;
+  const signature = JSON.stringify([origin.material, origin.page, quote, text]);
   if (pendingNoteCreate?.signature !== signature) {
     pendingNoteCreate = { signature, key: crypto.randomUUID() };
   }
   try {
-    const created = await createMaterialNote(materialId.value, {
-      page: pageNumber.value,
+    const created = await createMaterialNote(origin.material, {
+      page: origin.page,
       quote,
       text,
       idempotencyKey: pendingNoteCreate.key,
     });
+    if (origin.material !== materialId.value) return;
     remoteNotes.value = [created, ...remoteNotes.value];
+    savedNote.value = "笔记已保存到第 " + origin.page + " 页。";
     noteComposerOpen.value = false;
     noteQuoteDraft.value = "";
     noteTextDraft.value = "";
@@ -496,6 +718,18 @@ function toggleMark() {
     /* in-memory state remains available */
   }
 }
+const courseOptions = computed(() =>
+  courses.value.map((course) => ({ value: course.id, label: course.name })),
+);
+const materialOptions = computed(() =>
+  materials.value.map((item) => ({ value: item.id, label: item.fileName })),
+);
+const pageOptions = computed(() =>
+  pages.value.map((item) => ({
+    value: item.page,
+    label: `第 ${item.page} 页`,
+  })),
+);
 </script>
 
 <template>
@@ -520,32 +754,25 @@ function toggleMark() {
       <div v-else class="reader-controls">
         <label v-if="courses.length" class="ep-course-select"
           >课程
-          <select
-            class="ep-control"
-            :value="selected?.id"
-            @change="changeCourse(($event.target as HTMLSelectElement).value)"
-          >
-            <option
-              v-for="course in courses"
-              :key="course.id"
-              :value="course.id"
-            >
-              {{ course.name }}
-            </option>
-          </select>
+          <AppSelect
+            :model-value="selected?.id ?? ''"
+            :options="courseOptions"
+            aria-label="课程"
+            @change="changeCourse(String($event))"
+          />
         </label>
-        <label v-if="materials.length" class="ep-course-select"
+        <label
+          v-if="materials.length"
+          class="ep-course-select reader-material-select"
+          :title="activeMaterial?.fileName"
           >资料
-          <select
-            class="ep-control"
-            :value="materialId"
-            @change="changeMaterial(($event.target as HTMLSelectElement).value)"
-          >
-            <option v-if="!materialId" value="" disabled>选择资料</option>
-            <option v-for="item in materials" :key="item.id" :value="item.id">
-              {{ item.fileName }}
-            </option>
-          </select>
+          <AppSelect
+            :model-value="materialId"
+            :options="materialOptions"
+            placeholder="选择资料"
+            aria-label="资料"
+            @change="changeMaterial(String($event))"
+          />
         </label>
       </div>
     </header>
@@ -565,8 +792,18 @@ function toggleMark() {
           <header>
             <h2>知识结构图</h2>
           </header>
-          <p v-if="!chapters.length" class="ep-empty">暂无关联知识点。</p>
-          <template v-else>
+          <p v-if="pointsLoading" role="status">正在读取关联知识点…</p>
+          <p v-if="pointsError" class="ep-error" role="alert">
+            {{ pointsError }}
+            <button type="button" @click="pointsReload++">重试知识点</button>
+          </p>
+          <p
+            v-if="!chapters.length && !pointsLoading && !pointsError"
+            class="ep-empty"
+          >
+            暂无关联知识点。
+          </p>
+          <template v-if="chapters.length">
             <div class="map-root">
               <Connection class="ep-icon" aria-hidden="true" />{{
                 activeMaterial.fileName
@@ -582,10 +819,14 @@ function toggleMark() {
                 <button
                   v-for="point in group"
                   :key="point.id"
+                  :disabled="!point.sources.some((source) => source.valid)"
                   type="button"
                   @click="openPoint(point)"
                 >
                   {{ point.title }}
+                  <small v-if="!point.sources.some((source) => source.valid)">
+                    · 暂无有效来源
+                  </small>
                 </button>
               </li>
             </ul>
@@ -595,28 +836,44 @@ function toggleMark() {
           <h2>阅读覆盖</h2>
           <dl class="summary-metrics">
             <div>
-              <dt>已读页数</dt>
+              <dt>已浏览页数</dt>
               <dd>{{ viewedPages }} / {{ pages.length }}</dd>
               <progress
                 class="ep-meter"
-                aria-label="已读页数"
+                aria-label="已浏览页数"
                 :value="viewedPages"
                 :max="pages.length"
               />
             </div>
             <div>
               <dt>已记笔记页数</dt>
-              <dd>{{ markedPages.length }} / {{ pages.length }}</dd>
+              <dd>
+                {{
+                  notesLoading || notesReadError
+                    ? "—"
+                    : markedPages.length + " / " + pages.length
+                }}
+              </dd>
               <progress
                 class="ep-meter"
                 aria-label="已记笔记页数"
-                :value="markedPages.length"
+                :value="
+                  notesLoading || notesReadError
+                    ? undefined
+                    : markedPages.length
+                "
                 :max="pages.length"
               />
             </div>
             <div>
               <dt>关联知识点</dt>
-              <dd>{{ materialPoints.length }} 项</dd>
+              <dd>
+                {{
+                  pointsLoading || pointsError
+                    ? "—"
+                    : materialPoints.length + " 项"
+                }}
+              </dd>
             </div>
           </dl>
         </article>
@@ -641,14 +898,24 @@ function toggleMark() {
           </ul>
         </template>
         <template v-else>
-          <p v-if="!remoteNotes.length" class="ep-empty">暂无笔记。</p>
-          <ul v-else class="ep-grid ep-list">
+          <p v-if="notesLoading" role="status">正在读取笔记…</p>
+          <p v-if="notesReadError" class="ep-error" role="alert">
+            {{ notesReadError }}
+            <button type="button" @click="reloadRemoteNotes">重试笔记</button>
+          </p>
+          <p
+            v-if="!remoteNotes.length && !notesLoading && !notesReadError"
+            class="ep-empty"
+          >
+            暂无笔记。
+          </p>
+          <ul v-if="remoteNotes.length" class="ep-grid ep-list">
             <li
               v-for="note in remoteNotes"
               :key="note.id"
               class="ep-row-card ep-fields"
             >
-              <button type="button" @click="openNote(note.page)">
+              <button type="button" @click="openNote(note)">
                 第 {{ note.page }} 页
               </button>
               <blockquote v-if="note.quote" class="reader-note-quote">
@@ -693,7 +960,7 @@ function toggleMark() {
             <Collection class="ep-icon" aria-hidden="true" />
             <div>
               <h2>目录</h2>
-              <small>{{ activeMaterial.fileName }}</small>
+              <small>已浏览 {{ viewedPages }} / {{ pages.length }} 页</small>
             </div>
           </header>
           <ol class="ep-list">
@@ -711,10 +978,10 @@ function toggleMark() {
                   class="ep-icon"
                   aria-label="已有笔记"
                 />
-                <CircleCheck
+                <View
                   v-else-if="visited[materialId]?.includes(item.page)"
                   class="ep-icon read-icon"
-                  aria-label="已读"
+                  aria-label="已浏览"
                 />
               </button>
             </li>
@@ -724,7 +991,7 @@ function toggleMark() {
           <div class="ep-card-head reader-toolbar">
             <span class="ep-row"
               ><Reading class="ep-icon" aria-hidden="true" /><strong>{{
-                activeMaterial.fileName
+                "正文 · 第 " + pageNumber + " 页"
               }}</strong></span
             >
             <div class="ep-actions" role="group" aria-label="正文字号">
@@ -744,33 +1011,61 @@ function toggleMark() {
               >
                 A+
               </button>
+              <button
+                v-if="!mockEnabled && !pdfVisible"
+                type="button"
+                class="tone-indigo"
+                @click="pdfVisible = true"
+              >
+                预览原 PDF
+              </button>
+              <button
+                v-else-if="pdfVisible"
+                type="button"
+                @click="pdfVisible = false"
+              >
+                返回阅读
+              </button>
               <a
                 v-if="!mockEnabled"
-                class="ep-button"
+                class="ep-button ep-btn-sm tone-indigo"
                 :href="getMaterialPdfUrl(materialId)"
                 target="_blank"
                 rel="noopener"
-                >原 PDF</a
+                >新标签页打开 PDF</a
               >
             </div>
           </div>
+          <iframe
+            v-if="pdfVisible"
+            class="reader-pdf"
+            :src="getMaterialPdfUrl(materialId) + '#page=' + pageNumber"
+            title="原 PDF 预览"
+          />
           <div
+            v-else
             ref="readerText"
             class="reader-paper"
             tabindex="0"
-            aria-label="当前页正文"
+            aria-label="当前页正文，使用左右方向键翻页"
+            @keydown="handleReaderKeydown"
           >
-            <div class="reader-sheet">
+            <div
+              class="reader-sheet"
+              :class="{ 'reader-original': !mockEnabled }"
+            >
               <div class="ep-card-head reader-sheet-meta">
                 <span>{{ selected?.name }}</span
                 ><span>P.{{ page.page }} / {{ pages.length }}</span>
               </div>
+              <p class="ep-muted reader-shortcut">正文获焦时可按 ← / → 翻页</p>
               <div class="ep-card-head reader-sheet-head">
                 <h2>
                   {{ pagePoints[0]?.title ?? "第 " + page.page + " 页" }}
                 </h2>
                 <button
                   type="button"
+                  class="tone-amber"
                   :aria-pressed="mockEnabled ? marked && !selection : false"
                   @mousedown.prevent
                   @click="toggleMark"
@@ -788,7 +1083,27 @@ function toggleMark() {
                   }}
                 </button>
               </div>
+              <div v-if="!mockEnabled" class="pdf-stage">
+                <p v-if="pdfState === 'loading'" role="status" class="ep-muted">
+                  正在载入 PDF 原页…
+                </p>
+                <p v-if="pdfState === 'failed'" role="alert" class="ep-error">
+                  原页载入失败，请重试或使用上方的 PDF 预览。
+                  <button type="button" @click="reloadPdf">重新载入</button>
+                </p>
+                <div
+                  ref="pdfHost"
+                  class="pdf-host"
+                  :aria-busy="pdfState === 'loading'"
+                  @pointerup="captureSelection"
+                  @keyup="captureSelection"
+                ></div>
+                <p v-if="pdfState === 'image'" class="ep-muted">
+                  此页没有可选文字。可点击「记笔记」，核对可用摘录后再保存。
+                </p>
+              </div>
               <div
+                v-else
                 ref="content"
                 class="reader-text"
                 :style="{ fontSize: readerFontSize }"
@@ -796,7 +1111,8 @@ function toggleMark() {
                 @keyup="captureSelection"
               >
                 <template v-if="highlight"
-                  >{{ highlight.before }}<mark>{{ highlight.excerpt }}</mark
+                  >{{ highlight.before
+                  }}<mark ref="highlightMark">{{ highlight.excerpt }}</mark
                   >{{ highlight.after }}</template
                 ><template v-else>{{
                   page.text || "本页暂无可提取文本。"
@@ -823,24 +1139,16 @@ function toggleMark() {
             >
               <ArrowLeft class="ep-icon" aria-hidden="true" />上一页
             </button>
-            <label
+            <label class="reader-page-jump"
               >跳至
-              <select
-                class="ep-control"
-                :value="pageNumber"
-                @change="
-                  turnPage(Number(($event.target as HTMLSelectElement).value))
-                "
-              >
-                <option
-                  v-for="item in pages"
-                  :key="item.page"
-                  :value="item.page"
-                >
-                  第 {{ item.page }} 页
-                </option>
-              </select></label
-            >
+              <AppSelect
+                class="reader-page-select"
+                :model-value="pageNumber"
+                :options="pageOptions"
+                aria-label="跳转页码"
+                @change="turnPage(Number($event))"
+              />
+            </label>
             <button
               type="button"
               :disabled="pageIndex >= pages.length - 1"
@@ -874,29 +1182,98 @@ function toggleMark() {
             </button>
           </div>
           <template v-if="tab === 'points'">
-            <p v-if="!pagePoints.length" class="ep-empty">
-              本页暂无关联知识点。
+            <div
+              v-if="points.length"
+              class="ep-tabs reader-points-scope"
+              role="group"
+              aria-label="筛选知识点范围"
+            >
+              <button
+                type="button"
+                :aria-pressed="pointsScope === 'page'"
+                @click="pointsScope = 'page'"
+              >
+                本页 {{ pagePoints.length }}
+              </button>
+              <button
+                type="button"
+                :aria-pressed="pointsScope === 'all'"
+                @click="pointsScope = 'all'"
+              >
+                本课程 {{ points.length }}
+              </button>
+            </div>
+            <p v-if="pointsLoading" role="status">正在读取关联知识点…</p>
+            <p v-if="pointsError" class="ep-error" role="alert">
+              {{ pointsError }}
+              <button type="button" @click="pointsReload++">重试知识点</button>
+            </p>
+            <p
+              v-if="!displayedPoints.length && !pointsError && !pointsLoading"
+              class="ep-empty"
+            >
+              {{
+                pointsScope === "page"
+                  ? "本页暂无关联知识点。"
+                  : "当前课程暂无知识点。"
+              }}
             </p>
             <ul v-else class="ep-list">
               <li
-                v-for="point in pagePoints"
+                v-for="point in displayedPoints"
                 :key="point.id"
-                class="ep-row-card"
+                class="ep-row-card reader-point-card"
               >
-                <div class="eyebrow">{{ point.chapter }}</div>
+                <div class="ep-card-head">
+                  <div class="eyebrow">{{ point.chapter || "未分类" }}</div>
+                  <span
+                    class="ep-badge"
+                    :data-state="point.included ? 'ready' : undefined"
+                    >{{ point.included ? "纳入复习" : "未纳入" }}</span
+                  >
+                </div>
                 <h3>{{ point.title }}</h3>
                 <p v-if="point.description">{{ point.description }}</p>
-                <span class="ep-badge">{{
-                  point.included ? "纳入复习" : "未纳入"
-                }}</span>
+                <div
+                  v-if="validSourcesOf(point).length"
+                  class="ep-actions reader-point-sources"
+                >
+                  <button
+                    v-for="source in validSourcesOf(point)"
+                    :key="source.chunkId"
+                    type="button"
+                    class="ep-btn-sm tone-teal"
+                    @click="openPointSource(point, source)"
+                  >
+                    {{
+                      source.materialId === materialId
+                        ? `定位到第 ${source.page} 页`
+                        : `${source.fileName} · P.${source.page}`
+                    }}
+                  </button>
+                </div>
+                <span v-else class="ep-badge">
+                  {{ point.sources.length ? "来源已失效" : "暂无可用资料来源" }}
+                </span>
               </li>
             </ul>
           </template>
           <template v-else>
+            <p v-if="notesLoading" role="status">正在读取笔记…</p>
+            <p v-if="notesReadError" class="ep-error" role="alert">
+              {{ notesReadError }}
+              <button type="button" @click="reloadRemoteNotes">重试笔记</button>
+            </p>
             <p v-if="noteError" class="ep-error" role="alert">
               {{ noteError }}
             </p>
-            <div v-if="!mockEnabled" class="reader-note-actions">
+            <p v-if="savedNote" role="status" class="ep-muted">
+              {{ savedNote }}
+            </p>
+            <div
+              v-if="!mockEnabled && !noteComposerOpen"
+              class="reader-note-actions"
+            >
               <button
                 type="button"
                 class="primary"
@@ -911,6 +1288,35 @@ function toggleMark() {
               class="ep-row-card ep-fields reader-note-form"
               @submit.prevent="submitRemoteNote"
             >
+              <strong>笔记来源 · 第 {{ noteOrigin.page }} 页</strong>
+              <button
+                v-if="pageNumber !== noteOrigin.page"
+                type="button"
+                @click="turnPage(noteOrigin.page)"
+              >
+                回到来源页
+              </button>
+              <template v-if="!noteQuoteDraft">
+                <p class="ep-muted">
+                  {{
+                    !mockEnabled &&
+                    pdfState === "image" &&
+                    pageNumber === noteOrigin.page
+                      ? suggestedQuote
+                        ? "请对照原页核对下方索引摘录，确认无误后再选用。"
+                        : "此页没有可用摘录，暂时无法保存带原文的笔记。"
+                      : "请在来源页选中文字，点击「摘录并记笔记」后再保存。"
+                  }}
+                </p>
+                <button
+                  v-if="suggestedQuote"
+                  class="note-suggestion"
+                  type="button"
+                  @click="noteQuoteDraft = suggestedQuote"
+                >
+                  选用摘录「{{ suggestedQuote }}」
+                </button>
+              </template>
               <div v-if="noteQuoteDraft" class="reader-quote-preview">
                 <blockquote class="reader-note-quote">
                   {{ noteQuoteDraft }}
@@ -928,7 +1334,8 @@ function toggleMark() {
                   v-model="noteTextDraft"
                   rows="3"
                   maxlength="1000"
-                  placeholder="记录本页要点或疑问（选中正文可自动带入摘录）"
+                  placeholder="记录自己的理解或疑问"
+                  :disabled="noteBusy"
                   required
                 />
               </label>
@@ -936,7 +1343,9 @@ function toggleMark() {
                 <button
                   type="submit"
                   class="primary"
-                  :disabled="noteBusy || !noteTextDraft.trim()"
+                  :disabled="
+                    noteBusy || !noteTextDraft.trim() || !noteQuoteDraft.trim()
+                  "
                 >
                   {{ noteBusy ? "保存中…" : "保存" }}
                 </button>
@@ -969,7 +1378,12 @@ function toggleMark() {
             </template>
             <template v-else>
               <p
-                v-if="!remoteNotes.length && !noteComposerOpen"
+                v-if="
+                  !remoteNotes.length &&
+                  !noteComposerOpen &&
+                  !notesLoading &&
+                  !notesReadError
+                "
                 class="ep-empty"
               >
                 暂无笔记。
@@ -979,20 +1393,21 @@ function toggleMark() {
                   v-for="note in remoteNotes"
                   :key="note.id"
                   class="ep-row-card ep-fields"
+                  :class="{ 'is-active-note': activeNoteId === note.id }"
                 >
                   <div class="ep-card-head">
                     <button
                       type="button"
-                      class="note-page-btn"
-                      @click="openNote(note.page)"
+                      class="ep-btn-sm tone-teal"
+                      @click="openNote(note)"
                     >
-                      第 {{ note.page }} 页
+                      定位第 {{ note.page }} 页
                     </button>
                     <div class="ep-actions note-ops">
                       <template v-if="confirmDeleteNoteId === note.id">
                         <button
                           type="button"
-                          class="note-op-btn note-op-danger"
+                          class="ep-btn-sm tone-danger"
                           :disabled="noteBusy"
                           @click="removeRemoteNote(note)"
                         >
@@ -1000,7 +1415,7 @@ function toggleMark() {
                         </button>
                         <button
                           type="button"
-                          class="note-op-btn"
+                          class="ep-btn-sm"
                           :disabled="noteBusy"
                           @click="confirmDeleteNoteId = ''"
                         >
@@ -1010,7 +1425,7 @@ function toggleMark() {
                       <template v-else>
                         <button
                           type="button"
-                          class="note-op-btn"
+                          class="ep-btn-sm tone-indigo"
                           :disabled="noteBusy"
                           @click="startEditNote(note)"
                         >
@@ -1018,7 +1433,7 @@ function toggleMark() {
                         </button>
                         <button
                           type="button"
-                          class="note-op-btn note-op-danger"
+                          class="ep-btn-sm tone-danger"
                           :disabled="noteBusy"
                           @click="confirmDeleteNoteId = note.id"
                         >
@@ -1027,9 +1442,14 @@ function toggleMark() {
                       </template>
                     </div>
                   </div>
-                  <blockquote v-if="note.quote" class="reader-note-quote">
+                  <button
+                    v-if="note.quote"
+                    type="button"
+                    class="reader-note-quote reader-note-quote-btn"
+                    @click="openNote(note)"
+                  >
                     {{ note.quote }}
-                  </blockquote>
+                  </button>
                   <form
                     v-if="editingNoteId === note.id"
                     class="ep-fields"
@@ -1064,7 +1484,7 @@ function toggleMark() {
             </template>
           </template>
           <button
-            class="reader-summary-link"
+            class="tone-indigo reader-summary-link"
             type="button"
             @click="summaryVisible = true"
           >
@@ -1073,7 +1493,7 @@ function toggleMark() {
         </aside>
       </div>
     </template>
-    <article v-else class="ep-card">
+    <article v-else class="ep-card reader-empty-state">
       <h2>{{ selected ? "暂无可阅读资料" : "请先选择课程" }}</h2>
       <div class="ep-actions">
         <RouterLink
@@ -1087,14 +1507,26 @@ function toggleMark() {
 </template>
 
 <style scoped>
+.reader-empty-state {
+  display: grid;
+  justify-items: start;
+  gap: 18px;
+}
+.reader-empty-state h2,
+.reader-empty-state .ep-actions {
+  margin: 0;
+}
 .reader-controls {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-5);
 }
-.reader-controls label {
-  min-width: 125px;
-  max-width: 245px;
+.reader-controls label:not(.reader-material-select) {
+  width: clamp(195px, 16vw, 240px);
+}
+.reader-controls .reader-material-select {
+  width: clamp(248px, 23vw, 380px);
 }
 .reader-context {
   display: grid;
@@ -1108,7 +1540,7 @@ function toggleMark() {
 .reader-context button,
 .reader-progress {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .reader-mode-dot {
   width: 8px;
@@ -1116,7 +1548,7 @@ function toggleMark() {
   margin-inline: 4px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 4px var(--soft);
+  box-shadow: var(--focus);
 }
 .reader-mode-dot[data-mode="fragment"] {
   background: #ac7229;
@@ -1127,16 +1559,17 @@ function toggleMark() {
 .reader-progress {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   white-space: nowrap;
 }
 .reader-grid {
   display: grid;
-  grid-template-columns: minmax(136px, 210px) minmax(0, 1fr) minmax(
+  grid-template-columns: clamp(132px, 10.5vw, 168px) minmax(0, 1fr) clamp(
       270px,
-      336px
+      22vw,
+      320px
     );
-  gap: 12px;
+  gap: var(--space-3);
   align-items: start;
 }
 .reader-grid.reader-expanded {
@@ -1172,7 +1605,7 @@ function toggleMark() {
 .reader-outline ol {
   padding: 9px;
   margin: 0;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .reader-outline button {
   width: 100%;
@@ -1187,7 +1620,7 @@ function toggleMark() {
   border-color: var(--soft-line);
 }
 .read-icon {
-  color: var(--positive);
+  color: var(--muted);
 }
 .reader-pane {
   overflow: hidden;
@@ -1197,6 +1630,18 @@ function toggleMark() {
 .reader-pagination {
   padding: 10px 13px;
 }
+.reader-page-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-ui);
+  font-weight: 600;
+  color: var(--muted);
+}
+.reader-page-select {
+  width: 124px;
+  min-width: 124px;
+}
 .reader-toolbar {
   background: var(--surface-alt);
 }
@@ -1204,32 +1649,46 @@ function toggleMark() {
   overflow-wrap: anywhere;
 }
 .reader-paper {
-  background: var(--surface-alt);
-  border-block: 1px solid var(--line);
-  padding: clamp(12px, 2.1vw, 26px);
+  background: var(--surface);
+  border-block: 1px solid var(--line-soft);
+  padding: 0;
+}
+.reader-pdf {
+  display: block;
+  width: 100%;
+  min-height: min(65vh, 720px);
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.reader-shortcut {
+  margin-block: 6px;
+  font-size: var(--text-caption);
 }
 .reader-paper:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .reader-toolbar button {
-  min-height: 28px;
+  min-height: var(--control-sm);
   padding: 0 9px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .reader-sheet {
   max-width: 760px;
   margin: 0 auto;
-  background: var(--surface-elevated);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  min-height: 600px;
-  padding: clamp(24px, 3.6vw, 46px) clamp(24px, 4vw, 54px);
-  box-shadow: 0 4px 18px rgba(17, 29, 44, 0.05);
+  min-height: 540px;
+  padding: clamp(18px, 2vw, 30px);
+}
+.reader-note-form .note-suggestion {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.65;
+  padding: 8px 12px;
 }
 .reader-sheet-meta {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   letter-spacing: 0.04em;
 }
 .reader-sheet-head {
@@ -1257,17 +1716,17 @@ function toggleMark() {
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   margin-top: 20px;
   padding-top: 15px;
   border-top: 1px solid var(--line);
 }
 .reader-companion {
-  padding: 12px;
+  padding: var(--space-3);
 }
 .reader-companion .ep-tabs button {
   flex: 1;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .reader-companion .ep-tabs .ep-badge {
   padding-inline: 5px;
@@ -1287,26 +1746,49 @@ function toggleMark() {
   border-inline-start: 2px solid var(--accent);
   background: var(--surface);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.5;
+}
+.reader-note-quote-btn {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  text-align: left;
+  white-space: normal;
+  font-weight: 450;
+  border-radius: var(--radius-sm);
+}
+.reader-points-scope {
+  margin-top: 10px;
+}
+.reader-point-card {
+  display: grid;
+  gap: 6px;
+}
+.reader-point-sources {
+  margin-top: 2px;
+}
+.is-active-note {
+  border-color: var(--teal-line);
+  background: color-mix(in srgb, var(--teal) 5%, var(--surface-alt));
 }
 .reader-quote-preview {
   display: grid;
-  gap: 4px;
+  gap: var(--space-1);
   justify-items: start;
 }
 .note-page-btn {
   min-height: 26px;
   padding: 2px 8px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .note-ops {
-  gap: 4px;
+  gap: var(--space-1);
 }
 .note-op-btn {
   min-height: 26px;
   padding: 2px 7px;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   border-color: transparent;
   background: transparent;
   color: var(--muted);
@@ -1325,14 +1807,14 @@ function toggleMark() {
 }
 .reader-note-text {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-ui);
   line-height: 1.6;
   white-space: pre-wrap;
 }
 .reader-summary-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(300px, 0.75fr);
-  gap: 16px;
+  gap: var(--space-4);
   align-items: stretch;
 }
 .reader-summary-grid .ep-card {
@@ -1345,7 +1827,7 @@ function toggleMark() {
   margin: 24px auto 0;
   padding: 12px 20px;
   border: 1px solid var(--soft-line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--soft);
   color: var(--accent);
   font-weight: 700;
@@ -1381,7 +1863,7 @@ function toggleMark() {
 }
 .map-branches li {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   background: var(--surface);
 }
 .map-branches button {
@@ -1413,6 +1895,35 @@ function toggleMark() {
     grid-template-columns: 135px minmax(0, 1fr) 260px;
   }
 }
+@media (min-width: 981px) and (max-width: 1190px) {
+  .reader-grid {
+    grid-template-columns: minmax(0, 1fr) 258px;
+  }
+  .reader-grid.reader-expanded {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .reader-outline {
+    grid-column: 1/-1;
+    position: static;
+    display: flex;
+    align-items: center;
+  }
+  .reader-outline header {
+    padding: 8px 14px;
+    border: 0;
+    border-right: 1px solid var(--line);
+    flex: none;
+  }
+  .reader-outline ol {
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding: 8px;
+  }
+  .reader-outline li {
+    flex: none;
+  }
+}
 @media (max-width: 980px) {
   .reader-grid {
     grid-template-columns: 122px minmax(0, 1fr);
@@ -1438,6 +1949,66 @@ function toggleMark() {
   }
   .reader-companion {
     grid-column: auto;
+  }
+}
+.reader-original {
+  max-width: none;
+  padding: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.reader-original .reader-sheet-meta,
+.reader-original .reader-shortcut {
+  padding-inline: 16px;
+  margin: 0;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.reader-original .reader-sheet-meta {
+  padding-top: 12px;
+  justify-content: start;
+  gap: 14px;
+}
+.reader-original .reader-shortcut {
+  padding-block: 4px 12px;
+}
+.reader-original .reader-sheet-head {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  margin: 0;
+  padding: 8px 14px 8px 0;
+  justify-content: flex-end;
+}
+.reader-original .reader-sheet-head h2 {
+  font-size: var(--text-ui);
+  max-width: min(15ch, 14vw);
+  line-height: 1.5;
+}
+.reader-original :is(.pdf-stage, .reader-finish) {
+  grid-column: 1/-1;
+}
+.reader-original .pdf-stage {
+  min-height: 260px;
+}
+.reader-original .pdf-stage p {
+  margin-block: 10px;
+}
+.reader-original .pdf-stage:has(.pdf-host:empty) {
+  text-align: center;
+  padding-top: 60px;
+}
+@media (max-width: 1250px) {
+  .reader-original {
+    display: block;
+  }
+  .reader-original .reader-sheet-head {
+    justify-content: space-between;
+    padding: 0 16px 12px;
+  }
+  .reader-original .reader-sheet-head h2 {
+    max-width: none;
   }
 }
 </style>

@@ -6973,6 +6973,12 @@
             "$ref": "#/components/schemas/SourceRef"
           "minItems": 1
           "maxItems": 5
+        "highlights":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/ReasonText"
+          "minItems": 0
+          "maxItems": 5
       "required":
         - "type"
         - "text"
@@ -6993,6 +6999,12 @@
             "$ref": "#/components/schemas/SourceRef"
           "minItems": 0
           "maxItems": 0
+        "highlights":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/ReasonText"
+          "minItems": 0
+          "maxItems": 5
       "required":
         - "type"
         - "text"

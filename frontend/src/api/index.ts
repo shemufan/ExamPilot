@@ -8,7 +8,15 @@ if (import.meta.env.PROD && mockEnabled) {
 }
 
 const client = createApiClient(mockEnabled);
-export const apiClient = createApiClient(false);
+let onSessionRejected: (() => void) | undefined;
+
+export function onUnauthorizedSession(handler: () => void) {
+  onSessionRejected = handler;
+}
+
+export const apiClient = createApiClient(false, (path) => {
+  if (path !== "/users/me" && path !== "/sessions") onSessionRejected?.();
+});
 export const checkApiHealth = () => client.get<HealthResponse>("/health");
 export const checkDatabaseHealth = () =>
   client.get<DatabaseHealthResponse>("/health/db");

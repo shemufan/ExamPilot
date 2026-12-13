@@ -108,7 +108,9 @@ onMounted(() => {
       <div>
         <h1 id="progress-title">学习进度</h1>
       </div>
-      <RouterLink class="ep-button" to="/plan">打开复习计划</RouterLink>
+      <RouterLink class="ep-button tone-teal" to="/plan"
+        >打开复习计划</RouterLink
+      >
     </header>
     <p v-if="loading" class="ep-banner" role="status">正在加载学习进度…</p>
     <p v-if="error" class="ep-error" role="alert">
@@ -129,9 +131,7 @@ onMounted(() => {
         </div>
       </article>
     </div>
-    <p v-if="ready && !display.length" class="ep-empty">
-      暂无学习记录。添加课程后可在此查看复习进度。
-    </p>
+    <p v-if="ready && !display.length" class="ep-empty">暂无学习记录</p>
     <div v-if="display.length" class="progress-layout">
       <article class="ep-card chart-panel">
         <header class="ep-card-head">
@@ -139,7 +139,7 @@ onMounted(() => {
           <span class="chart-legend"><i></i>已完成 <i></i>已排定</span>
         </header>
         <p v-if="!display.some((row) => row.scheduledMinutes)" class="ep-empty">
-          确认复习计划后可查看课程的计划与完成时长。
+          暂无排定复习时长
         </p>
         <ul v-else class="ep-list bar-chart">
           <li v-for="row in display" :key="row.courseId">
@@ -270,9 +270,9 @@ onMounted(() => {
 .chart-legend {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 9px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .chart-legend i {
   width: 8px;
@@ -287,8 +287,8 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(75px, 1fr));
   align-items: end;
-  gap: 16px;
-  margin: 22px 0 6px;
+  gap: var(--space-4);
+  margin: var(--space-6) 0 8px;
   padding: 16px 14px 4px;
   background: repeating-linear-gradient(
     to top,
@@ -301,7 +301,7 @@ onMounted(() => {
 .bar-chart li {
   display: grid;
   justify-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   text-align: center;
 }
 .bar-pair {
@@ -310,7 +310,7 @@ onMounted(() => {
   display: flex;
   align-items: end;
   justify-content: center;
-  gap: 8px;
+  gap: var(--space-2);
   border-bottom: 1px solid var(--line);
 }
 .bar-pair span {
@@ -326,7 +326,7 @@ onMounted(() => {
 .bar-pair small {
   position: absolute;
   inset: auto -6px calc(100% + 3px);
-  font-size: 10px;
+  font-size: var(--text-caption);
   color: var(--muted);
 }
 .progress-mastery-list {
@@ -337,16 +337,16 @@ onMounted(() => {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .progress-code {
   width: 40px;
   height: 40px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 650;
   letter-spacing: 0.04em;
   color: var(--accent);
   background: var(--soft);
@@ -366,10 +366,10 @@ onMounted(() => {
 .progress-callout {
   margin: 16px 0 0;
   padding: 11px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--warning-soft);
   color: var(--warning);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .progress-courses {
   align-items: stretch;
@@ -381,15 +381,19 @@ onMounted(() => {
 }
 .progress-stat {
   display: flex;
-  gap: 12px;
+  gap: var(--space-3);
   align-items: center;
-  min-height: 96px;
+  min-height: 88px;
+  font-variant-numeric: tabular-nums;
 }
 .progress-course {
   display: grid;
   gap: 10px;
 }
 .progress-details {
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+  font-variant-numeric: tabular-nums;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;

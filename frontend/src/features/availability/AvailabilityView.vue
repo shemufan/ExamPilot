@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
 import { mockEnabled } from "../../api";
-import { ApiError } from "../../api/errors";
+import AppSelect from "../../components/AppSelect.vue";
 import type { components } from "../../types/api.generated";
+import {
+  formatPlanImpactReasons,
+  formatUserError,
+} from "../../workspace/jobPresentation";
 import {
   getAvailability,
   saveAvailability,
@@ -12,6 +17,10 @@ import {
 type Schema = components["schemas"];
 
 const weekdayNames = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+const weekdayOptions = weekdayNames.map((label, idx) => ({
+  label,
+  value: idx + 1,
+}));
 
 const revision = ref(0);
 const timezone = ref("Asia/Shanghai");
@@ -28,6 +37,16 @@ const notice = ref("");
 const impactReasons = ref<string[]>([]);
 const affectedTaskCount = ref(0);
 const savedSnapshot = ref("");
+const route = useRoute();
+const planLink = computed(() => ({
+  path: "/plan",
+  query: { planCourse: route.query.planCourse },
+}));
+const hasSlots = computed(
+  () =>
+    weeklySlots.value.length > 0 ||
+    dateOverrides.value.some((day) => day.slots.length > 0),
+);
 
 function parseSlotMinutes(value: string) {
   if (value === "24:00") return 24 * 60;
@@ -165,12 +184,7 @@ async function load() {
     }));
     savedSnapshot.value = JSON.stringify(draftPayload.value);
   } catch (cause) {
-    error.value =
-      cause instanceof ApiError
-        ? `${cause.code} · ${cause.message}`
-        : cause instanceof Error
-          ? cause.message
-          : "无法读取可用学习时间。";
+    error.value = formatUserError(cause, "无法读取可用学习时间。");
   } finally {
     loading.value = false;
   }
@@ -213,28 +227,30 @@ function removeOverrideSlot(overrideIndex: number, slotIndex: number) {
 }
 
 async function submit() {
-  if (mockEnabled || saving.value || issues.value.length) return;
+  if (mockEnabled || loading.value || saving.value || issues.value.length)
+    return;
   saving.value = true;
   error.value = "";
   notice.value = "";
   impactReasons.value = [];
   affectedTaskCount.value = 0;
   try {
-    const response = await saveAvailability(draftPayload.value);
+    const submitted = draftPayload.value;
+    const response = await saveAvailability(submitted);
     revision.value = response.availability.revision;
-    savedSnapshot.value = JSON.stringify(draftPayload.value);
-    notice.value = `可用时间已保存（修订 r${revision.value}）。`;
+    savedSnapshot.value = JSON.stringify({
+      ...submitted,
+      revision: revision.value,
+    });
+    notice.value = "可用时间已保存。";
     if (response.planImpact.reviewSuggested) {
-      impactReasons.value = response.planImpact.reasons;
+      impactReasons.value = formatPlanImpactReasons(
+        response.planImpact.reasons,
+      );
       affectedTaskCount.value = response.planImpact.affectedTaskKeys.length;
     }
   } catch (cause) {
-    error.value =
-      cause instanceof ApiError
-        ? `${cause.code} · ${cause.message}`
-        : cause instanceof Error
-          ? cause.message
-          : "保存可用时间失败。";
+    error.value = formatUserError(cause, "保存可用时间失败。");
   } finally {
     saving.value = false;
   }
@@ -248,9 +264,7 @@ async function submit() {
         <h1 id="availability-title">学习可用时间</h1>
       </div>
     </header>
-    <p v-if="mockEnabled" class="ep-hint">
-      当前为本地演示模式，未连接真实后端。
-    </p>
+    <p v-if="mockEnabled" class="ep-hint">本地演示模式</p>
     <p v-if="loading" role="status">正在加载可用时间配置…</p>
     <p v-if="error" class="ep-error" role="alert">
       {{ error }}
@@ -267,15 +281,14 @@ async function submit() {
           >建议检查或重规划当前计划（受影响任务
           {{ affectedTaskCount }} 项）：</strong
         >
-        <RouterLink class="ep-button" to="/plan">前往复习计划</RouterLink>
+        <RouterLink class="ep-button tone-teal" :to="planLink"
+          >前往复习计划</RouterLink
+        >
       </div>
       <ul v-if="impactReasons.length" class="ep-list">
         <li v-for="reason in impactReasons" :key="reason">{{ reason }}</li>
       </ul>
     </div>
-    <p v-if="!mockEnabled && revision === 0 && !loading" class="ep-hint">
-      当前尚未保存过可用时间（revision=0），完成首次设置后才可生成正式计划。
-    </p>
 
     <form class="ep-card ep-fields" @submit.prevent="submit">
       <div class="ep-grid">
@@ -312,7 +325,7 @@ async function submit() {
               v-for="preset in weeklyPresets"
               :key="preset.label"
               type="button"
-              class="availability-preset-btn"
+              class="ep-btn-sm tone-indigo"
               @click="applyWeeklyPreset(preset.slots)"
             >
               {{ preset.label }}
@@ -320,28 +333,32 @@ async function submit() {
             <button
               v-if="weeklySlots.length > 1"
               type="button"
-              class="availability-preset-btn"
+              class="ep-btn-sm"
               @click="sortWeeklySlots"
             >
               按星期排序
             </button>
           </div>
         </div>
+        <p
+          v-if="!mockEnabled && !loading && !hasSlots"
+          class="ep-banner"
+          role="status"
+        >
+          当前没有可排程的时段。请选择上方预设，或添加每周时段、特殊日期时段后保存。
+        </p>
         <ul v-if="weeklySlots.length" class="ep-list slot-list">
           <li
             v-for="(slot, index) in weeklySlots"
             :key="index"
             class="ep-actions slot-row"
           >
-            <select v-model.number="slot.weekday" class="ep-control">
-              <option
-                v-for="(label, idx) in weekdayNames"
-                :key="label"
-                :value="idx + 1"
-              >
-                {{ label }}
-              </option>
-            </select>
+            <AppSelect
+              v-model="slot.weekday"
+              class="slot-weekday-select"
+              :options="weekdayOptions"
+              aria-label="星期"
+            />
             <input v-model="slot.start" type="time" class="ep-control" />
             <span class="slot-sep">至</span>
             <input
@@ -351,16 +368,18 @@ async function submit() {
             />
             <button
               type="button"
-              class="slot-remove"
+              class="ep-btn-sm tone-danger slot-remove"
               @click="removeWeeklySlot(index)"
             >
               删除
             </button>
           </li>
         </ul>
-        <p v-else class="ep-empty">暂未设置每周时段，可点击下方按钮添加。</p>
+        <p v-else class="ep-empty">暂无每周时段</p>
         <div class="availability-section-action">
-          <button type="button" @click="addWeeklySlot">+ 添加每周时段</button>
+          <button type="button" class="tone-teal" @click="addWeeklySlot">
+            + 添加每周时段
+          </button>
         </div>
       </div>
 
@@ -398,7 +417,7 @@ async function submit() {
               /></label>
               <button
                 type="button"
-                class="slot-remove"
+                class="ep-btn-sm tone-danger slot-remove"
                 @click="removeOverride(oIndex)"
               >
                 删除覆盖日
@@ -419,7 +438,7 @@ async function submit() {
                 />
                 <button
                   type="button"
-                  class="slot-remove"
+                  class="ep-btn-sm tone-danger slot-remove"
                   @click="removeOverrideSlot(oIndex, sIndex)"
                 >
                   移除时段
@@ -427,14 +446,20 @@ async function submit() {
               </li>
             </ul>
             <div class="availability-section-action">
-              <button type="button" @click="addOverrideSlot(oIndex)">
+              <button
+                type="button"
+                class="tone-teal"
+                @click="addOverrideSlot(oIndex)"
+              >
                 + 为该日添加时段
               </button>
             </div>
           </li>
         </ul>
         <div class="availability-section-action">
-          <button type="button" @click="addOverride">+ 添加特殊日期覆盖</button>
+          <button type="button" class="tone-indigo" @click="addOverride">
+            + 添加特殊日期覆盖
+          </button>
         </div>
       </div>
 
@@ -446,12 +471,22 @@ async function submit() {
         <button
           class="primary"
           type="submit"
-          :disabled="mockEnabled || saving || issues.length > 0"
+          :disabled="mockEnabled || saving || loading || issues.length > 0"
         >
           {{ saving ? "正在保存…" : "保存可用时间" }}
         </button>
-        <span v-if="!mockEnabled" class="ep-hint"
-          >当前修订 r{{ revision }}</span
+        <RouterLink
+          v-if="
+            !mockEnabled &&
+            !loading &&
+            !saving &&
+            hasSlots &&
+            revision &&
+            !hasUnsavedChanges
+          "
+          class="ep-button"
+          :to="planLink"
+          >返回复习计划</RouterLink
         >
         <span
           v-if="hasUnsavedChanges"
@@ -474,7 +509,7 @@ async function submit() {
 }
 .availability-section-head p {
   margin: 4px 0 0;
-  font-size: 12.5px;
+  font-size: var(--text-ui);
 }
 .slot-list,
 .override-list {
@@ -482,32 +517,26 @@ async function submit() {
   gap: 10px;
 }
 .slot-row {
-  padding: 10px 12px;
-  border: 1px solid var(--line-soft);
-  border-radius: 8px;
-  background: var(--surface-alt);
-  gap: 10px;
+  padding: 12px 0;
+  gap: 12px;
+  border-bottom: 1px solid var(--line-soft);
+  font-variant-numeric: tabular-nums;
+}
+.slot-weekday-select {
+  width: 112px;
+  min-width: 112px;
 }
 .slot-sep {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-ui);
 }
 .slot-remove {
   margin-inline-start: auto;
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted);
-  font-weight: 550;
-}
-.slot-remove:hover:not(:disabled) {
-  color: var(--danger);
-  background: var(--danger-soft);
-  border-color: transparent;
 }
 .override-card {
-  padding: 16px;
+  padding: var(--space-4);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   background: var(--surface-alt);
 }
 .override-card .slot-row {
@@ -515,7 +544,7 @@ async function submit() {
 }
 .override-head {
   align-items: flex-end;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .availability-section-action {
   display: flex;
@@ -525,10 +554,11 @@ async function submit() {
   padding-top: 16px;
   border-top: 1px solid var(--line-soft);
 }
-.availability-preset-btn {
-  min-height: 28px;
-  padding: 2px 10px;
-  font-size: 12px;
-  color: var(--muted);
+.slot-row:focus-within {
+  border-bottom-color: var(--accent);
+}
+.slot-row:last-child {
+  padding-bottom: 4px;
+  border: 0;
 }
 </style>

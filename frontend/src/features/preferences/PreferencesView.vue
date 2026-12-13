@@ -2,7 +2,12 @@
 import { Aim, Close, Moon, Sunny, Timer } from "@element-plus/icons-vue";
 import { onMounted, ref, watch } from "vue";
 import { mockEnabled } from "../../api";
-import { studyModes, usePreferences } from "../../workspace/preferences";
+import AppSelect from "../../components/AppSelect.vue";
+import {
+  studyModes,
+  usePreferences,
+  type LocalPreferences,
+} from "../../workspace/preferences";
 import { useSession } from "../../workspace/session";
 
 const props = defineProps<{ embedded?: boolean }>();
@@ -10,7 +15,6 @@ const emit = defineEmits<{ close: [] }>();
 const { user } = useSession();
 const {
   preferences,
-  revision,
   syncing,
   saving,
   syncError,
@@ -19,9 +23,19 @@ const {
   savePreferencesRemote,
 } = usePreferences();
 const draft = ref({ ...preferences.value });
+let baseline = { ...preferences.value };
 const saved = ref(false);
+function changedFields() {
+  return Object.fromEntries(
+    (Object.keys(draft.value) as (keyof LocalPreferences)[])
+      .filter((key) => draft.value[key] !== baseline[key])
+      .map((key) => [key, draft.value[key]]),
+  ) as Partial<LocalPreferences>;
+}
 watch(preferences, (next) => {
-  draft.value = { ...next };
+  const edits = changedFields();
+  baseline = { ...next };
+  draft.value = { ...next, ...edits };
 });
 onMounted(() => {
   if (!mockEnabled && user.value) {
@@ -30,38 +44,22 @@ onMounted(() => {
     });
   }
 });
-const themes = {
-  blue: { label: "学习蓝", color: "#2f5c82" },
-  teal: { label: "沉静青", color: "#237b73" },
-  orange: { label: "暖橙", color: "#aa6428" },
-} as const;
-const appearances = {
-  light: "浅色",
-  dark: "夜间",
-  system: "跟随系统",
-} as const;
+const modeOptions = (["focus", "fragment", "sprint"] as const).map((value) => ({
+  value,
+  label: studyModes[value].label,
+}));
+const themeOptions = [
+  { value: "blue", label: "学习蓝" },
+  { value: "teal", label: "沉静青" },
+  { value: "orange", label: "暖橙" },
+] as const;
+const appearanceOptions = [
+  { value: "light", label: "浅色" },
+  { value: "dark", label: "夜间" },
+  { value: "system", label: "跟随系统" },
+] as const;
 async function save() {
-  const patch = { ...draft.value };
-  const payload =
-    patch.mode === preferences.value.mode &&
-    patch.autoSprint === preferences.value.autoSprint &&
-    patch.sprintDays === preferences.value.sprintDays
-      ? {
-          theme: patch.theme,
-          appearance: patch.appearance,
-          preferredTaskMinutes: patch.preferredTaskMinutes,
-          fontSize: patch.fontSize,
-        }
-      : patch.mode === preferences.value.mode
-        ? {
-            theme: patch.theme,
-            appearance: patch.appearance,
-            autoSprint: patch.autoSprint,
-            sprintDays: patch.sprintDays,
-            preferredTaskMinutes: patch.preferredTaskMinutes,
-            fontSize: patch.fontSize,
-          }
-        : patch;
+  const payload = changedFields();
 
   if (!mockEnabled && user.value) {
     try {
@@ -94,9 +92,6 @@ async function save() {
           :id="embedded ? 'dialog-preferences-title' : 'preferences-title'"
           >偏好设置</component
         >
-        <p v-if="!mockEnabled && user" class="ep-muted">
-          云端同步 · 修订 r{{ revision }}
-        </p>
       </div>
       <button
         v-if="embedded"
@@ -133,12 +128,14 @@ async function save() {
       </div>
       <div class="prefs-grid">
         <label
-          >常用学习模式<select v-model="draft.mode">
-            <option v-for="(mode, id) in studyModes" :key="id" :value="id">
-              {{ mode.label }}
-            </option>
-          </select></label
-        >
+          >常用学习模式
+          <AppSelect
+            v-model="draft.mode"
+            :options="modeOptions"
+            aria-label="常用学习模式"
+            :teleported="!embedded"
+          />
+        </label>
         <label
           >冲刺模式提前（1–30 天）<input
             v-model.number="draft.sprintDays"
@@ -153,7 +150,7 @@ async function save() {
         ><input
           v-model="draft.autoSprint"
           type="checkbox"
-        />考前自动进入冲刺模式（关闭即保存为 0 天）</label
+        />考前自动进入冲刺模式</label
       >
       <div class="prefs-section">
         <span class="ep-metric-icon"
@@ -165,19 +162,23 @@ async function save() {
       </div>
       <div class="prefs-grid">
         <label
-          >主题颜色<select v-model="draft.theme">
-            <option v-for="(theme, id) in themes" :key="id" :value="id">
-              {{ theme.label }}
-            </option>
-          </select></label
-        >
+          >主题颜色（当前浏览器）
+          <AppSelect
+            v-model="draft.theme"
+            :options="themeOptions"
+            aria-label="主题颜色（当前浏览器）"
+            :teleported="!embedded"
+          />
+        </label>
         <label
-          >界面明暗<select v-model="draft.appearance">
-            <option v-for="(label, id) in appearances" :key="id" :value="id">
-              {{ label }}
-            </option>
-          </select></label
-        >
+          >界面明暗
+          <AppSelect
+            v-model="draft.appearance"
+            :options="appearanceOptions"
+            aria-label="界面明暗"
+            :teleported="!embedded"
+          />
+        </label>
         <label
           >阅读字号（12–24 px）<input
             v-model.number="draft.fontSize"
@@ -186,6 +187,12 @@ async function save() {
             max="24"
             required
         /></label>
+      </div>
+      <div class="prefs-section">
+        <span class="ep-metric-icon"><Timer aria-hidden="true" /></span>
+        <h3>排程设置</h3>
+      </div>
+      <div class="prefs-grid">
         <label
           >单次任务偏好（15–120 分钟）<input
             v-model.number="draft.preferredTaskMinutes"
@@ -193,24 +200,18 @@ async function save() {
             min="15"
             max="120"
             required
-        /></label>
+          />
+          <small class="ep-muted"
+            >仅保存时长偏好，暂不影响计划中的任务时长。</small
+          >
+        </label>
+        <RouterLink
+          to="/availability"
+          class="ep-button tone-teal prefs-link"
+          @click="embedded && emit('close')"
+          >配置学习可用时间</RouterLink
+        >
       </div>
-      <div class="prefs-preview">
-        <span :style="{ backgroundColor: themes[draft.theme].color }"></span
-        >外观预览 · {{ themes[draft.theme].label }} ·
-        {{ appearances[draft.appearance] }} · {{ draft.fontSize }}px · 单次
-        {{ draft.preferredTaskMinutes }} 分钟
-      </div>
-      <div class="prefs-section">
-        <span class="ep-metric-icon"><Timer aria-hidden="true" /></span>
-        <h3>排程设置</h3>
-      </div>
-      <RouterLink
-        to="/availability"
-        class="ep-button prefs-link"
-        @click="embedded && emit('close')"
-        >配置学习可用时间</RouterLink
-      >
       <div class="prefs-actions">
         <span v-if="saved" role="status">已保存</span>
         <button v-if="embedded" type="button" @click="emit('close')">
@@ -226,16 +227,18 @@ async function save() {
 
 <style scoped>
 .prefs:not(.prefs-embedded) {
-  max-width: 630px;
+  max-width: 760px;
+  overflow: clip;
+  box-shadow: var(--shadow);
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 .prefs-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   padding: 19px 21px 14px;
   border-bottom: 1px solid var(--line-soft);
 }
@@ -243,7 +246,7 @@ async function save() {
   font-size: 18px;
 }
 .prefs-header button {
-  padding: 4px;
+  padding: var(--space-1);
   min-width: 32px;
   min-height: 32px;
   border-color: transparent;
@@ -251,7 +254,7 @@ async function save() {
 }
 .prefs-header p {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .prefs-form {
   padding: 18px 21px 0;
@@ -259,50 +262,40 @@ async function save() {
 .prefs-section {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--canvas);
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 4px 0 12px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--text-heading);
 }
 .prefs-section small {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .prefs-section .ep-metric-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
+  width: 22px;
+  height: 22px;
+  background: transparent;
+  border: none;
+  color: var(--accent);
 }
 .prefs-grid {
+  align-items: start;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-.prefs-preview {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--muted);
-  border-radius: 8px;
-  font-size: 12px;
-}
-.prefs-preview span {
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
+  gap: var(--space-4);
 }
 .prefs-link {
   justify-self: start;
+  align-self: center;
 }
 .prefs-actions {
   display: flex;
   align-items: center;
   justify-content: end;
-  gap: 8px;
+  gap: var(--space-2);
   margin: 4px -21px 0;
+  flex-wrap: wrap;
   padding: 14px 21px;
   border-top: 1px solid var(--line-soft);
   background: var(--surface-alt);
