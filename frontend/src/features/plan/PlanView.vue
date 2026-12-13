@@ -25,7 +25,9 @@ import {
 } from "../../workspace/jobPresentation";
 import { browserState } from "../../workspace/storage";
 import type { components } from "../../types/api.generated";
-import { getJob } from "../materials/data";
+import { getJob, retryJob } from "../materials/data";
+import { getAvailability } from "../availability/data";
+import { checkPlanningTime } from "./planningTime";
 import {
   consentCoversCourses,
   listActiveConsentsByPurpose,
@@ -73,6 +75,11 @@ const activePlanConsents = ref<Schema["ModelConsent"][]>([]);
 const consentRecovery = ref(false);
 const viewingHistory = ref<Schema["PlanVersion"] | null>(null);
 const pendingJobId = ref("");
+const failedJob = ref<Schema["FailedJob"] | null>(null);
+const availability = ref<Schema["Availability"] | null>(null);
+const checkingTime = ref(false);
+const timeError = ref("");
+const checkedAt = ref(Date.now());
 const pendingJobStatus = ref("");
 const loading = ref(false);
 const busy = ref(false);
@@ -132,6 +139,38 @@ const calendarTasks = computed(() =>
 const selectedPlanCourses = computed(() =>
   courses.value.filter((course) => planCourseIds.value.includes(course.id)),
 );
+const availabilityLink = computed(() => ({
+  path: "/availability",
+  query: { planCourse: planCourseIds.value },
+}));
+const timeIssue = computed(() =>
+  availability.value && selectedPlanCourses.value.length
+    ? checkPlanningTime(
+        availability.value,
+        selectedPlanCourses.value,
+        checkedAt.value,
+      )
+    : null,
+);
+const timeBlocked = computed(
+  () => checkingTime.value || !!timeError.value || !!timeIssue.value?.blocked,
+);
+async function checkTime() {
+  if (mockEnabled || checkingTime.value) return false;
+  checkingTime.value = true;
+  timeError.value = "";
+  try {
+    availability.value = await getAvailability();
+    checkedAt.value = Date.now();
+    return !timeIssue.value?.blocked;
+  } catch (cause) {
+    availability.value = null;
+    timeError.value = formatError(cause, "无法读取学习时段，请重新检查。");
+    return false;
+  } finally {
+    checkingTime.value = false;
+  }
+}
 const calendarScopeName = computed(() => {
   const ids = new Set(visible.value.map((task) => task.courseId));
   return courses.value
@@ -139,11 +178,20 @@ const calendarScopeName = computed(() => {
     .map((course) => course.name)
     .join("、");
 });
+const initialScope = computed(() => {
+  const saved = route.query.planCourse;
+  if (saved) return [saved].flat().filter((id): id is string => !!id);
+  return remote.value?.courseIds ?? [];
+});
 watch(
-  courses,
-  (items) => {
+  [courses, initialScope],
+  ([items, scope], previous) => {
     const available = new Set(items.map((course) => course.id));
-    planCourseIds.value = planCourseIds.value.filter((id) => available.has(id));
+    const ids =
+      scope.length && (previous?.[1] !== scope || !planCourseIds.value.length)
+        ? scope
+        : planCourseIds.value;
+    planCourseIds.value = [...new Set(ids.filter((id) => available.has(id)))];
     if (!planCourseIds.value.length && items.length) {
       const initial =
         items.find((course) => course.id === selected.value?.id) ?? items[0];
@@ -196,6 +244,7 @@ async function checkPlanConsent(courseIds: string[]) {
 watch(
   planCourseIds,
   (ids) => {
+    failedJob.value = null;
     if (consentRecovery.value) {
       consentRecovery.value = false;
       error.value = "";
@@ -391,7 +440,7 @@ async function refresh() {
         : drafts.find((item) => item.status === "draft");
     if (activeDraft) {
       remoteDraft.value = await getPlanDraft(activeDraft.draftId);
-      if (requested) {
+      if (requested || !remote.value) {
         viewingHistory.value = null;
         showDraft.value = true;
       }
@@ -411,6 +460,7 @@ async function refresh() {
 onMounted(() => {
   void loadCourses();
   void refresh();
+  void checkTime();
 });
 watch(
   () => route.query.draft,
@@ -441,8 +491,11 @@ watch(pendingJobId, (jobId, _, onCleanup) => {
         remoteDraft.value = generated;
         viewingHistory.value = null;
         showDraft.value = true;
-        notice.value = "新计划草案已生成，请核对差异与冲突后显式确认发布。";
+        notice.value = generated.canConfirm
+          ? "草案已生成，核对安排后即可确认发布。"
+          : "";
       } else if (job.status === "failed" || job.status === "cancelled") {
+        failedJob.value = job.status === "failed" && job.canRetry ? job : null;
         notice.value = "";
         error.value = `计划生成${job.status === "failed" ? "失败" : "已取消"}：${job.error.message}`;
       }
@@ -462,12 +515,30 @@ watch(pendingJobId, (jobId, _, onCleanup) => {
   void tick();
 });
 
+async function retryPlanJob() {
+  const job = failedJob.value;
+  if (!job?.canRetry || busy.value || pendingJobId.value) return;
+  busy.value = true;
+  try {
+    const receipt = await retryJob(job.jobId, crypto.randomUUID());
+    failedJob.value = null;
+    error.value = "";
+    pendingJobId.value = receipt.jobId;
+  } catch (cause) {
+    if (cause instanceof ApiError && !cause.retryable) failedJob.value = null;
+    error.value = formatError(cause, "重试未成功，请检查计划输入。");
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function startRemoteDraft(mode: "initial" | "replan" | "manual") {
   if (
     mockEnabled ||
     busy.value ||
     loading.value ||
     pendingJobId.value ||
+    timeBlocked.value ||
     (mode !== "manual" && !planConsentReady.value)
   )
     return;
@@ -481,6 +552,8 @@ async function startRemoteDraft(mode: "initial" | "replan" | "manual") {
   consentRecovery.value = false;
   notice.value = "";
   try {
+    if (!(await checkTime())) return;
+    failedJob.value = null;
     if (mode === "initial") {
       const receipt = await requestInitialPlan(courseIds, crypto.randomUUID());
       pendingJobId.value = receipt.jobId;
@@ -730,10 +803,31 @@ const versionSelectOptions = computed(() => [
 function draftTaskTitle(taskKey: string) {
   return (
     remoteDraft.value?.tasks.find((item) => item.taskKey === taskKey)?.title ??
+    remoteDraft.value?.unscheduledTasks.find((item) => item.taskKey === taskKey)
+      ?.title ??
     remote.value?.tasks.find((item) => item.taskKey === taskKey)?.title ??
     taskKey
   );
 }
+const draftSummary = computed(() => {
+  const current = remoteDraft.value;
+  if (!current || !showDraft.value) return "";
+  if (current.stale)
+    return "草案已过期，请根据最新的学习时段和课程范围重新生成。";
+  if (current.canConfirm) return "计划草案等待确认";
+  const missed = current.unscheduledTasks.filter(
+    (task) => task.required,
+  ).length;
+  const gap = current.gapMinutes;
+  if (!missed) return "草案存在排程冲突，暂不可发布。";
+  return (
+    "有 " +
+    missed +
+    " 项必做任务未排入" +
+    (gap && gap > 0 ? "，考前至少还需 " + gap + " 分钟" : "") +
+    "。"
+  );
+});
 </script>
 
 <template>
@@ -821,6 +915,37 @@ function draftTaskTitle(taskKey: string) {
         </div>
       </fieldset>
 
+      <div v-if="checkingTime && !availability" role="status">
+        正在检查考前学习时段…
+      </div>
+      <div
+        v-else-if="timeError || timeIssue"
+        class="ep-banner ep-card-head"
+        role="status"
+      >
+        <span>{{ timeError || timeIssue?.message }}</span>
+        <div class="ep-actions">
+          <RouterLink
+            v-if="timeIssue"
+            class="ep-button ep-btn-sm"
+            :to="
+              timeIssue.target === '/courses' ? '/courses' : availabilityLink
+            "
+          >
+            {{
+              timeIssue.target === "/courses" ? "设置考试时间" : "设置学习时段"
+            }}
+          </RouterLink>
+          <button
+            type="button"
+            class="ep-btn-sm"
+            :disabled="checkingTime || busy"
+            @click="checkTime"
+          >
+            重新检查
+          </button>
+        </div>
+      </div>
       <div class="plan-generate-actions ep-actions">
         <a v-if="pendingJobId" href="#plan-job" class="ep-button"
           >正在生成 · 查看进度</a
@@ -832,6 +957,7 @@ function draftTaskTitle(taskKey: string) {
           :disabled="
             busy ||
             loading ||
+            timeBlocked ||
             !planCourseIds.length ||
             planConsentReady !== true
           "
@@ -846,6 +972,7 @@ function draftTaskTitle(taskKey: string) {
             :disabled="
               busy ||
               loading ||
+              timeBlocked ||
               !planCourseIds.length ||
               planConsentReady !== true
             "
@@ -856,7 +983,7 @@ function draftTaskTitle(taskKey: string) {
           <button
             type="button"
             class="tone-indigo"
-            :disabled="busy || loading || !planCourseIds.length"
+            :disabled="busy || loading || timeBlocked || !planCourseIds.length"
             @click="startRemoteDraft('manual')"
           >
             手动改期草案
@@ -870,7 +997,16 @@ function draftTaskTitle(taskKey: string) {
     </p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="error" class="ep-error" role="alert">
-      {{ error }} <button type="button" @click="refresh">重试</button>
+      {{ error }}
+      <button
+        v-if="failedJob?.canRetry"
+        type="button"
+        :disabled="busy"
+        @click="retryPlanJob"
+      >
+        重试排程
+      </button>
+      <button v-else type="button" @click="refresh">刷新计划</button>
     </p>
     <div v-if="consentRecovery" class="ep-banner plan-consent-recovery">
       <div>
@@ -895,7 +1031,18 @@ function draftTaskTitle(taskKey: string) {
     >
       <div class="ep-row">
         <Warning class="ep-icon" aria-hidden="true" />
-        <strong>计划草案等待确认</strong>
+        <strong>{{ draftSummary || "有尚未处理的计划草案" }}</strong>
+        <RouterLink
+          v-if="
+            showDraft &&
+            remoteDraft &&
+            !remoteDraft.stale &&
+            remoteDraft.feasibility === 'proven_insufficient'
+          "
+          class="ep-button ep-btn-sm"
+          :to="availabilityLink"
+          >调整学习时段</RouterLink
+        >
       </div>
       <a v-if="showDraft" href="#draft-decision" class="ep-button ep-btn-sm"
         >查看变更与冲突 →</a
@@ -962,7 +1109,13 @@ function draftTaskTitle(taskKey: string) {
             </template>
           </FullCalendar>
         </div>
-        <p v-if="!visible.length && !loading" class="ep-empty">暂无任务</p>
+        <p v-if="!visible.length && !loading" class="ep-empty">
+          {{
+            showDraft && remoteDraft?.unscheduledTasks.length
+              ? "草案中没有任务排入日历，请查看未排入原因。"
+              : "暂无任务"
+          }}
+        </p>
         <p
           v-else-if="visible.length && !calendarTasks.length"
           class="ep-empty"
@@ -1305,7 +1458,7 @@ function draftTaskTitle(taskKey: string) {
           <div class="plan-version-links">
             <RouterLink
               class="ep-button tone-teal plan-shortcut-btn"
-              to="/availability"
+              :to="availabilityLink"
               ><Timer
                 class="ep-icon"
                 aria-hidden="true"

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
 import { mockEnabled } from "../../api";
 import AppSelect from "../../components/AppSelect.vue";
 import type { components } from "../../types/api.generated";
@@ -36,6 +37,16 @@ const notice = ref("");
 const impactReasons = ref<string[]>([]);
 const affectedTaskCount = ref(0);
 const savedSnapshot = ref("");
+const route = useRoute();
+const planLink = computed(() => ({
+  path: "/plan",
+  query: { planCourse: route.query.planCourse },
+}));
+const hasSlots = computed(
+  () =>
+    weeklySlots.value.length > 0 ||
+    dateOverrides.value.some((day) => day.slots.length > 0),
+);
 
 function parseSlotMinutes(value: string) {
   if (value === "24:00") return 24 * 60;
@@ -216,16 +227,21 @@ function removeOverrideSlot(overrideIndex: number, slotIndex: number) {
 }
 
 async function submit() {
-  if (mockEnabled || saving.value || issues.value.length) return;
+  if (mockEnabled || loading.value || saving.value || issues.value.length)
+    return;
   saving.value = true;
   error.value = "";
   notice.value = "";
   impactReasons.value = [];
   affectedTaskCount.value = 0;
   try {
-    const response = await saveAvailability(draftPayload.value);
+    const submitted = draftPayload.value;
+    const response = await saveAvailability(submitted);
     revision.value = response.availability.revision;
-    savedSnapshot.value = JSON.stringify(draftPayload.value);
+    savedSnapshot.value = JSON.stringify({
+      ...submitted,
+      revision: revision.value,
+    });
     notice.value = "可用时间已保存。";
     if (response.planImpact.reviewSuggested) {
       impactReasons.value = formatPlanImpactReasons(
@@ -265,7 +281,7 @@ async function submit() {
           >建议检查或重规划当前计划（受影响任务
           {{ affectedTaskCount }} 项）：</strong
         >
-        <RouterLink class="ep-button tone-teal" to="/plan"
+        <RouterLink class="ep-button tone-teal" :to="planLink"
           >前往复习计划</RouterLink
         >
       </div>
@@ -324,6 +340,13 @@ async function submit() {
             </button>
           </div>
         </div>
+        <p
+          v-if="!mockEnabled && !loading && !hasSlots"
+          class="ep-banner"
+          role="status"
+        >
+          当前没有可排程的时段。请选择上方预设，或添加每周时段、特殊日期时段后保存。
+        </p>
         <ul v-if="weeklySlots.length" class="ep-list slot-list">
           <li
             v-for="(slot, index) in weeklySlots"
@@ -448,10 +471,23 @@ async function submit() {
         <button
           class="primary"
           type="submit"
-          :disabled="mockEnabled || saving || issues.length > 0"
+          :disabled="mockEnabled || saving || loading || issues.length > 0"
         >
           {{ saving ? "正在保存…" : "保存可用时间" }}
         </button>
+        <RouterLink
+          v-if="
+            !mockEnabled &&
+            !loading &&
+            !saving &&
+            hasSlots &&
+            revision &&
+            !hasUnsavedChanges
+          "
+          class="ep-button"
+          :to="planLink"
+          >返回复习计划</RouterLink
+        >
         <span
           v-if="hasUnsavedChanges"
           class="ep-badge"
