@@ -922,19 +922,12 @@ onMounted(reloadAll);
 .home-mode {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 16px;
   align-items: center;
-  min-height: 96px;
-  padding: 16px 20px;
-  border: 1px solid var(--line);
-  border-inline-start: 3px solid var(--accent);
-  border-radius: 10px;
-  background: linear-gradient(
-    90deg,
-    var(--surface) 45%,
-    color-mix(in srgb, var(--accent) 5%, var(--surface))
-  );
-  box-shadow: var(--shadow);
+  gap: 16px;
+  padding: 18px var(--space-6);
+  background: var(--soft);
+  border: 1px solid var(--soft-line);
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
 }
 .home-mode .ep-metric-icon {
   width: 44px;
@@ -952,7 +945,7 @@ onMounted(reloadAll);
 .home-mode p {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .home-mode-links {
   display: flex;
@@ -965,13 +958,13 @@ onMounted(reloadAll);
 }
 .home-workflow summary {
   cursor: pointer;
-  padding: 20px;
-  font-size: 16px;
+  padding: var(--space-5);
+  font-size: var(--text-heading);
 }
 .home-workflow summary::after {
   content: "展开";
   color: var(--accent);
-  font-size: 13px;
+  font-size: var(--text-ui);
 }
 .home-workflow[open] summary::after {
   content: "收起";
@@ -984,22 +977,24 @@ onMounted(reloadAll);
 .home-panel header > a {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   text-decoration: none;
 }
 .home-stats {
   gap: 0;
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-top: 0;
+  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
   overflow: hidden;
   box-shadow: var(--shadow);
-  margin-block: 18px 20px;
+  margin: 0 0 20px;
 }
 .home-stat {
   display: flex;
   align-items: center;
   gap: 13px;
-  min-height: 104px;
+  min-height: 92px;
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -1010,21 +1005,11 @@ onMounted(reloadAll);
   border-inline-end: 0;
 }
 .home-stat .ep-metric-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 9px;
-}
-.home-stat[data-tone="slate"] .ep-metric-icon {
-  color: #557483;
-  background: color-mix(in srgb, #557483 12%, var(--surface));
-}
-.home-stat[data-tone="green"] .ep-metric-icon {
-  color: var(--positive);
-  background: var(--positive-soft);
-}
-.home-stat[data-tone="amber"] .ep-metric-icon {
-  color: var(--warning);
-  background: var(--warning-soft);
+  width: 32px;
+  height: 32px;
+  color: var(--muted);
+  background: none;
+  border: none;
 }
 .home-stat .ep-stat-label {
   margin: 0 0 4px;
@@ -1033,9 +1018,11 @@ onMounted(reloadAll);
   align-self: end;
   margin-inline-start: auto;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
   text-align: end;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .home-stat[data-tone="green"] .home-stat-note {
   color: var(--positive);
@@ -1052,10 +1039,10 @@ onMounted(reloadAll);
   margin-top: 20px;
 }
 .home-upper {
-  grid-template-columns: minmax(0, 1.83fr) minmax(260px, 1fr);
+  grid-template-columns: minmax(0, 1.75fr) minmax(260px, 1fr);
 }
 .home-lower {
-  grid-template-columns: minmax(0, 1.67fr) minmax(260px, 1fr);
+  grid-template-columns: minmax(0, 1.75fr) minmax(260px, 1fr);
 }
 .home-grid > .home-panel {
   padding: 0;
@@ -1063,10 +1050,13 @@ onMounted(reloadAll);
   margin: 0;
 }
 .home-panel header {
-  min-height: 74px;
+  min-height: 62px;
   padding: 16px 21px;
 }
 .home-panel .ep-empty {
+  display: grid;
+  align-content: center;
+  min-height: 108px;
   margin: 0 18px 18px;
 }
 .home-task-list {
@@ -1092,7 +1082,7 @@ onMounted(reloadAll);
 .home-task .home-check {
   min-height: 22px;
   width: 22px;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   padding: 0;
 }
 .home-task[data-done="true"] .home-check {
@@ -1109,21 +1099,14 @@ onMounted(reloadAll);
   display: grid;
   gap: 2px;
   min-width: 0;
-  padding-inline-start: 12px;
-  border-inline-start: 3px solid var(--accent-fill);
+
   overflow-wrap: anywhere;
-}
-.home-task:nth-child(even) .home-task-info {
-  border-inline-start-color: var(--accent-alt);
-}
-.home-task[data-optional="true"] .home-task-info {
-  border-inline-start-color: #c88932;
 }
 .home-task-info small,
 .home-task time,
 .home-course-list small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .home-task time {
   display: flex;
@@ -1133,7 +1116,7 @@ onMounted(reloadAll);
 }
 .workflow-copy {
   margin: 0 21px 10px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .home-pipeline {
   margin: 0 21px;
@@ -1154,7 +1137,7 @@ onMounted(reloadAll);
 .home-pipeline .ep-metric-icon {
   width: 29px;
   height: 29px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   background: var(--surface-alt);
   color: var(--muted);
   position: relative;
@@ -1172,7 +1155,7 @@ onMounted(reloadAll);
   gap: 11px;
   color: var(--ink);
   text-decoration: none;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   padding-inline: 4px;
   transition: background 0.14s ease;
 }
@@ -1182,7 +1165,7 @@ onMounted(reloadAll);
 .home-pipeline small {
   display: block;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .workflow-note {
   display: flex;
@@ -1193,28 +1176,28 @@ onMounted(reloadAll);
   background: var(--surface-alt);
   border: 1px solid var(--line-soft);
   color: var(--muted);
-  border-radius: 8px;
-  font-size: 12px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-caption);
 }
 .home-course-list,
 .home-review {
   margin: 0 21px 20px;
-  gap: 16px;
+  gap: var(--space-4);
 }
 .home-course-list li {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr) 40px;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .course-code-badge {
   width: 40px;
   height: 40px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
-  font-size: 12px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 650;
   letter-spacing: 0.04em;
   color: var(--accent);
   background: var(--soft);
@@ -1233,7 +1216,7 @@ onMounted(reloadAll);
 }
 .home-course-list li > strong:last-child {
   text-align: right;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 .home-review .ep-meter::-webkit-progress-value {
@@ -1241,7 +1224,7 @@ onMounted(reloadAll);
 }
 .home-review strong {
   color: var(--warning);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .home-review a {
   font-weight: 650;
@@ -1249,7 +1232,7 @@ onMounted(reloadAll);
 }
 @media (max-width: 1180px) {
   .home-stat-note {
-    display: none;
+    font-weight: 500;
   }
 }
 @media (max-width: 900px) {
@@ -1269,6 +1252,18 @@ onMounted(reloadAll);
   .home-task {
     padding-inline: 12px;
     gap: 7px;
+  }
+}
+@media (max-width: 1180px) {
+  .home-stat {
+    padding: 14px;
+    gap: 8px;
+  }
+  .home-stat:nth-child(even) {
+    border-inline-end: none;
+  }
+  .home-stat:nth-child(n + 3) {
+    border-top: 1px solid var(--line-soft);
   }
 }
 </style>

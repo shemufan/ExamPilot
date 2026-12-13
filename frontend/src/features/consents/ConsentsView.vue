@@ -457,11 +457,13 @@ async function revoke(id: string) {
   align-items: start;
 }
 .consent-group {
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .consent-label {
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
   color: var(--muted);
 }
@@ -472,7 +474,7 @@ async function revoke(id: string) {
 .consent-course-option {
   padding: 9px 11px;
   border: 1px solid var(--line-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--surface-alt);
   cursor: pointer;
 }
@@ -484,7 +486,7 @@ async function revoke(id: string) {
 .consent-presets button {
   min-height: 28px;
   padding: 2px 10px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .consent-presets button[aria-pressed="true"] {
   background: var(--soft);
@@ -492,11 +494,12 @@ async function revoke(id: string) {
   border-color: var(--soft-line);
 }
 .consent-confirm {
+  transition: border-color var(--ease);
   padding: 11px 12px;
   border: 1px solid var(--line-soft);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--surface-alt);
-  font-size: 12.5px;
+  font-size: var(--text-ui);
   line-height: 1.5;
 }
 .consent-record-list {
@@ -522,6 +525,10 @@ async function revoke(id: string) {
 .consent-meta {
   margin: 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
+}
+.consent-confirm:has(input:checked) {
+  background: var(--soft);
+  border-color: var(--soft-line);
 }
 </style>

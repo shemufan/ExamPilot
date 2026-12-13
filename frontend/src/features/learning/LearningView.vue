@@ -18,6 +18,9 @@ import {
   useRouter,
 } from "vue-router";
 import { mockEnabled } from "../../api";
+import { usePdfPage } from "./usePdfPage";
+import { findQuoteRange } from "./quoteRange";
+import "./pdfPage.css";
 import { ApiError } from "../../api/errors";
 import AppSelect from "../../components/AppSelect.vue";
 import { formatUserError } from "../../workspace/jobPresentation";
@@ -182,22 +185,39 @@ const displayedPoints = computed(() =>
 );
 const noteKey = computed(() => materialId.value + ":" + pageNumber.value);
 
-function findQuoteRange(
-  text: string,
-  quote: string,
-): { start: number; end: number } | null {
-  const trimmed = quote.trim();
-  if (!trimmed) return null;
-  const exact = text.indexOf(trimmed);
-  if (exact >= 0) return { start: exact, end: exact + trimmed.length };
-  const escaped = trimmed
-    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    .replace(/\s+/g, "\\s+");
-  const match = new RegExp(escaped).exec(text);
-  return match
-    ? { start: match.index, end: match.index + match[0].length }
-    : null;
+const pdfHost = ref<HTMLElement | null>(null);
+const {
+  state: pdfState,
+  rendered,
+  reloadPdf,
+} = usePdfPage(
+  pdfHost,
+  () =>
+    mockEnabled || !materialId.value ? "" : getMaterialPdfUrl(materialId.value),
+  pageNumber,
+  () => ((scale.value / 100) * preferences.value.fontSize) / 14,
+  () =>
+    activeNoteQuote.value ||
+    pageRemoteNotes.value.find((item) => item.quote)?.quote ||
+    "",
+);
+let locatingNote = false;
+function scrollToQuote() {
+  if (!locatingNote || !activeNoteQuote.value) return;
+  const marker = rendered.value?.querySelector(".pdf-highlight");
+  if (
+    !rendered.value &&
+    pdfState.value !== "image" &&
+    pdfState.value !== "failed"
+  )
+    return;
+  locatingNote = false;
+  sourceNotice.value = marker
+    ? `已跳转到第 ${pageNumber.value} 页并高亮笔记摘录。`
+    : `已定位第 ${pageNumber.value} 页，未能在原页中精确定位这段摘录。`;
+  marker?.scrollIntoView({ block: "center", inline: "nearest" });
 }
+watch([rendered, pdfState], () => nextTick(scrollToQuote), { flush: "post" });
 
 const highlight = computed(() => {
   const text = page.value?.text;
@@ -228,13 +248,26 @@ function formatError(cause: unknown, fallback: string) {
 }
 function captureSelection() {
   const selectedText = window.getSelection();
-  selection.value =
+  const container = mockEnabled ? content.value : pdfHost.value;
+  const picked =
     selectedText?.anchorNode &&
     selectedText.focusNode &&
-    content.value?.contains(selectedText.anchorNode) &&
-    content.value?.contains(selectedText.focusNode)
+    container?.contains(selectedText.anchorNode) &&
+    container?.contains(selectedText.focusNode)
       ? selectedText.toString().trim().slice(0, 320)
       : "";
+  if (mockEnabled || !picked) {
+    selection.value = picked;
+    return;
+  }
+  const original = page.value?.text ?? "";
+  const match = findQuoteRange(original, picked);
+  selection.value = match
+    ? original.slice(match.start, match.end).trim().slice(0, 400)
+    : "";
+  if (!match)
+    sourceNotice.value =
+      "这段文字与资料索引不一致，请缩短选区，或在笔记中核对可用摘录。";
 }
 function validSourcesOf(point: Schema["KnowledgePoint"]) {
   return point.sources.filter((item) => item.valid);
@@ -299,7 +332,10 @@ async function openNote(
     readerText.value?.scrollTo({ top: 0 });
     return;
   }
-  if (findQuoteRange(currentText, quote)) {
+  if (!mockEnabled) {
+    locatingNote = true;
+    scrollToQuote();
+  } else if (findQuoteRange(currentText, quote)) {
     sourceNotice.value = `已跳转到第 ${targetPage} 页并高亮笔记摘录。`;
     highlightMark.value?.scrollIntoView({
       behavior: "smooth",
@@ -988,7 +1024,7 @@ const pageOptions = computed(() =>
                 type="button"
                 @click="pdfVisible = false"
               >
-                返回文本
+                返回阅读
               </button>
               <a
                 v-if="!mockEnabled"
@@ -1014,7 +1050,10 @@ const pageOptions = computed(() =>
             aria-label="当前页正文，使用左右方向键翻页"
             @keydown="handleReaderKeydown"
           >
-            <div class="reader-sheet">
+            <div
+              class="reader-sheet"
+              :class="{ 'reader-original': !mockEnabled }"
+            >
               <div class="ep-card-head reader-sheet-meta">
                 <span>{{ selected?.name }}</span
                 ><span>P.{{ page.page }} / {{ pages.length }}</span>
@@ -1044,7 +1083,27 @@ const pageOptions = computed(() =>
                   }}
                 </button>
               </div>
+              <div v-if="!mockEnabled" class="pdf-stage">
+                <p v-if="pdfState === 'loading'" role="status" class="ep-muted">
+                  正在载入 PDF 原页…
+                </p>
+                <p v-if="pdfState === 'failed'" role="alert" class="ep-error">
+                  原页载入失败，请重试或使用上方的 PDF 预览。
+                  <button type="button" @click="reloadPdf">重新载入</button>
+                </p>
+                <div
+                  ref="pdfHost"
+                  class="pdf-host"
+                  :aria-busy="pdfState === 'loading'"
+                  @pointerup="captureSelection"
+                  @keyup="captureSelection"
+                ></div>
+                <p v-if="pdfState === 'image'" class="ep-muted">
+                  此页没有可选文字。可点击「记笔记」，核对可用摘录后再保存。
+                </p>
+              </div>
               <div
+                v-else
                 ref="content"
                 class="reader-text"
                 :style="{ fontSize: readerFontSize }"
@@ -1239,7 +1298,15 @@ const pageOptions = computed(() =>
               </button>
               <template v-if="!noteQuoteDraft">
                 <p class="ep-muted">
-                  请在来源页选中文字，点击「摘录并记笔记」后再保存。
+                  {{
+                    !mockEnabled &&
+                    pdfState === "image" &&
+                    pageNumber === noteOrigin.page
+                      ? suggestedQuote
+                        ? "请对照原页核对下方索引摘录，确认无误后再选用。"
+                        : "此页没有可用摘录，暂时无法保存带原文的笔记。"
+                      : "请在来源页选中文字，点击「摘录并记笔记」后再保存。"
+                  }}
                 </p>
                 <button
                   v-if="suggestedQuote"
@@ -1247,7 +1314,7 @@ const pageOptions = computed(() =>
                   type="button"
                   @click="noteQuoteDraft = suggestedQuote"
                 >
-                  选用原文「{{ suggestedQuote }}」
+                  选用摘录「{{ suggestedQuote }}」
                 </button>
               </template>
               <div v-if="noteQuoteDraft" class="reader-quote-preview">
@@ -1451,14 +1518,15 @@ const pageOptions = computed(() =>
 }
 .reader-controls {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-5);
 }
-.reader-controls label {
-  width: clamp(145px, 12vw, 200px);
+.reader-controls label:not(.reader-material-select) {
+  width: clamp(195px, 16vw, 240px);
 }
 .reader-controls .reader-material-select {
-  width: clamp(215px, 21vw, 330px);
+  width: clamp(248px, 23vw, 380px);
 }
 .reader-context {
   display: grid;
@@ -1472,7 +1540,7 @@ const pageOptions = computed(() =>
 .reader-context button,
 .reader-progress {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .reader-mode-dot {
   width: 8px;
@@ -1480,7 +1548,7 @@ const pageOptions = computed(() =>
   margin-inline: 4px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 4px var(--soft);
+  box-shadow: var(--focus);
 }
 .reader-mode-dot[data-mode="fragment"] {
   background: #ac7229;
@@ -1491,17 +1559,17 @@ const pageOptions = computed(() =>
 .reader-progress {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   white-space: nowrap;
 }
 .reader-grid {
   display: grid;
-  grid-template-columns: minmax(136px, 168px) minmax(0, 1fr) clamp(
+  grid-template-columns: clamp(132px, 10.5vw, 168px) minmax(0, 1fr) clamp(
       270px,
       22vw,
       320px
     );
-  gap: 12px;
+  gap: var(--space-3);
   align-items: start;
 }
 .reader-grid.reader-expanded {
@@ -1537,7 +1605,7 @@ const pageOptions = computed(() =>
 .reader-outline ol {
   padding: 9px;
   margin: 0;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .reader-outline button {
   width: 100%;
@@ -1565,8 +1633,8 @@ const pageOptions = computed(() =>
 .reader-page-jump {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
+  gap: var(--space-2);
+  font-size: var(--text-ui);
   font-weight: 600;
   color: var(--muted);
 }
@@ -1594,16 +1662,16 @@ const pageOptions = computed(() =>
 }
 .reader-shortcut {
   margin-block: 6px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .reader-paper:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .reader-toolbar button {
-  min-height: 28px;
+  min-height: var(--control-sm);
   padding: 0 9px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .reader-sheet {
   max-width: 760px;
@@ -1620,7 +1688,7 @@ const pageOptions = computed(() =>
 }
 .reader-sheet-meta {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   letter-spacing: 0.04em;
 }
 .reader-sheet-head {
@@ -1648,17 +1716,17 @@ const pageOptions = computed(() =>
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   margin-top: 20px;
   padding-top: 15px;
   border-top: 1px solid var(--line);
 }
 .reader-companion {
-  padding: 12px;
+  padding: var(--space-3);
 }
 .reader-companion .ep-tabs button {
   flex: 1;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .reader-companion .ep-tabs .ep-badge {
   padding-inline: 5px;
@@ -1678,7 +1746,7 @@ const pageOptions = computed(() =>
   border-inline-start: 2px solid var(--accent);
   background: var(--surface);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.5;
 }
 .reader-note-quote-btn {
@@ -1688,7 +1756,7 @@ const pageOptions = computed(() =>
   text-align: left;
   white-space: normal;
   font-weight: 450;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .reader-points-scope {
   margin-top: 10px;
@@ -1706,21 +1774,21 @@ const pageOptions = computed(() =>
 }
 .reader-quote-preview {
   display: grid;
-  gap: 4px;
+  gap: var(--space-1);
   justify-items: start;
 }
 .note-page-btn {
   min-height: 26px;
   padding: 2px 8px;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .note-ops {
-  gap: 4px;
+  gap: var(--space-1);
 }
 .note-op-btn {
   min-height: 26px;
   padding: 2px 7px;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   border-color: transparent;
   background: transparent;
   color: var(--muted);
@@ -1739,14 +1807,14 @@ const pageOptions = computed(() =>
 }
 .reader-note-text {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-ui);
   line-height: 1.6;
   white-space: pre-wrap;
 }
 .reader-summary-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(300px, 0.75fr);
-  gap: 16px;
+  gap: var(--space-4);
   align-items: stretch;
 }
 .reader-summary-grid .ep-card {
@@ -1759,7 +1827,7 @@ const pageOptions = computed(() =>
   margin: 24px auto 0;
   padding: 12px 20px;
   border: 1px solid var(--soft-line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--soft);
   color: var(--accent);
   font-weight: 700;
@@ -1795,7 +1863,7 @@ const pageOptions = computed(() =>
 }
 .map-branches li {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   background: var(--surface);
 }
 .map-branches button {
@@ -1827,6 +1895,35 @@ const pageOptions = computed(() =>
     grid-template-columns: 135px minmax(0, 1fr) 260px;
   }
 }
+@media (min-width: 981px) and (max-width: 1190px) {
+  .reader-grid {
+    grid-template-columns: minmax(0, 1fr) 258px;
+  }
+  .reader-grid.reader-expanded {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .reader-outline {
+    grid-column: 1/-1;
+    position: static;
+    display: flex;
+    align-items: center;
+  }
+  .reader-outline header {
+    padding: 8px 14px;
+    border: 0;
+    border-right: 1px solid var(--line);
+    flex: none;
+  }
+  .reader-outline ol {
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding: 8px;
+  }
+  .reader-outline li {
+    flex: none;
+  }
+}
 @media (max-width: 980px) {
   .reader-grid {
     grid-template-columns: 122px minmax(0, 1fr);
@@ -1852,6 +1949,66 @@ const pageOptions = computed(() =>
   }
   .reader-companion {
     grid-column: auto;
+  }
+}
+.reader-original {
+  max-width: none;
+  padding: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.reader-original .reader-sheet-meta,
+.reader-original .reader-shortcut {
+  padding-inline: 16px;
+  margin: 0;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.reader-original .reader-sheet-meta {
+  padding-top: 12px;
+  justify-content: start;
+  gap: 14px;
+}
+.reader-original .reader-shortcut {
+  padding-block: 4px 12px;
+}
+.reader-original .reader-sheet-head {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  margin: 0;
+  padding: 8px 14px 8px 0;
+  justify-content: flex-end;
+}
+.reader-original .reader-sheet-head h2 {
+  font-size: var(--text-ui);
+  max-width: min(15ch, 14vw);
+  line-height: 1.5;
+}
+.reader-original :is(.pdf-stage, .reader-finish) {
+  grid-column: 1/-1;
+}
+.reader-original .pdf-stage {
+  min-height: 260px;
+}
+.reader-original .pdf-stage p {
+  margin-block: 10px;
+}
+.reader-original .pdf-stage:has(.pdf-host:empty) {
+  text-align: center;
+  padding-top: 60px;
+}
+@media (max-width: 1250px) {
+  .reader-original {
+    display: block;
+  }
+  .reader-original .reader-sheet-head {
+    justify-content: space-between;
+    padding: 0 16px 12px;
+  }
+  .reader-original .reader-sheet-head h2 {
+    max-width: none;
   }
 }
 </style>

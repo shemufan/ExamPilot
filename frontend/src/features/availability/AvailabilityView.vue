@@ -509,7 +509,7 @@ async function submit() {
 }
 .availability-section-head p {
   margin: 4px 0 0;
-  font-size: 12.5px;
+  font-size: var(--text-ui);
 }
 .slot-list,
 .override-list {
@@ -517,11 +517,10 @@ async function submit() {
   gap: 10px;
 }
 .slot-row {
-  padding: 10px 12px;
-  border: 1px solid var(--line-soft);
-  border-radius: 8px;
-  background: var(--surface-alt);
-  gap: 10px;
+  padding: 12px 0;
+  gap: 12px;
+  border-bottom: 1px solid var(--line-soft);
+  font-variant-numeric: tabular-nums;
 }
 .slot-weekday-select {
   width: 112px;
@@ -529,15 +528,15 @@ async function submit() {
 }
 .slot-sep {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-ui);
 }
 .slot-remove {
   margin-inline-start: auto;
 }
 .override-card {
-  padding: 16px;
+  padding: var(--space-4);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   background: var(--surface-alt);
 }
 .override-card .slot-row {
@@ -545,7 +544,7 @@ async function submit() {
 }
 .override-head {
   align-items: flex-end;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .availability-section-action {
   display: flex;
@@ -554,5 +553,12 @@ async function submit() {
 .availability-footer {
   padding-top: 16px;
   border-top: 1px solid var(--line-soft);
+}
+.slot-row:focus-within {
+  border-bottom-color: var(--accent);
+}
+.slot-row:last-child {
+  padding-bottom: 4px;
+  border: 0;
 }
 </style>

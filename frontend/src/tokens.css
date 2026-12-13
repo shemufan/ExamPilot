@@ -1,0 +1,80 @@
+@font-face {
+  font-family: Inter;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")
+    format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  color-scheme: light;
+  --font-ui:
+    Inter, "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI",
+    "Microsoft YaHei", system-ui, sans-serif;
+  --text-caption: 12px;
+  --text-ui: 13px;
+  --text-body: 14px;
+  --text-heading: 16px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --gutter: clamp(18px, 2.5vw, 40px);
+  --radius-sm: 5px;
+  --radius-control: 7px;
+  --radius-panel: 11px;
+  --control: 38px;
+  --control-sm: 32px;
+  --ease: 150ms cubic-bezier(0.2, 0.65, 0.3, 1);
+  --accent-base: #2854be;
+  --accent-alt: light-dark(#397977, #86c4bd);
+  --accent: light-dark(
+    var(--accent-base),
+    color-mix(in srgb, var(--accent-base) 42%, white)
+  );
+  --accent-fill: var(--accent-base);
+  --surface: light-dark(#fff, #1b222d);
+  --surface-alt: light-dark(#f6f8fb, #222b37);
+  --surface-elevated: light-dark(#fff, #252e3b);
+  --canvas: light-dark(#f4f6f9, #121821);
+  --sidebar: light-dark(#172335, #101620);
+  --ink: light-dark(#172338, #edf1f7);
+  --muted: light-dark(#556579, #acbacb);
+  --kicker: var(--muted);
+  --line: light-dark(#dce2ea, #374355);
+  --line-soft: light-dark(#e9edf3, #2e3846);
+  --input-line: light-dark(#ccd4df, #485668);
+  --soft: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  --soft-line: color-mix(in srgb, var(--accent) 32%, var(--line));
+  --positive: light-dark(#127355, #79d9bd);
+  --warning: light-dark(#92540a, #fac078);
+  --danger: light-dark(#b0283d, #ff95a5);
+  --positive-soft: color-mix(in srgb, var(--positive) 9%, var(--surface));
+  --warning-soft: color-mix(in srgb, var(--warning) 9%, var(--surface));
+  --amber-line: color-mix(in srgb, var(--warning) 24%, var(--line));
+  --danger-soft: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  --danger-line: color-mix(in srgb, var(--danger) 26%, var(--line));
+  --teal: var(--positive);
+  --teal-soft: var(--positive-soft);
+  --teal-line: color-mix(in srgb, var(--positive) 25%, var(--line));
+  --indigo: var(--accent);
+  --indigo-soft: var(--soft);
+  --indigo-line: var(--soft-line);
+  --shadow: 0 1px 2px rgb(18 36 60 / 4%);
+  --float-shadow: 0 12px 36px rgb(8 21 39 / 15%), 0 2px 6px rgb(8 21 39 / 7%);
+  --focus: 0 0 0 3px color-mix(in srgb, var(--accent) 17%, transparent);
+}
+:root[data-theme="teal"] {
+  --accent-base: #08756d;
+}
+:root[data-theme="orange"] {
+  --accent-base: #ab5015;
+}
+:root[data-appearance="dark"] {
+  color-scheme: dark;
+}
+:root[data-appearance="system"] {
+  color-scheme: light dark;
+}

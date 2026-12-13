@@ -434,8 +434,8 @@ async function handleLogout() {
 <style scoped>
 .auth-card,
 .auth-profile-card {
-  max-width: 480px;
-  padding: 26px;
+  max-width: 560px;
+  padding: var(--space-6);
 }
 .auth-submit {
   width: 100%;
@@ -445,7 +445,7 @@ async function handleLogout() {
 .auth-account-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   padding-bottom: 14px;
   border-bottom: 1px solid var(--line-soft);
 }
@@ -458,7 +458,7 @@ async function handleLogout() {
   background: var(--soft);
   border: 1px solid var(--soft-line);
   color: var(--accent);
-  font-size: 16px;
+  font-size: var(--text-heading);
   font-weight: 700;
 }
 .auth-security-row {
@@ -476,12 +476,27 @@ async function handleLogout() {
 .auth-quick-links {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--space-2);
   padding-top: 14px;
   border-top: 1px solid var(--line-soft);
 }
 .auth-quick-links .ep-button {
   width: 100%;
   padding-inline: 8px;
+}
+section:has(article.auth-card) {
+  width: min(100%, 448px);
+  margin: clamp(24px, 6vh, 72px) auto;
+}
+section:has(article.auth-card) .ep-page-head {
+  justify-content: center;
+  text-align: center;
+}
+.auth-card {
+  gap: 18px;
+  padding: clamp(20px, 2.4vw, 32px);
+}
+.auth-card input {
+  min-height: 42px;
 }
 </style>

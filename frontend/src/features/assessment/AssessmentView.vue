@@ -1581,7 +1581,7 @@ const assessmentKindOptions = [
 .result-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(260px, 0.75fr);
-  gap: 16px;
+  gap: var(--space-4);
   align-items: start;
 }
 .quiz-layout {
@@ -1598,15 +1598,15 @@ const assessmentKindOptions = [
   margin: 0;
 }
 .assessment-entry {
-  padding: 22px 24px;
+  padding: var(--space-6);
   margin-bottom: 16px;
 }
 .assessment-entry .ep-fields .quiz-count {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--text-body);
 }
 .quiz-count .assessment-count-input {
   width: 76px;
@@ -1620,7 +1620,9 @@ const assessmentKindOptions = [
   border-top: 1px solid var(--line-soft);
 }
 .decision-options button {
-  font-size: 13px;
+  border-color: transparent;
+  background: var(--surface-alt);
+  font-size: var(--text-ui);
 }
 .assessment-intro-content .ep-actions {
   margin-top: 14px;
@@ -1637,20 +1639,20 @@ const assessmentKindOptions = [
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: 15px;
+  line-height: 1.75;
 }
 .question-num {
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
   color: var(--accent);
   background: var(--soft);
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 650;
 }
 .quiz-panel .ep-fieldset .ep-list {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1690,7 +1692,7 @@ const assessmentKindOptions = [
   line-height: 1.1;
 }
 .score-ring span {
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted);
 }
 .review-card,
@@ -1723,6 +1725,10 @@ const assessmentKindOptions = [
   background: var(--surface-alt);
 }
 .ep-fieldset label {
+  transition:
+    border-color var(--ease),
+    background var(--ease);
+  overflow-wrap: anywhere;
   position: relative;
   display: flex;
   align-items: center;
@@ -1730,7 +1736,7 @@ const assessmentKindOptions = [
   gap: 10px;
   padding: 9px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   cursor: pointer;
   background: var(--surface);
   transition:
@@ -1747,13 +1753,13 @@ const assessmentKindOptions = [
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
   background: var(--surface-alt);
   color: var(--muted);
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 .ep-fieldset label:hover,
@@ -1770,11 +1776,11 @@ const assessmentKindOptions = [
   color: #ffffff;
 }
 .mastery-list {
-  gap: 12px;
+  gap: var(--space-3);
 }
 .mastery-section-head {
   align-items: flex-start;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .mastery-head-actions {
   display: grid;
@@ -1816,7 +1822,7 @@ const assessmentKindOptions = [
 .mastery-preset-btn {
   min-height: 28px;
   padding: 2px 10px;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 550;
   color: var(--muted);
   background: var(--surface);
@@ -1830,7 +1836,7 @@ const assessmentKindOptions = [
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .mastery-range {
   flex: 1 1 130px;
@@ -1851,5 +1857,11 @@ const assessmentKindOptions = [
   padding: 4px 8px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+.ep-fieldset label:has(input:checked) {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.mastery-card:focus-within {
+  border-color: var(--soft-line);
 }
 </style>

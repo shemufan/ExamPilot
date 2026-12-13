@@ -270,9 +270,9 @@ onMounted(() => {
 .chart-legend {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 9px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .chart-legend i {
   width: 8px;
@@ -287,8 +287,8 @@ onMounted(() => {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(75px, 1fr));
   align-items: end;
-  gap: 16px;
-  margin: 22px 0 6px;
+  gap: var(--space-4);
+  margin: var(--space-6) 0 8px;
   padding: 16px 14px 4px;
   background: repeating-linear-gradient(
     to top,
@@ -301,7 +301,7 @@ onMounted(() => {
 .bar-chart li {
   display: grid;
   justify-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   text-align: center;
 }
 .bar-pair {
@@ -310,7 +310,7 @@ onMounted(() => {
   display: flex;
   align-items: end;
   justify-content: center;
-  gap: 8px;
+  gap: var(--space-2);
   border-bottom: 1px solid var(--line);
 }
 .bar-pair span {
@@ -326,7 +326,7 @@ onMounted(() => {
 .bar-pair small {
   position: absolute;
   inset: auto -6px calc(100% + 3px);
-  font-size: 10px;
+  font-size: var(--text-caption);
   color: var(--muted);
 }
 .progress-mastery-list {
@@ -337,16 +337,16 @@ onMounted(() => {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .progress-code {
   width: 40px;
   height: 40px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 650;
   letter-spacing: 0.04em;
   color: var(--accent);
   background: var(--soft);
@@ -366,10 +366,10 @@ onMounted(() => {
 .progress-callout {
   margin: 16px 0 0;
   padding: 11px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--warning-soft);
   color: var(--warning);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .progress-courses {
   align-items: stretch;
@@ -381,15 +381,19 @@ onMounted(() => {
 }
 .progress-stat {
   display: flex;
-  gap: 12px;
+  gap: var(--space-3);
   align-items: center;
-  min-height: 96px;
+  min-height: 88px;
+  font-variant-numeric: tabular-nums;
 }
 .progress-course {
   display: grid;
   gap: 10px;
 }
 .progress-details {
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+  font-variant-numeric: tabular-nums;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px;

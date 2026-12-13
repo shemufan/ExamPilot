@@ -576,10 +576,10 @@ async function executeDelete() {
 
 <style scoped>
 .course-card {
-  padding: 22px;
+  padding: var(--space-5);
   display: flex;
   flex-direction: column;
-  transition: border-color 0.16s ease;
+  transition: border-color var(--ease);
 }
 .course-card:hover {
   border-color: var(--soft-line);
@@ -590,11 +590,11 @@ async function executeDelete() {
 .course-logo {
   width: 44px;
   height: 44px;
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   display: grid;
   place-items: center;
-  font-size: 12px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 650;
   letter-spacing: 0.04em;
   color: var(--accent);
   background: var(--soft);
@@ -611,7 +611,7 @@ async function executeDelete() {
 .course-eyebrow {
   display: block;
   color: var(--accent);
-  font-size: 11px;
+  font-size: var(--text-caption);
   font-weight: 650;
   letter-spacing: 0.02em;
 }
@@ -622,25 +622,24 @@ async function executeDelete() {
 .course-title-block p {
   min-height: 36px;
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--text-ui);
   line-height: 1.55;
 }
 .course-exam {
   margin-top: auto;
-  padding: 11px 12px;
-  border-radius: 9px;
-  border: 1px solid var(--line-soft);
-  background: var(--surface-alt);
+  padding: 14px 0 0;
+  border-top: 1px solid var(--line-soft);
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .course-exam strong {
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--text-ui);
   font-variant-numeric: tabular-nums;
 }
 #create-course,
 .course-form {
-  padding: 20px;
+  padding: var(--space-5);
 }
 .course-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -653,30 +652,32 @@ async function executeDelete() {
 }
 .course-metrics {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
   margin: 12px 0;
 }
 .course-metrics > div {
-  border-radius: 8px;
-  padding: 9px 11px;
-  background: var(--surface-alt);
+  padding: 6px 12px 6px 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .course-metrics strong {
-  font-size: 13px;
+  display: block;
+  font-size: var(--text-heading);
+  line-height: 1.6;
   font-variant-numeric: tabular-nums;
 }
 .course-metrics small,
 .course-exam small,
 .course-time-row small {
   display: block;
-  font-size: 11px;
+  font-size: var(--text-caption);
   color: var(--muted);
 }
 .course-primary-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+  gap: var(--space-2);
   margin-top: 14px;
 }
 .course-secondary-actions {
@@ -694,7 +695,7 @@ async function executeDelete() {
   min-height: 58px;
   display: grid;
   grid-template-columns: 30px 1fr auto;
-  gap: 12px;
+  gap: var(--space-3);
   align-items: center;
 }
 .course-time-row:not(:last-child)::after {
@@ -709,11 +710,11 @@ async function executeDelete() {
 .timeline-marker {
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
-  font-size: 11px;
-  font-weight: 750;
+  font-size: var(--text-caption);
+  font-weight: 650;
   z-index: 1;
   color: var(--accent);
   background: var(--soft);
@@ -727,7 +728,7 @@ async function executeDelete() {
 .course-time-row em {
   color: var(--accent);
   font-style: normal;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
@@ -748,11 +749,11 @@ async function executeDelete() {
 }
 .constraint-list dt {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-ui);
 }
 .constraint-list dd {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--text-ui);
   font-weight: 650;
 }
 .constraint-ok {
@@ -764,7 +765,7 @@ async function executeDelete() {
   display: grid;
   align-content: center;
   justify-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   border-style: dashed;
   background: transparent;
   box-shadow: none;
@@ -778,7 +779,7 @@ async function executeDelete() {
 .course-new .ep-metric-icon {
   width: 44px;
   height: 44px;
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
   border: 1px solid var(--line);
   color: var(--muted);
@@ -790,11 +791,11 @@ async function executeDelete() {
 }
 .course-new strong {
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--text-body);
 }
 .course-new small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 @media (max-width: 1150px) {
   .course-grid {
@@ -806,5 +807,9 @@ async function executeDelete() {
   .course-bottom {
     grid-template-columns: 1fr;
   }
+}
+.course-metrics > div + div {
+  padding-left: 16px;
+  border-left: 1px solid var(--line-soft);
 }
 </style>

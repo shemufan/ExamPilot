@@ -149,7 +149,7 @@ async function grant() {
 
 <style scoped>
 .consent-action {
-  padding: 24px;
+  padding: var(--space-6);
   max-height: calc(100dvh - 32px);
   overflow: auto;
 }

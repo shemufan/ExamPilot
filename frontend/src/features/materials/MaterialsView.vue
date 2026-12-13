@@ -1433,12 +1433,16 @@ const statuses = {
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 14px;
-  border: 1px dashed var(--soft-line);
-  padding: 22px 16px;
-  border-radius: 11px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 46%, var(--line));
+  padding: var(--space-6);
+  transition:
+    background var(--ease),
+    border-color var(--ease);
+  border-radius: var(--radius-panel);
   background: var(--surface-alt);
 }
 .materials-drop.is-dragging {
+  box-shadow: inset 0 0 0 1px var(--accent);
   background: var(--soft);
   border-color: var(--accent);
 }
@@ -1449,7 +1453,7 @@ const statuses = {
 .materials-drop .ep-metric-icon {
   width: 48px;
   height: 48px;
-  border-radius: 14px;
+  border-radius: var(--radius-panel);
 }
 .materials-doc-list {
   gap: 0;
@@ -1460,8 +1464,8 @@ const statuses = {
   display: grid;
   grid-template-columns: 38px minmax(0, 1fr);
   align-items: start;
-  gap: 12px;
-  padding: 13px 0;
+  gap: var(--space-3);
+  padding: 16px 0;
   border-bottom: 1px solid var(--line-soft);
 }
 .materials-doc-row:last-child {
@@ -1470,15 +1474,16 @@ const statuses = {
 .pdf-badge {
   width: 38px;
   height: 38px;
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   display: grid;
   place-items: center;
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 10px;
+  font-size: var(--text-caption);
   font-weight: 800;
 }
 .materials-doc-main {
+  overflow-wrap: anywhere;
   min-width: 0;
 }
 .materials-doc-main .ep-actions {
@@ -1487,7 +1492,7 @@ const statuses = {
 .materials-choice {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--space-3);
   align-items: start;
   padding: 15px;
   margin-top: 14px;
@@ -1495,7 +1500,7 @@ const statuses = {
 .materials-choice p {
   margin: 5px 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .materials-choice .ep-actions {
   margin-top: 10px;
@@ -1519,7 +1524,7 @@ const statuses = {
   width: 23px;
   height: 23px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   margin-top: 3px;
   background: var(--surface-alt);
 }

@@ -67,11 +67,11 @@ function jump(id: string) {
   min-width: 0;
   aspect-ratio: 1;
   padding: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--surface-alt);
   border-color: transparent;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 .answer-map-items button[data-answered="true"] {
@@ -80,7 +80,7 @@ function jump(id: string) {
   border-color: transparent;
 }
 .answer-map .ep-banner {
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 @media (max-width: 925px) {
   .answer-map {

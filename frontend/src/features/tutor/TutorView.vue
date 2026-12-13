@@ -986,7 +986,7 @@ function switchToSourceSearch() {
 .tutor-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
-  gap: 16px;
+  gap: var(--space-4);
   align-items: start;
 }
 .tutor-layout .ep-card {
@@ -994,7 +994,7 @@ function switchToSourceSearch() {
 }
 .tutor-sidebar {
   display: grid;
-  gap: 16px;
+  gap: var(--space-4);
 }
 .tutor-panel {
   padding: 0;
@@ -1013,7 +1013,7 @@ function switchToSourceSearch() {
 .tutor-consent-bar {
   margin-bottom: 10px;
   padding: 8px 12px;
-  font-size: 12.5px;
+  font-size: var(--text-ui);
 }
 .tutor-header small,
 .tutor-source small {
@@ -1021,7 +1021,7 @@ function switchToSourceSearch() {
   align-items: center;
   gap: 5px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .tutor-layout.without-sources {
   grid-template-columns: minmax(0, 1fr);
@@ -1030,6 +1030,7 @@ function switchToSourceSearch() {
   min-height: clamp(360px, 53vh, 530px);
 }
 .tutor-start .tutor-messages {
+  border-block: none;
   min-height: 0;
   background: var(--surface);
   display: grid;
@@ -1039,7 +1040,8 @@ function switchToSourceSearch() {
   text-align: center;
 }
 .tutor-welcome h2 {
-  font-size: 22px;
+  font-size: clamp(21px, 1.8vw, 26px);
+  letter-spacing: -0.02em;
 }
 .tutor-welcome p {
   color: var(--muted);
@@ -1063,7 +1065,7 @@ function switchToSourceSearch() {
   overflow: auto;
   scrollbar-width: thin;
   border-block: 1px solid var(--line-soft);
-  padding: 20px;
+  padding: var(--space-6);
   background: var(--surface-alt);
 }
 .tutor-message,
@@ -1105,14 +1107,14 @@ function switchToSourceSearch() {
   padding: 10px 12px;
   border: 1px solid var(--teal-line);
   border-inline-start: 3px solid var(--teal);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: color-mix(in srgb, var(--teal) 5%, var(--surface));
 }
 .tutor-excerpt.is-general-explanation {
   padding: 10px 12px;
   border: 1px dashed var(--line);
   border-inline-start: 3px solid var(--indigo);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--surface-alt);
 }
 .tutor-excerpt + .tutor-excerpt {
@@ -1127,14 +1129,14 @@ function switchToSourceSearch() {
   margin-top: 6px;
   white-space: normal;
   text-align: left;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .tutor-status {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .tutor-status p {
   margin: 0;
@@ -1143,10 +1145,10 @@ function switchToSourceSearch() {
 .tutor-limitations {
   margin: 10px 0 0;
   padding: 8px 10px 8px 24px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--warning-soft);
   color: var(--warning);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .tutor-sources {
   gap: 0;
@@ -1168,7 +1170,7 @@ function switchToSourceSearch() {
 .tutor-pdf-badge {
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
   background: var(--danger-soft);
@@ -1185,22 +1187,22 @@ function switchToSourceSearch() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .source-valid {
   color: var(--positive);
 }
 .tutor-guardrails {
-  gap: 8px;
+  gap: var(--space-2);
   margin-top: 12px;
 }
 .tutor-guardrails li {
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--line-soft);
   background: var(--surface-alt);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .tutor-materials-link {
   margin-top: 12px;
@@ -1216,13 +1218,16 @@ function switchToSourceSearch() {
   min-height: 28px;
   padding: 4px 11px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: var(--text-caption);
   color: var(--muted);
 }
 .tutor-form {
-  padding: 6px 8px;
+  transition:
+    border-color var(--ease),
+    box-shadow var(--ease);
+  padding: 8px 10px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-panel);
   background: var(--surface-elevated);
   flex-wrap: nowrap;
 }
@@ -1238,7 +1243,7 @@ function switchToSourceSearch() {
 }
 .tutor-form:focus-within {
   border-color: var(--soft-line);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: var(--focus);
 }
 @media (max-width: 890px) {
   .tutor-layout {

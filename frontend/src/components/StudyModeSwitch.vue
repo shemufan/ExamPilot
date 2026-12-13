@@ -39,7 +39,7 @@ const icons = { focus: Aim, fragment: Lightning, sprint: Timer };
 <style scoped>
 .ep-mode-feedback {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 </style>

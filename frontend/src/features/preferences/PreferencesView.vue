@@ -227,16 +227,18 @@ async function save() {
 
 <style scoped>
 .prefs:not(.prefs-embedded) {
-  max-width: 630px;
+  max-width: 760px;
+  overflow: clip;
+  box-shadow: var(--shadow);
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 .prefs-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   padding: 19px 21px 14px;
   border-bottom: 1px solid var(--line-soft);
 }
@@ -244,7 +246,7 @@ async function save() {
   font-size: 18px;
 }
 .prefs-header button {
-  padding: 4px;
+  padding: var(--space-1);
   min-width: 32px;
   min-height: 32px;
   border-color: transparent;
@@ -252,7 +254,7 @@ async function save() {
 }
 .prefs-header p {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .prefs-form {
   padding: 18px 21px 0;
@@ -260,24 +262,28 @@ async function save() {
 .prefs-section {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--canvas);
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 4px 0 12px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--text-heading);
 }
 .prefs-section small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .prefs-section .ep-metric-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
+  width: 22px;
+  height: 22px;
+  background: transparent;
+  border: none;
+  color: var(--accent);
 }
 .prefs-grid {
+  align-items: start;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--space-4);
 }
 .prefs-link {
   justify-self: start;
@@ -287,8 +293,9 @@ async function save() {
   display: flex;
   align-items: center;
   justify-content: end;
-  gap: 8px;
+  gap: var(--space-2);
   margin: 4px -21px 0;
+  flex-wrap: wrap;
   padding: 14px 21px;
   border-top: 1px solid var(--line-soft);
   background: var(--surface-alt);

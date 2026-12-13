@@ -1594,7 +1594,7 @@ const draftSummary = computed(() => {
 }
 .plan-sidebar {
   display: grid;
-  gap: 16px;
+  gap: var(--space-4);
 }
 #plan-controls {
   scroll-margin-top: 80px;
@@ -1621,12 +1621,12 @@ const draftSummary = computed(() => {
   gap: 8px 12px;
 }
 .plan-scope-label {
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .plan-generation {
   margin-bottom: 16px;
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .plan-course-scope {
   display: flex;
@@ -1635,23 +1635,25 @@ const draftSummary = computed(() => {
   gap: 10px 18px;
   min-width: 0;
   margin: 0;
-  padding: 12px;
-  border: 1px solid var(--line-soft);
-  border-radius: 9px;
-  background: var(--surface-alt);
+  padding: 12px 0 14px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
 }
 .plan-course-scope legend {
-  padding-inline: 4px;
-  font-size: 12px;
+  padding: 0;
+  font-size: var(--text-caption);
   font-weight: 650;
   color: var(--ink);
 }
 .plan-course-scope label {
+  min-height: 30px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--text-ui);
 }
 .plan-course-scope small {
   color: var(--muted);
@@ -1672,13 +1674,13 @@ const draftSummary = computed(() => {
 .plan-version-select {
   display: grid;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
   color: var(--muted);
 }
 .plan-version-row {
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--line-soft);
   background: var(--surface-alt);
 }
@@ -1687,16 +1689,16 @@ const draftSummary = computed(() => {
   display: block;
 }
 .plan-version-row strong {
-  font-size: 12.5px;
+  font-size: var(--text-ui);
 }
 .plan-version-row small {
   margin-top: 2px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .plan-draft-box {
   padding: 14px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--line-soft);
   background: var(--surface-alt);
 }
@@ -1706,7 +1708,7 @@ const draftSummary = computed(() => {
   margin: 0;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line-soft);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .plan-draft-meta dt {
   color: var(--muted);
@@ -1717,7 +1719,7 @@ const draftSummary = computed(() => {
 }
 .plan-draft-actions {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   padding-top: 4px;
 }
 .plan-draft-actions button {
@@ -1726,7 +1728,7 @@ const draftSummary = computed(() => {
 .plan-version-links {
   display: grid;
   grid-template-columns: 1.18fr 0.82fr;
-  gap: 8px;
+  gap: var(--space-2);
   padding-top: 12px;
   border-top: 1px solid var(--line-soft);
 }
@@ -1734,11 +1736,10 @@ const draftSummary = computed(() => {
   width: 100%;
   min-height: 38px;
   padding-inline: 10px;
-  box-shadow: 0 1px 2px rgba(17, 29, 44, 0.06);
+  box-shadow: var(--shadow);
 }
 .plan-shortcut-btn:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 3px 8px rgba(17, 29, 44, 0.08);
+  box-shadow: var(--shadow);
 }
 .plan-pending {
   border-color: color-mix(in srgb, #c88932 32%, var(--line));
@@ -1762,13 +1763,13 @@ const draftSummary = computed(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   margin-bottom: 14px;
 }
 .plan-calendar-shell :deep(.fc-toolbar-chunk) {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: nowrap;
 }
 .plan-calendar-shell :deep(.fc-toolbar-chunk > *) {
@@ -1786,7 +1787,7 @@ const draftSummary = computed(() => {
 .plan-calendar-shell :deep(.fc-next-button) {
   width: 32px;
   height: 32px;
-  min-height: 32px;
+  min-height: var(--control-sm);
   padding: 0;
   display: inline-grid;
   place-items: center;
@@ -1794,10 +1795,12 @@ const draftSummary = computed(() => {
 .plan-calendar-shell :deep(.fc-col-header-cell) {
   background: var(--surface-alt);
   padding: 8px 4px;
+  font-size: var(--text-ui);
+  font-weight: 600;
 }
 .plan-calendar-shell :deep(.fc-col-header-cell-cushion) {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
   text-decoration: none;
 }
@@ -1815,15 +1818,12 @@ const draftSummary = computed(() => {
   padding: 4px 6px 2px;
 }
 .plan-calendar-shell :deep(.fc-daygrid-day-number) {
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   font-weight: 600;
   color: var(--muted);
   text-decoration: none;
 }
-.plan-calendar-shell :deep(.fc-daygrid-day-frame) {
-  background: linear-gradient(var(--line-soft) 1px, transparent 1px);
-  background-size: 100% 60px;
-}
+
 .plan-calendar-shell :deep(.fc-daygrid-day-events) {
   padding: 4px 5px 8px;
   margin: 0;
@@ -1840,9 +1840,9 @@ const draftSummary = computed(() => {
   color: var(--ink);
   border: 1px solid color-mix(in srgb, var(--accent-fill) 18%, var(--line));
   border-inline-start: 3px solid var(--accent-fill);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   padding: 0;
-  box-shadow: 0 1px 2px rgba(17, 29, 44, 0.04);
+  box-shadow: var(--shadow);
   transition:
     border-color 0.14s ease,
     box-shadow 0.14s ease,
@@ -1850,8 +1850,7 @@ const draftSummary = computed(() => {
 }
 .plan-calendar-shell :deep(.fc-daygrid-event:hover) {
   border-color: var(--soft-line);
-  box-shadow: 0 3px 8px rgba(17, 29, 44, 0.07);
-  transform: translateY(-1px);
+  box-shadow: var(--shadow);
 }
 .plan-calendar-shell :deep(.fc-daygrid-event.task-secondary) {
   background: color-mix(in srgb, var(--accent-alt) 6%, var(--surface));
@@ -1865,7 +1864,7 @@ const draftSummary = computed(() => {
   display: grid;
   justify-items: start;
   align-content: start;
-  gap: 4px;
+  gap: var(--space-1);
   width: 100%;
   min-height: 68px;
   padding: 8px 6px;
@@ -1875,7 +1874,7 @@ const draftSummary = computed(() => {
   color: inherit;
   background: transparent;
   white-space: normal;
-  font-size: 12px;
+  font-size: var(--text-caption);
   line-height: 1.38;
   overflow-wrap: anywhere;
 }
@@ -1883,7 +1882,7 @@ const draftSummary = computed(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 6px;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 500;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -1900,7 +1899,7 @@ const draftSummary = computed(() => {
 }
 
 .calendar-task-content strong {
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 650;
   color: var(--ink);
 }
@@ -1910,7 +1909,7 @@ const draftSummary = computed(() => {
   justify-content: space-between;
   gap: 6px;
   width: 100%;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   flex-wrap: wrap;
   color: var(--muted);
 }
@@ -1926,7 +1925,7 @@ const draftSummary = computed(() => {
 }
 .plan-task-details summary {
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--text-ui);
   font-weight: 600;
   color: var(--accent);
 }
@@ -1970,9 +1969,9 @@ const draftSummary = computed(() => {
   background: var(--surface);
   color: var(--ink);
   border-color: var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   min-height: 32px;
-  font-size: 12px;
+  font-size: var(--text-caption);
   font-weight: 600;
   padding: 0 12px;
   box-shadow: none;
@@ -2020,7 +2019,7 @@ const draftSummary = computed(() => {
 }
 .plan-ring span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .plan-week dl {
   display: grid;
@@ -2048,5 +2047,17 @@ const draftSummary = computed(() => {
   .plan-calendar-head-actions {
     justify-content: flex-start;
   }
+}
+.plan-calendar-shell :deep(.fc-button:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.plan-calendar-shell :deep(.fc-toolbar) {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.plan-calendar-shell :deep(.fc-daygrid-day-number) {
+  font-variant-numeric: tabular-nums;
 }
 </style>
