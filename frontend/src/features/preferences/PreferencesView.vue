@@ -202,7 +202,7 @@ async function save() {
             required
           />
           <small class="ep-muted"
-            >仅保存时长偏好，暂不影响计划中的任务时长。</small
+            >生成计划时，新任务会尽量接近这个时长。已有任务的剩余时长不变。</small
           >
         </label>
         <RouterLink

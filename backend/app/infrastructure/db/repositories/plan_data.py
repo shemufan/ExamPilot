@@ -300,6 +300,8 @@ def build_planning_snapshot(
     time: Timing,
     now: datetime,
     progress: dict[str, PlanTaskProgressRow],
+    *,
+    preferred_task_minutes: int = 45,
 ) -> tuple[PlanningInput, list[str]]:
     previous = stored_tasks(current)
     completed = completion_history(previous, progress)
@@ -358,6 +360,7 @@ def build_planning_snapshot(
             )
         )
     snapshot = PlanningInput(
+        preferred_task_minutes=preferred_task_minutes,
         schema_version="1.0",
         mode="initial" if current is None else "replan",
         input_revision=user.input_revision,

@@ -8,6 +8,7 @@ from app.application.ports.contracts import ModelPort, ReadTools
 from app.application.schemas.agent import PlanningInput, PlanningOutput
 from app.application.schemas.internal import ModelRequest
 
+from .duration import split_new_tasks
 from .prompts import build_planning_messages
 from .validation import validate_input, validate_output, validate_scope
 
@@ -54,10 +55,13 @@ async def generate_plan(input: PlanningInput, tools: ReadTools, model: ModelPort
         allowed_tools=[],
         max_output_tokens=8192,
     )
-    return await generate_typed(
+    output = await generate_typed(
         model=model,
         ctx=ctx,
         request=request,
         output_type=PlanningOutput,
         validate_context=validate_context,
     )
+    result = split_new_tasks(output, snapshot.preferred_task_minutes, scope.stable_keys)
+    validate_context(result)
+    return result

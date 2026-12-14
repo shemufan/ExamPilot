@@ -698,3 +698,39 @@ def test_concurrent_plans_keep_original_bound_contexts(initial):
     by_job = {ctx.job_id: ctx for ctx, _ in fake.calls}
     assert by_job[first.job_id] is first
     assert by_job[second.job_id] is second
+
+
+@pytest.mark.parametrize(("minutes", "durations"), [(30, [30, 30, 30]), (45, [45, 45]), (90, [90])])
+def test_preferred_duration_preserves_work_and_dependencies(initial, minutes, durations):
+    snapshot, output = initial
+    snapshot.preferred_task_minutes = minutes
+    task = output.tasks[0]
+    course = next(c for c in snapshot.courses if c.course_id == task.course_id)
+    point = next(
+        p for p in course.knowledge_points if p.knowledge_point_id in task.knowledge_point_ids
+    )
+    for key in ("extra_a", "extra_b"):
+        course.knowledge_points.append(point.model_copy(update={"knowledge_point_id": key}))
+        snapshot.mastery.append(snapshot.mastery[0].model_copy(update={"knowledge_point_id": key}))
+        task.knowledge_point_ids.append(key)
+        snapshot.required_knowledge_point_ids.append(key)
+    task.estimated_minutes = 90
+    fake = fake_for(output)
+    result = run_plan(snapshot, fake)
+    assert json.loads(fake.calls[0][1].messages[1].content)["preferred_task_minutes"] == minutes
+    parts = result.tasks[: len(durations)]
+    assert [part.estimated_minutes for part in parts] == durations
+    assert [key for part in parts for key in part.knowledge_point_ids] == task.knowledge_point_ids
+    assert parts[-1].local_key == task.local_key
+    assert parts[0].dependency_keys == task.dependency_keys
+    for i in range(1, len(parts)):
+        assert parts[i].dependency_keys == [parts[i - 1].local_key]
+
+
+def test_preference_does_not_retime_existing_work(replan):
+    snapshot, output = replan
+    snapshot.preferred_task_minutes = 15
+    fake = fake_for(output)
+    result = run_plan(snapshot, fake)
+    assert json.loads(fake.calls[0][1].messages[1].content)["preferred_task_minutes"] == 15
+    assert result.tasks == output.tasks
