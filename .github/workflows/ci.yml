@@ -26,6 +26,8 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm test
+      - name: Check API calls against shared QA fixtures (Mock)
+        run: npm test -- --config ../tests/contract/vitest.config.mjs
       - run: npm run build
 
   backend:
