@@ -43,12 +43,23 @@ export const CONSENT_CATEGORY_LABELS: Record<Schema["DataCategory"], string> = {
   user_question: "用户提问内容",
 };
 
-export async function listConsents(status?: Schema["ConsentStatus"]) {
+async function consentPage(status?: Schema["ConsentStatus"], offset = 0) {
   const params = new URLSearchParams({ limit: "100" });
+  if (offset) params.set("offset", String(offset));
   if (status) params.set("status", status);
-  return (
-    await apiClient.get<Schema["ConsentList"]>(`/model-consents?${params}`)
-  ).items;
+  return apiClient.get<Schema["ConsentList"]>(`/model-consents?${params}`);
+}
+export async function listConsents(status?: Schema["ConsentStatus"]) {
+  return (await consentPage(status)).items;
+}
+export async function allActiveConsents() {
+  const { items, total } = await consentPage("active");
+  while (items.length < total) {
+    const page = await consentPage("active", items.length);
+    if (!page.items.length) break;
+    items.push(...page.items);
+  }
+  return items;
 }
 
 export async function listActiveConsentsByPurpose(

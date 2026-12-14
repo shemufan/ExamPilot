@@ -4,7 +4,7 @@ import {
   ArrowRight,
   Calendar,
   Check,
-  DataAnalysis,
+  CircleCheck,
   Document,
   Files,
   Lightning,
@@ -16,6 +16,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { apiClient, mockEnabled } from "../api";
 import { ApiError } from "../api/errors";
 import { findDraft } from "../features/assessment/answerDrafts";
+import { reviewSummary, weakThreshold } from "../features/assessment/review";
 import { listMastery } from "../features/assessment/api";
 import { demoAttempts, questionsByCourse } from "../features/assessment/demo";
 import { listKnowledge, listMaterials } from "../features/materials/data";
@@ -35,9 +36,7 @@ const overviewLoading = ref(false);
 let overviewRequest = 0;
 const overviewError = ref("");
 const unauthenticated = ref(false);
-const reviewPoints = ref<
-  { id: string; title: string; score: number; source?: Schema["SourceRef"] }[]
->([]);
+const review = ref(reviewSummary([], []));
 const reviewLoading = ref(false);
 const reviewError = ref("");
 const courseMaterials = ref<Schema["Material"][]>([]);
@@ -58,7 +57,7 @@ watch(
     materialsLoading.value = Boolean(id);
     materialsError.value = false;
     coursePoints.value = [];
-    reviewPoints.value = [];
+    review.value = reviewSummary([], []);
     reviewError.value = "";
     reviewLoading.value = Boolean(id);
     if (!id) return;
@@ -78,27 +77,7 @@ watch(
         reviewError.value = "暂时无法取得当前课程的知识点测量记录。";
         return;
       }
-      const byId = new Map(
-        points.value
-          .filter((point) => point.included)
-          .map((point) => [point.id, point]),
-      );
-      reviewPoints.value = mastery.value
-        .flatMap((item) => {
-          const point = byId.get(item.knowledgePointId);
-          return point && item.measuredScore !== null
-            ? [
-                {
-                  id: point.id,
-                  title: point.title,
-                  score: item.measuredScore,
-                  source: point.sources.find((source) => source.valid),
-                },
-              ]
-            : [];
-        })
-        .sort((a, b) => a.score - b.score)
-        .slice(0, 3);
+      review.value = reviewSummary(points.value, mastery.value);
     } finally {
       if (active) reviewLoading.value = false;
     }
@@ -125,16 +104,6 @@ const examFormat = new Intl.DateTimeFormat("zh-CN", {
 const today = computed(
   () => overview.value?.today ?? dayFormat.format(new Date()),
 );
-const greeting = computed(() => {
-  const hour = Number(timeFormat.format(new Date()).split(":")[0]);
-  return hour < 11
-    ? "早上好"
-    : hour < 14
-      ? "中午好"
-      : hour < 18
-        ? "下午好"
-        : "晚上好";
-});
 const nextExam = computed(
   () =>
     courses.value
@@ -278,15 +247,13 @@ const stats = computed(() => [
       ? Math.round((completedToday.value / requiredToday.value.length) * 100) +
         "%"
       : "必做任务",
-    icon: Aim,
     tone: "blue",
   },
   {
     title: "已完成任务时长",
-    value: ready.value ? (completedMinutes.value / 60).toFixed(1) : "—",
-    unit: ready.value ? "小时" : "",
+    value: ready.value ? completedMinutes.value : "—",
+    unit: ready.value ? "分钟" : "",
     note: "按计划估算",
-    icon: Timer,
     tone: "slate",
   },
   {
@@ -294,15 +261,13 @@ const stats = computed(() => [
     value: averageScore.value ?? "—",
     unit: averageScore.value === null ? "" : "分",
     note: averageScore.value === null ? "暂无测量" : "当前记录",
-    icon: DataAnalysis,
     tone: "green",
   },
   {
     title: "最近考试",
-    value: nextExam.value?.days ?? "—",
+    value: nextExam.value?.days ?? (ready.value ? "暂无安排" : "—"),
     unit: nextExam.value ? "天后" : "",
     note: nextExam.value?.name ?? "暂无待考课程",
-    icon: Calendar,
     tone: "amber",
   },
 ]);
@@ -326,7 +291,7 @@ const progress = computed(() =>
   }),
 );
 const activeReview = computed(() => {
-  if (!mockEnabled) return reviewPoints.value;
+  if (!mockEnabled) return review.value.weak;
   const id = selected.value?.id;
   if (!id) return [];
   const missed = demoAttempts[id]?.missedQuestionIds ?? [];
@@ -344,6 +309,11 @@ const activeReview = computed(() => {
       : [];
   });
 });
+const hasMeasurements = computed(() =>
+  mockEnabled
+    ? !!selected.value && demoAttempts[selected.value.id]?.measuredScore != null
+    : review.value.measuredCount > 0,
+);
 const reading = computed(
   () =>
     courseMaterials.value.find(
@@ -404,7 +374,7 @@ const modeCopy = computed(
         title: activeReview.value[0]
           ? "复习薄弱点 · " + activeReview.value[0].title
           : nextTask.value
-            ? nextTask.value.title + " · " + nextTask.value.minutes + " 分钟"
+            ? "下一项：" + nextTask.value.title
             : "查看接下来的复习安排",
         action: activeReview.value[0]
           ? activeReview.value[0].source
@@ -572,10 +542,6 @@ async function completeTask(key: string) {
     savingTask.value = "";
   }
 }
-const courseCode = (course: { id: string; name: string }) => {
-  if (/^[a-z0-9]{2,4}$/i.test(course.id)) return course.id.toUpperCase();
-  return course.name.trim().slice(0, 2).toUpperCase();
-};
 function reloadAll() {
   void refresh();
   void loadOverview();
@@ -604,16 +570,8 @@ onMounted(reloadAll);
   <section aria-labelledby="workspace-title" class="home">
     <header class="ep-page-head home-head">
       <div>
-        <div class="eyebrow">
-          {{ today }}<span v-if="mockEnabled"> · 演示日期</span>
-        </div>
-        <h1 id="workspace-title">
-          {{ greeting
-          }}{{ user ? `，${user.nickname}` : mockEnabled ? "，X同学" : "" }}
-        </h1>
-        <p class="intro" v-if="ready">
-          今日 {{ requiredToday.length }} 项必做任务
-        </p>
+        <h1 id="workspace-title">学习概览</h1>
+        <small v-if="mockEnabled">{{ today }} · 演示日期</small>
       </div>
       <div class="ep-actions">
         <RouterLink
@@ -696,9 +654,6 @@ onMounted(reloadAll);
         class="ep-card home-stat"
         :data-tone="item.tone"
       >
-        <span class="ep-metric-icon"
-          ><component :is="item.icon" aria-hidden="true"
-        /></span>
         <div>
           <span class="ep-stat-label">{{ item.title }}</span>
           <div class="ep-stat-value">
@@ -788,6 +743,94 @@ onMounted(reloadAll);
           </li>
         </ul>
       </article>
+      <article class="ep-card home-panel">
+        <header class="ep-card-head">
+          <h2>课程进度</h2>
+          <RouterLink class="ep-button ep-btn-sm" to="/courses"
+            >管理课程 <ArrowRight class="ep-icon" aria-hidden="true"
+          /></RouterLink>
+        </header>
+        <p v-if="!progress.length" class="ep-empty">暂无课程</p>
+        <ul v-else class="ep-list home-course-list">
+          <li v-for="course in progress" :key="course.id">
+            <div>
+              <div class="ep-card-head">
+                <strong>{{ course.name }}</strong
+                ><small>考试 · {{ course.exam }}</small>
+              </div>
+              <progress
+                v-if="course.percent !== null"
+                class="ep-meter"
+                :aria-label="course.name + '必做任务完成率'"
+                :value="course.percent"
+                max="100"
+              />
+            </div>
+            <strong>{{
+              course.percent === null ? "—" : course.percent + "%"
+            }}</strong>
+          </li>
+        </ul>
+      </article>
+    </div>
+    <div class="home-grid home-lower">
+      <article class="ep-card home-panel">
+        <header class="ep-card-head">
+          <h2>需要加强</h2>
+          <RouterLink class="ep-button ep-btn-sm tone-amber" to="/assessment"
+            >查看测评 <ArrowRight class="ep-icon" aria-hidden="true"
+          /></RouterLink>
+        </header>
+        <p v-if="reviewLoading" class="workflow-copy" role="status">
+          正在查看测量记录…
+        </p>
+        <p v-else-if="reviewError" class="ep-empty" role="alert">
+          {{ reviewError }}
+        </p>
+        <p v-else-if="!selected" class="ep-empty">选择课程后查看薄弱知识点</p>
+        <div
+          v-else-if="!activeReview.length"
+          class="review-result"
+          role="status"
+        >
+          <template v-if="hasMeasurements && !mockEnabled">
+            <strong
+              ><CircleCheck
+                class="ep-icon"
+                aria-hidden="true"
+              />已测知识点均已达标</strong
+            >
+            <p>仅显示低于 {{ weakThreshold }} 分的知识点。</p>
+          </template>
+          <p v-else-if="hasMeasurements">暂无待复习的错题来源</p>
+          <template v-else>
+            <strong>尚未测评</strong>
+            <p>完成测评后，这里会显示需要加强的知识点。</p>
+            <RouterLink class="ep-button ep-btn-sm" :to="assessmentLink">{{
+              pendingQuiz ? "继续测验" : "去测评"
+            }}</RouterLink>
+          </template>
+        </div>
+        <ul v-else class="ep-list home-review">
+          <li v-for="point in activeReview" :key="point.id">
+            <div class="ep-card-head">
+              <RouterLink
+                class="ep-button ep-btn-sm tone-teal"
+                :to="reviewLink(point)"
+                >{{ point.title }}</RouterLink
+              ><strong v-if="point.score !== null">{{ point.score }} 分</strong
+              ><span v-else class="ep-badge">错题来源</span>
+            </div>
+            <progress
+              class="ep-meter"
+              :aria-label="point.title + '测量得分'"
+              v-if="point.score !== null"
+              :value="point.score"
+              max="100"
+            />
+          </li>
+        </ul>
+      </article>
       <details
         class="ep-card home-panel home-workflow"
         :open="
@@ -831,89 +874,15 @@ onMounted(reloadAll);
         </p>
       </details>
     </div>
-    <div class="home-grid home-lower">
-      <article class="ep-card home-panel">
-        <header class="ep-card-head">
-          <h2>课程进度</h2>
-          <RouterLink class="ep-button ep-btn-sm" to="/courses"
-            >管理课程 <ArrowRight class="ep-icon" aria-hidden="true"
-          /></RouterLink>
-        </header>
-        <p v-if="!progress.length" class="ep-empty">暂无课程</p>
-        <ul v-else class="ep-list home-course-list">
-          <li
-            v-for="(course, index) in progress"
-            :key="course.id"
-            :data-alt="index % 2 === 1"
-          >
-            <span class="course-code-badge" :data-alt="index % 2 === 1">{{
-              courseCode(course)
-            }}</span>
-            <div>
-              <div class="ep-card-head">
-                <strong>{{ course.name }}</strong
-                ><small>考试 · {{ course.exam }}</small>
-              </div>
-              <progress
-                v-if="course.percent !== null"
-                class="ep-meter"
-                :aria-label="course.name + '必做任务完成率'"
-                :value="course.percent"
-                max="100"
-              />
-            </div>
-            <strong>{{
-              course.percent === null ? "—" : course.percent + "%"
-            }}</strong>
-          </li>
-        </ul>
-      </article>
-      <article class="ep-card home-panel">
-        <header class="ep-card-head">
-          <h2>需要加强</h2>
-          <RouterLink class="ep-button ep-btn-sm tone-amber" to="/assessment"
-            >查看测评 <ArrowRight class="ep-icon" aria-hidden="true"
-          /></RouterLink>
-        </header>
-        <p v-if="reviewLoading" class="workflow-copy" role="status">
-          正在查看测量记录…
-        </p>
-        <p v-else-if="reviewError || !activeReview.length" class="ep-empty">
-          {{ reviewError || "暂无待加强知识点" }}
-        </p>
-        <ul v-else class="ep-list home-review">
-          <li v-for="point in activeReview" :key="point.id">
-            <div class="ep-card-head">
-              <RouterLink
-                class="ep-button ep-btn-sm tone-teal"
-                :to="reviewLink(point)"
-                >{{ point.title }}</RouterLink
-              ><strong v-if="point.score !== null">{{ point.score }} 分</strong
-              ><span v-else class="ep-badge">错题来源</span>
-            </div>
-            <progress
-              class="ep-meter"
-              :aria-label="point.title + '测量得分'"
-              v-if="point.score !== null"
-              :value="point.score"
-              max="100"
-            />
-          </li>
-        </ul>
-      </article>
-    </div>
   </section>
 </template>
 
 <style scoped>
 .home-head {
-  margin-bottom: 25px;
-}
-.home-head .eyebrow {
-  color: var(--muted);
+  margin-bottom: 18px;
 }
 .home-head h1 {
-  margin: 11px 0 12px;
+  margin: 0;
 }
 .home .home-primary {
   min-height: 41px;
@@ -927,7 +896,7 @@ onMounted(reloadAll);
   padding: 18px var(--space-6);
   background: var(--soft);
   border: 1px solid var(--soft-line);
-  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  border-radius: var(--radius-panel);
 }
 .home-mode .ep-metric-icon {
   width: 44px;
@@ -981,38 +950,24 @@ onMounted(reloadAll);
   text-decoration: none;
 }
 .home-stats {
-  gap: 0;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-top: 0;
-  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
-  overflow: hidden;
-  box-shadow: var(--shadow);
-  margin: 0 0 20px;
+  margin: 18px 0;
 }
 .home-stat {
   display: flex;
-  align-items: center;
-  gap: 13px;
-  min-height: 92px;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  border-inline-end: 1px solid var(--line);
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
   padding: 18px 20px;
 }
-.home-stat:last-child {
-  border-inline-end: 0;
-}
-.home-stat .ep-metric-icon {
-  width: 32px;
-  height: 32px;
-  color: var(--muted);
-  background: none;
-  border: none;
-}
 .home-stat .ep-stat-label {
-  margin: 0 0 4px;
+  margin: 0 0 10px;
+  color: var(--ink);
+  font-size: var(--text-ui);
+}
+.home-stat .ep-stat-value small {
+  font-size: 0.76em;
+  color: inherit;
 }
 .home-stat-note {
   align-self: end;
@@ -1039,10 +994,36 @@ onMounted(reloadAll);
   margin-top: 20px;
 }
 .home-upper {
-  grid-template-columns: minmax(0, 1.75fr) minmax(260px, 1fr);
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
 }
 .home-lower {
-  grid-template-columns: minmax(0, 1.75fr) minmax(260px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+.review-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  padding: 0 21px 20px;
+}
+.review-result strong + p {
+  border-left: 1px solid var(--line);
+  padding-left: 18px;
+}
+.review-result strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.review-result .ep-icon {
+  color: var(--positive);
+  width: 24px;
+  height: 24px;
+}
+.review-result p {
+  color: var(--muted);
+  margin: 0;
+  line-height: 1.6;
 }
 .home-grid > .home-panel {
   padding: 0;
@@ -1086,7 +1067,7 @@ onMounted(reloadAll);
   padding: 0;
 }
 .home-task[data-done="true"] .home-check {
-  background: #49b596;
+  background: var(--accent-fill);
   color: #ffffff;
   border-color: transparent;
   opacity: 1;
@@ -1119,7 +1100,9 @@ onMounted(reloadAll);
   font-size: var(--text-caption);
 }
 .home-pipeline {
-  margin: 0 21px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0 16px 16px;
   gap: 0;
 }
 .home-pipeline li {
@@ -1128,36 +1111,34 @@ onMounted(reloadAll);
 .home-pipeline li:not(:last-child)::after {
   content: "";
   position: absolute;
-  left: 14px;
-  top: 38px;
-  bottom: -10px;
-  border-left: 1px solid var(--line);
+  left: calc(50% + 32px);
+  right: calc(-50% + 32px);
+  top: 26px;
+  border-top: 2px solid var(--line);
   pointer-events: none;
 }
 .home-pipeline .ep-metric-icon {
-  width: 29px;
-  height: 29px;
-  border-radius: var(--radius-control);
-  background: var(--surface-alt);
-  color: var(--muted);
-  position: relative;
-  z-index: 1;
+  width: 36px;
+  height: 36px;
+  background: transparent;
+  color: var(--ink);
+  border: none;
 }
-.home-pipeline li:last-child .ep-metric-icon {
-  background: var(--soft);
-  color: var(--accent);
-  border: 1px solid var(--soft-line);
+.home-pipeline .ep-metric-icon svg {
+  width: 28px;
+  height: 28px;
 }
 .home-pipeline a {
-  min-height: 52px;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 11px;
+  text-align: center;
+  gap: 6px;
   color: var(--ink);
   text-decoration: none;
   border-radius: var(--radius-control);
-  padding-inline: 4px;
-  transition: background 0.14s ease;
+  padding: 8px;
+  overflow-wrap: anywhere;
 }
 .home-pipeline a:hover {
   background: var(--surface-alt);
@@ -1186,33 +1167,19 @@ onMounted(reloadAll);
 }
 .home-course-list li {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) 40px;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-3);
 }
-.course-code-badge {
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-control);
-  display: grid;
-  place-items: center;
-  font-size: var(--text-caption);
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  color: var(--accent);
-  background: var(--soft);
-  border: 1px solid var(--soft-line);
+.home-course-list .ep-meter {
+  height: 10px;
+  margin-top: 8px;
 }
-.course-code-badge[data-alt="true"] {
-  color: var(--accent-alt);
-  background: color-mix(in srgb, var(--accent-alt) 10%, var(--surface));
-  border-color: color-mix(in srgb, var(--accent-alt) 24%, var(--line));
+.home-course-list .ep-card-head strong {
+  overflow-wrap: anywhere;
 }
 .home-course-list li .ep-meter::-webkit-progress-value {
   background: var(--accent-fill);
-}
-.home-course-list li[data-alt="true"] .ep-meter::-webkit-progress-value {
-  background: var(--accent-alt);
 }
 .home-course-list li > strong:last-child {
   text-align: right;
@@ -1236,8 +1203,7 @@ onMounted(reloadAll);
   }
 }
 @media (max-width: 900px) {
-  .home-upper,
-  .home-lower {
+  .home-upper {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -1254,16 +1220,50 @@ onMounted(reloadAll);
     gap: 7px;
   }
 }
-@media (max-width: 1180px) {
+@media (min-width: 1181px) {
+  .home-mode > div:first-of-type {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .home-mode h2 {
+    margin: 0;
+    border-left: 1px solid var(--line);
+    padding-left: 16px;
+    font-weight: 500;
+  }
+  .home-mode p {
+    margin: 0;
+  }
+}
+@media (max-width: 680px) {
   .home-stat {
     padding: 14px;
-    gap: 8px;
+    display: grid;
   }
-  .home-stat:nth-child(even) {
-    border-inline-end: none;
+  .home-stat-note {
+    margin: 0;
+    text-align: left;
   }
-  .home-stat:nth-child(n + 3) {
-    border-top: 1px solid var(--line-soft);
+  .home-pipeline {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-inline: 6px;
+  }
+  .home-pipeline li::after {
+    display: none;
+  }
+  .review-result strong + p {
+    padding: 0;
+    border: 0;
+  }
+  .home-mode {
+    padding: 14px;
+    gap: 10px;
+  }
+  .home-workflow summary {
+    padding: 16px;
+    flex-wrap: wrap;
   }
 }
 </style>

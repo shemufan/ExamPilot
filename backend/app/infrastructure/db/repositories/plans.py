@@ -57,6 +57,7 @@ from app.infrastructure.db.models.plan import (
     PlanTaskProgressRow,
     PlanVersionRow,
 )
+from app.infrastructure.db.models.preferences import PreferencesRow
 from app.infrastructure.db.models.user import UserRow
 from app.infrastructure.db.repositories.account_sessions import (
     check_csrf,
@@ -674,8 +675,16 @@ class PostgresPlans:
             await require_plan_consent(
                 database, user.id, payload.course_ids, payload.consent_id, now
             )
+            preferences = await database.get(PreferencesRow, user.id)
             snapshot, allowed = build_planning_snapshot(
-                user, current, scope, courses, time, now, progress
+                user,
+                current,
+                scope,
+                courses,
+                time,
+                now,
+                progress,
+                preferred_task_minutes=preferences.preferred_task_minutes if preferences else 45,
             )
             job = JobRow(
                 id=str(uuid4()),

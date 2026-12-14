@@ -24,7 +24,7 @@ export type LocalPreferences = {
   fontSize: number;
 };
 
-const defaults: LocalPreferences = {
+export const defaults: LocalPreferences = {
   mode: "focus",
   theme: "blue",
   appearance: "light",
@@ -88,14 +88,17 @@ let readSequence = 0;
 
 const { user } = useSession();
 
+export const autoSprintActive = computed(
+  () =>
+    preferences.value.autoSprint &&
+    !choseModeHere.value &&
+    nearestExam.value !== null &&
+    nearestExam.value >= 0 &&
+    nearestExam.value <= preferences.value.sprintDays &&
+    preferences.value.mode !== "sprint",
+);
 export const activeMode = computed(() =>
-  preferences.value.autoSprint &&
-  !choseModeHere.value &&
-  nearestExam.value !== null &&
-  nearestExam.value >= 0 &&
-  nearestExam.value <= preferences.value.sprintDays
-    ? "sprint"
-    : preferences.value.mode,
+  autoSprintActive.value ? "sprint" : preferences.value.mode,
 );
 
 export function setNearestExam(days: number | null) {

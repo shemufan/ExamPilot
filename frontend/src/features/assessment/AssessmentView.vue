@@ -13,6 +13,7 @@ import {
   useRoute,
   useRouter,
 } from "vue-router";
+import { weakThreshold } from "./review";
 import { findDraft, saveDraft, restoreAnswers } from "./answerDrafts";
 import AppSelect from "../../components/AppSelect.vue";
 import QuestionMap from "../../components/QuestionMap.vue";
@@ -640,7 +641,7 @@ const filteredMastery = computed(() =>
     if (masteryFilter.value === "unrated") return item.selfAssessment === null;
     if (masteryFilter.value === "weak") {
       const score = item.measuredScore ?? item.selfAssessment;
-      return score !== null && score < 60;
+      return score !== null && score < weakThreshold;
     }
     return true;
   }),
@@ -1133,7 +1134,7 @@ const assessmentKindOptions = [
         <h2>先选择一门课程</h2>
         <div class="ep-actions">
           <RouterLink class="ep-button primary" to="/courses"
-            >前往课程与考试</RouterLink
+            >前往我的课程</RouterLink
           >
         </div>
       </article>

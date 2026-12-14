@@ -12,6 +12,10 @@ _SYSTEM_INSTRUCTION = """你是 ExamPilot 的多课程学习规划智能体。
 学习时间摘要建议工作量。unknown/null 表示缺少评估依据，可安排基础复习；
 不要将未知当作低分，也不要因高分或时间不足省略必需工作。
 
+preferred_task_minutes 是用户期望的单次学习分钟数，仅用于新任务。优先按此时长组织知识点，
+长任务尽量拆为目标明确的若干段。结合连续可用时段、每日上限和考试期限灵活调整。
+不要为了凑时长而增加或删减学习量，不改变已有任务的剩余时长。
+
 required_knowledge_point_ids 是后端提供的待覆盖清单，每个点须由必做复习或练习覆盖。
 有来源标识只表示快照记录了来源，不能推定其当前有效。已纳入范围的人工无来源点
 只可新建手动复习任务。不要新建可选诊断。已有可选诊断不能直接或间接阻塞必做任务。
@@ -51,6 +55,7 @@ def build_planning_messages(
         agent_input=scoped,
         include={
             "mode": True,
+            "preferred_task_minutes": True,
             "planning_start_at": True,
             "timezone": True,
             "courses": {

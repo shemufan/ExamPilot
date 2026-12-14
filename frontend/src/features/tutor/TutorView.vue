@@ -501,7 +501,7 @@ function switchToSourceSearch() {
   <section aria-labelledby="tutor-title">
     <header class="ep-page-head">
       <div>
-        <h1 id="tutor-title">资料问答</h1>
+        <h1 id="tutor-title">AI 答疑</h1>
       </div>
       <label v-if="courses.length" class="ep-course-select"
         >当前资料库

@@ -247,7 +247,7 @@ async function executeDelete() {
   <section aria-labelledby="course-title">
     <header class="ep-page-head">
       <div>
-        <h1 id="course-title">课程与考试</h1>
+        <h1 id="course-title">我的课程</h1>
       </div>
       <button
         class="primary"
@@ -453,7 +453,9 @@ async function executeDelete() {
       <article class="ep-card">
         <header class="ep-card-head">
           <h2>联合规划约束</h2>
-          <RouterLink class="ep-button ep-btn-sm tone-teal" to="/availability"
+          <RouterLink
+            class="ep-button ep-btn-sm tone-teal"
+            to="/availability?from=courses"
             >调整</RouterLink
           >
         </header>
@@ -474,7 +476,9 @@ async function executeDelete() {
         <div class="ep-actions">
           <RouterLink class="ep-button tone-indigo" to="/plan"
             >打开复习日历</RouterLink
-          ><RouterLink class="ep-button tone-teal" to="/availability"
+          ><RouterLink
+            class="ep-button tone-teal"
+            to="/availability?from=courses"
             >配置可用时间</RouterLink
           >
         </div>

@@ -14,6 +14,7 @@ export const workspaceRoutes = Object.values(
 
 export function requiresAccount(path: string) {
   return (
+    path !== "/settings" &&
     path !== "/auth" &&
     path !== "/preferences" &&
     workspaceRoutes.some((route) => route.path === path)

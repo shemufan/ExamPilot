@@ -27,6 +27,7 @@ from .common import (
 
 
 class PlanningInput(StrictDTO):
+    preferred_task_minutes: Annotated[int, Field(ge=15, le=120)] = 45
     schema_version: Literal["1.0"]
     mode: Literal["initial", "replan"]
     input_revision: Annotated[int, Field(ge=1)]
