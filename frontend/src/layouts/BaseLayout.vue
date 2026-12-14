@@ -352,7 +352,10 @@ onUnmounted(() => {
           <span>ExamPilot</span>
         </RouterLink>
         <nav
-          v-if="inSettings && route.path !== '/availability'"
+          v-if="
+            inSettings &&
+            !['/availability', '/preferences'].includes(route.path)
+          "
           class="ep-crumb"
           aria-label="面包屑"
         >

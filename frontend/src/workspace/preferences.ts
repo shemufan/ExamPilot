@@ -24,7 +24,7 @@ export type LocalPreferences = {
   fontSize: number;
 };
 
-const defaults: LocalPreferences = {
+export const defaults: LocalPreferences = {
   mode: "focus",
   theme: "blue",
   appearance: "light",

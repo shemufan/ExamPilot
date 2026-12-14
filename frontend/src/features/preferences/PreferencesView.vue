@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { Aim, Close, Moon, Sunny, Timer } from "@element-plus/icons-vue";
-import { onMounted, ref, watch } from "vue";
+import { Close, Check, Right } from "@element-plus/icons-vue";
+import { onMounted, onBeforeUnmount, ref, watch, watchEffect } from "vue";
 import { mockEnabled } from "../../api";
+import { getAvailability } from "../availability/data";
 import AppSelect from "../../components/AppSelect.vue";
 import {
+  defaults,
   studyModes,
   usePreferences,
   type LocalPreferences,
@@ -76,228 +78,584 @@ async function save() {
   if (props.embedded) emit("close");
   else saved.value = true;
 }
+
+const weekly = ref("");
+onMounted(async () => {
+  if (mockEnabled || !user.value) return;
+  try {
+    const { weeklySlots } = await getAvailability();
+    const minutes = (v: string) =>
+      Number(v.slice(0, 2)) * 60 + Number(v.slice(3));
+    const total = weeklySlots.reduce(
+      (sum, t) => sum + minutes(t.end) - minutes(t.start),
+      0,
+    );
+    weekly.value = "每周 " + Number((total / 60).toFixed(2)) + " 小时";
+  } catch {
+    weekly.value = "暂无法读取";
+  }
+});
+function preview({ theme, appearance }: LocalPreferences) {
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.dataset.appearance = appearance;
+}
+watchEffect(() => preview(draft.value), { flush: "post" });
+onBeforeUnmount(() => preview(preferences.value));
+watch(
+  draft,
+  () => {
+    saved.value = false;
+  },
+  { deep: true, flush: "sync" },
+);
+function resetDefaults() {
+  draft.value = { ...defaults };
+}
+function adjust(days: number) {
+  draft.value.sprintDays = Math.min(
+    30,
+    Math.max(1, Number(draft.value.sprintDays) + days),
+  );
+}
 </script>
 <template>
-  <section
-    class="prefs"
-    :class="{ 'prefs-embedded': embedded }"
-    :aria-labelledby="
-      embedded ? 'dialog-preferences-title' : 'preferences-title'
-    "
-  >
-    <header class="prefs-header">
-      <div>
-        <component
-          :is="embedded ? 'h2' : 'h1'"
-          :id="embedded ? 'dialog-preferences-title' : 'preferences-title'"
-          >偏好设置</component
+  <div class="prefs">
+    <nav v-if="!embedded" aria-label="面包屑">
+      <RouterLink to="/settings">设置中心</RouterLink> /
+      <strong aria-current="page">偏好设置</strong>
+    </nav>
+    <form @submit.prevent="save" class="ep-card" :inert="saving">
+      <header>
+        <h1 :id="embedded ? 'dialog-preferences-title' : 'preferences-title'">
+          偏好设置
+        </h1>
+        <span class="live">实时预览已开启</span
+        ><button
+          v-if="embedded"
+          type="button"
+          aria-label="关闭"
+          @click="emit('close')"
         >
-      </div>
-      <button
-        v-if="embedded"
-        type="button"
-        aria-label="关闭"
-        autofocus
-        @click="emit('close')"
-      >
-        <Close class="ep-icon" aria-hidden="true" />
-      </button>
-    </header>
-    <form
-      class="prefs-form ep-fields"
-      @submit.prevent="save"
-      @change="saved = false"
-    >
-      <p v-if="syncing" class="ep-banner" role="status">
-        正在同步云端偏好设置…
-      </p>
+          <Close class="ep-icon" />
+        </button>
+      </header>
+      <p v-if="syncing" role="status">正在同步偏好设置…</p>
       <p v-if="syncError" class="ep-error" role="alert">
         {{ syncError }}
         <button
-          v-if="!mockEnabled && user"
           type="button"
           :disabled="syncing"
-          @click="syncPreferences()"
+          @click="syncPreferences().catch(() => {})"
         >
           刷新云端版本
         </button>
       </p>
-      <div class="prefs-section">
-        <span class="ep-metric-icon"><Aim aria-hidden="true" /></span>
-        <h3>学习模式</h3>
-      </div>
-      <div class="prefs-grid">
-        <label
-          >常用学习模式
+      <section>
+        <h2>学习模式</h2>
+        <div class="mode">
+          <label for="mode">常用学习模式</label>
           <AppSelect
+            id="mode"
             v-model="draft.mode"
             :options="modeOptions"
             aria-label="常用学习模式"
             :teleported="!embedded"
           />
-        </label>
-        <label
-          >冲刺模式提前（1–30 天）<input
-            v-model.number="draft.sprintDays"
-            type="number"
-            min="1"
-            max="30"
-            :disabled="!draft.autoSprint"
-            required
-        /></label>
-      </div>
-      <label
-        ><input
-          v-model="draft.autoSprint"
-          type="checkbox"
-        />考前自动进入冲刺模式</label
-      >
-      <div class="prefs-section">
-        <span class="ep-metric-icon"
-          ><component
-            :is="draft.appearance === 'dark' ? Moon : Sunny"
-            aria-hidden="true"
-        /></span>
-        <h3>显示外观</h3>
-      </div>
-      <div class="prefs-grid">
-        <label
-          >主题颜色（当前浏览器）
-          <AppSelect
-            v-model="draft.theme"
-            :options="themeOptions"
-            aria-label="主题颜色（当前浏览器）"
-            :teleported="!embedded"
-          />
-        </label>
-        <label
-          >界面明暗
-          <AppSelect
-            v-model="draft.appearance"
-            :options="appearanceOptions"
-            aria-label="界面明暗"
-            :teleported="!embedded"
-          />
-        </label>
-        <label
-          >阅读字号（12–24 px）<input
-            v-model.number="draft.fontSize"
-            type="number"
-            min="12"
-            max="24"
-            required
-        /></label>
-      </div>
-      <div class="prefs-section">
-        <span class="ep-metric-icon"><Timer aria-hidden="true" /></span>
-        <h3>排程设置</h3>
-      </div>
-      <div class="prefs-grid">
-        <label
-          >单次任务偏好（15–120 分钟）<input
+          <label for="days">考前冲刺提前天数</label>
+          <div class="counter">
+            <input
+              id="days"
+              v-model.number="draft.sprintDays"
+              type="number"
+              min="1"
+              max="30"
+              required
+              :disabled="!draft.autoSprint"
+            /><span>天</span
+            ><button
+              type="button"
+              aria-label="减少一天"
+              :disabled="!draft.autoSprint || draft.sprintDays <= 1"
+              @click="adjust(-1)"
+            >
+              −</button
+            ><button
+              type="button"
+              aria-label="增加一天"
+              :disabled="!draft.autoSprint || draft.sprintDays >= 30"
+              @click="adjust(1)"
+            >
+              +
+            </button>
+          </div>
+        </div>
+        <label class="toggle"
+          ><input
+            type="checkbox"
+            v-model="draft.autoSprint"
+          />考前自动进入冲刺模式</label
+        >
+      </section>
+      <section>
+        <h2>显示外观（点击即时预览）</h2>
+        <div class="tiles">
+          <button
+            v-for="opt in appearanceOptions"
+            :key="opt.value"
+            type="button"
+            class="tile"
+            :aria-pressed="draft.appearance === opt.value"
+            @click="draft.appearance = opt.value"
+          >
+            <span class="mini" :class="opt.value" aria-hidden="true"
+              ><i /><b /><em
+            /></span>
+            <Check v-if="draft.appearance === opt.value" class="selected" />{{
+              opt.label
+            }}
+          </button>
+        </div>
+        <div class="row">
+          <span>主题颜色</span>
+          <div class="colors">
+            <button
+              type="button"
+              v-for="opt in themeOptions"
+              :key="opt.value"
+              :aria-pressed="draft.theme === opt.value"
+              @click="draft.theme = opt.value"
+            >
+              <i :class="opt.value" />{{ opt.label }}
+            </button>
+          </div>
+        </div>
+        <div class="row">
+          <label for="size">阅读字号</label>
+          <div class="size">
+            <output for="size" :style="{ fontSize: draft.fontSize + 'px' }"
+              >示例文字 {{ draft.fontSize }}px</output
+            ><span>12px</span
+            ><input
+              id="size"
+              type="range"
+              min="12"
+              max="24"
+              v-model.number="draft.fontSize"
+            /><span>24px</span>
+          </div>
+        </div>
+      </section>
+      <section>
+        <h2>排程设置</h2>
+        <div class="schedule">
+          <label for="minutes">单次任务偏好（分钟）</label
+          ><input
+            id="minutes"
+            class="ep-control"
             v-model.number="draft.preferredTaskMinutes"
             type="number"
             min="15"
             max="120"
             required
-          />
-          <small class="ep-muted"
-            >生成计划时，新任务会尽量接近这个时长。已有任务的剩余时长不变。</small
+            title="15–120 分钟"
+          /><small title="新任务会尽量接近这个时长，已有任务的剩余时长不变。"
+            >时长偏好已参与排程</small
           >
-        </label>
-        <RouterLink
-          to="/availability?from=preferences"
-          class="ep-button tone-teal prefs-link"
-          @click="embedded && emit('close')"
-          >配置学习可用时间</RouterLink
-        >
-      </div>
-      <div class="prefs-actions">
-        <span v-if="saved" role="status">已保存</span>
-        <button v-if="embedded" type="button" @click="emit('close')">
-          取消
+          <RouterLink
+            to="/availability?from=preferences"
+            @click="embedded && emit('close')"
+            >学习可用时间{{ weekly ? " · " + weekly : ""
+            }}<strong><Right class="ep-icon" />配置时段</strong></RouterLink
+          >
+        </div>
+      </section>
+      <footer>
+        <span role="status">{{
+          saved
+            ? "设置已保存"
+            : mockEnabled || !user
+              ? "设置仅保存在本机"
+              : "外观变更已实时预览，保存后同步至云端（主题色仅限本机）"
+        }}</span>
+        <button type="button" @click="resetDefaults">恢复默认</button
+        ><button type="submit" class="primary" :disabled="syncing || saving">
+          {{ saving ? "保存中…" : "保存设置" }}
         </button>
-        <button class="primary" type="submit" :disabled="saving || syncing">
-          {{ saving ? "正在保存…" : "保存设置" }}
-        </button>
-      </div>
+      </footer>
     </form>
-  </section>
+  </div>
 </template>
-
 <style scoped>
-.prefs:not(.prefs-embedded) {
-  max-width: 760px;
-  overflow: clip;
-  box-shadow: var(--shadow);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
+.prefs {
+  max-width: 1020px;
+  margin: auto;
+  container-type: inline-size;
+  font-size: 14px;
 }
-.prefs-header {
+nav {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: 19px 21px 14px;
-  border-bottom: 1px solid var(--line-soft);
-}
-.prefs-header h2 {
-  font-size: 18px;
-}
-.prefs-header button {
-  padding: var(--space-1);
-  min-width: 32px;
-  min-height: 32px;
-  border-color: transparent;
-  background: transparent;
-}
-.prefs-header p {
-  margin: 4px 0 0;
-  font-size: var(--text-caption);
-}
-.prefs-form {
-  padding: 18px 21px 0;
-}
-.prefs-section {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   gap: 10px;
-  padding: 4px 0 12px;
-  border-bottom: 1px solid var(--line-soft);
-  font-size: var(--text-heading);
-}
-.prefs-section small {
+  margin-bottom: 20px;
   color: var(--muted);
-  font-size: var(--text-caption);
+  font-size: 13px;
 }
-.prefs-section .ep-metric-icon {
-  width: 22px;
-  height: 22px;
-  background: transparent;
-  border: none;
-  color: var(--accent);
+nav a {
+  color: inherit;
+  text-decoration: none;
 }
-.prefs-grid {
-  align-items: start;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
+nav strong {
+  color: var(--ink);
 }
-.prefs-link {
-  justify-self: start;
-  align-self: center;
+form.ep-card {
+  padding: 0 26px;
+  overflow: hidden;
 }
-.prefs-actions {
+header,
+footer,
+.toggle,
+.counter,
+.colors,
+.size,
+.schedule,
+.schedule a,
+.schedule strong {
   display: flex;
   align-items: center;
-  justify-content: end;
-  gap: var(--space-2);
-  margin: 4px -21px 0;
+  gap: 12px;
+}
+header {
+  padding: 24px 0;
+}
+h1 {
+  font-size: 21px;
+  margin: 0;
+}
+h2 {
+  font-size: 17px;
+  margin: 0 0 18px;
+}
+.live,
+small {
+  padding: 5px 11px;
+  border-radius: 18px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.live {
+  margin-left: auto;
+  background: var(--positive-soft);
+  color: var(--positive);
+}
+.live:before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: 50%;
+  margin-right: 7px;
+}
+section {
+  border-top: 1px solid var(--line);
+  padding: 24px 0;
+}
+.mode,
+.row {
+  display: grid;
+  align-items: center;
+  gap: 16px;
+  grid-template-columns: 17% 1fr 18% 1fr;
+}
+.mode label:nth-of-type(2) {
+  padding-left: 8px;
+}
+.counter,
+output {
+  border: 1px solid var(--input-line);
+  border-radius: 8px;
+  min-height: 38px;
+  overflow: hidden;
+}
+.counter {
+  gap: 2px;
+}
+.counter span {
+  margin-right: auto;
+}
+.counter input {
+  width: 40px;
+  padding: 0;
+  text-align: right;
+  color: inherit;
+  appearance: textfield;
+  background: none;
+  border: none;
+  font: inherit;
+}
+.counter input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.counter button {
+  border: 0;
+  border-left: 1px solid var(--input-line);
+  border-radius: 0;
+  width: 38px;
+  font-size: 19px;
+  padding: 0;
+  box-shadow: none;
+}
+.toggle {
+  margin-top: 14px;
+  gap: 8px;
+  cursor: pointer;
+}
+.toggle input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+}
+input {
+  accent-color: var(--accent-fill);
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+.tiles .tile {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 9px;
+  padding: 16px 0 12px;
+  min-width: 0;
+}
+.prefs button[aria-pressed="true"] {
+  background: var(--soft);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.selected {
+  position: absolute;
+  right: 11px;
+  top: 11px;
+  width: 17px;
+  height: 17px;
+  padding: 2px;
+  border-radius: 50%;
+  background: var(--accent-fill);
+  color: white;
+}
+.mini {
+  width: 124px;
+  max-width: 76%;
+  aspect-ratio: 1.6;
+  display: block;
+  border-radius: 7px;
+  background: #fcfdff;
+  border: 1px solid #dce3ef;
+  position: relative;
+  overflow: hidden;
+  --panel: #e8edf5;
+}
+.mini.dark {
+  background: #162133;
+  --panel: #2d3d53;
+  border-color: #304057;
+}
+.mini.system {
+  background: linear-gradient(90deg, #fcfdff 50%, #162133 50%);
+  --panel: linear-gradient(90deg, #e8edf5 32%, #2d3d53 32%);
+}
+.mini:before {
+  content: "";
+  position: absolute;
+  top: 8%;
+  left: 6%;
+  width: 4%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #ef7669;
+  box-shadow:
+    7px 0 #eeb93e,
+    14px 0 #4fc58a;
+}
+.mini i,
+.mini b {
+  position: absolute;
+  left: 30%;
+  right: 6%;
+  height: 29%;
+  border-radius: 4px;
+  top: 23%;
+  background: var(--panel);
+}
+.mini b {
+  top: 61%;
+}
+.mini em {
+  position: absolute;
+  left: 6%;
+  width: 18%;
+  height: 5%;
+  top: 25%;
+  background: #95b6ed;
+  box-shadow:
+    0 9px #8394af55,
+    0 18px #8394af55,
+    0 27px #8394af55;
+}
+.row {
+  grid-template-columns: 17% 1fr;
+  margin-top: 18px;
+}
+.colors button {
+  padding: 6px 12px;
+  min-height: 35px;
+}
+.colors i {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #285bea;
+}
+.colors .teal {
+  background: #137c77;
+}
+.colors .orange {
+  background: #ba5818;
+}
+.size {
+  gap: 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+output {
+  width: 36%;
+  padding: 6px 12px;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+}
+.size input {
+  flex: 1;
+  min-width: 50px;
+}
+.schedule {
   flex-wrap: wrap;
-  padding: 14px 21px;
-  border-top: 1px solid var(--line-soft);
+}
+.schedule input {
+  width: 94px;
+}
+small {
+  color: var(--muted);
   background: var(--surface-alt);
+}
+.schedule a {
+  flex: 1;
+  min-width: min(100%, 315px);
+  padding: 10px 14px;
+  background: var(--surface-alt);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-decoration: none;
+  justify-content: space-between;
+}
+.schedule strong {
+  color: var(--accent);
+  gap: 4px;
+  white-space: nowrap;
+}
+footer {
+  margin: 0 -26px;
+  padding: 16px 26px;
+  background: var(--surface-alt);
+  border-top: 1px solid var(--line);
+}
+footer span {
+  font-size: 13px;
+  color: var(--muted);
+  margin-right: auto;
+}
+footer button {
+  white-space: nowrap;
+}
+@container (max-width:790px) {
+  .mode {
+    grid-template-columns: auto 1fr;
+  }
+  .mode label:nth-of-type(2) {
+    padding: 0;
+  }
+  .row {
+    grid-template-columns: 100px 1fr;
+  }
+  .schedule a {
+    flex-basis: 100%;
+  }
+  footer {
+    flex-wrap: wrap;
+  }
+}
+@container (max-width:560px) {
+  form.ep-card {
+    padding: 0 14px;
+  }
+  section {
+    padding: 18px 0;
+  }
+  .row {
+    grid-template-columns: 1fr;
+    gap: 9px;
+  }
+  .tiles,
+  .colors,
+  .size,
+  .mode {
+    gap: 7px;
+  }
+  .colors button {
+    padding: 6px;
+    font-size: 12px;
+  }
+  .selected {
+    width: 13px;
+    height: 13px;
+    right: 3px;
+    top: 3px;
+  }
+  .size {
+    flex-wrap: wrap;
+  }
+  output {
+    width: 100%;
+  }
+  .counter button {
+    width: 30px;
+  }
+  .schedule {
+    gap: 8px;
+  }
+  .schedule a {
+    padding: 10px 6px;
+    font-size: 12px;
+  }
+  .schedule input {
+    width: 75px;
+  }
+  footer {
+    margin: 0 -14px;
+    padding: 14px;
+    justify-content: flex-end;
+  }
+  footer span {
+    width: 100%;
+  }
+  .mini em {
+    box-shadow:
+      0 7px #8394af55,
+      0 14px #8394af55;
+  }
 }
 </style>
