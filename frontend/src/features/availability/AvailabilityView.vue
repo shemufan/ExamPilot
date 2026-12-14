@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
-import { useRoute } from "vue-router";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { onBeforeRouteLeave, useRoute } from "vue-router";
 import { mockEnabled } from "../../api";
 import AppSelect from "../../components/AppSelect.vue";
 import type { components } from "../../types/api.generated";
@@ -14,6 +14,13 @@ import {
   validateAvailabilityDraft,
 } from "./data";
 
+import { useSession } from "../../workspace/session";
+import {
+  mergeWeeklySlots,
+  readDraft,
+  storeDraft,
+  type AvailabilityDraft,
+} from "./draft";
 type Schema = components["schemas"];
 
 const weekdayNames = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
@@ -25,7 +32,7 @@ const weekdayOptions = weekdayNames.map((label, idx) => ({
 const revision = ref(0);
 const timezone = ref("Asia/Shanghai");
 const planningStartLocal = ref("");
-const dailyLimitMinutes = ref(180);
+const dailyLimitMinutes = ref<number | string>(180);
 const weeklySlots = ref<Schema["WeeklySlot"][]>([
   { weekday: 1, start: "09:00", end: "11:00" },
 ]);
@@ -86,13 +93,81 @@ const weeklySummary = computed(() => {
   };
 });
 
-const hasUnsavedChanges = computed(
-  () =>
-    !mockEnabled &&
-    savedSnapshot.value !== "" &&
-    JSON.stringify(draftPayload.value) !== savedSnapshot.value,
+const { user } = useSession();
+const draftKey = user.value ? "ep:availability:v1:" + user.value.id : "";
+const snapshot = computed(() =>
+  JSON.stringify({
+    revision: revision.value,
+    timezone: timezone.value,
+    planningStartLocal: planningStartLocal.value,
+    dailyLimitMinutes: dailyLimitMinutes.value,
+    weeklySlots: weeklySlots.value,
+    dateOverrides: dateOverrides.value,
+  } satisfies AvailabilityDraft),
 );
+const hasUnsavedChanges = computed(
+  () => !!savedSnapshot.value && snapshot.value !== savedSnapshot.value,
+);
+const cacheFailed = ref(false);
+const conflict = ref<AvailabilityDraft | null>(null);
+const form = ref<HTMLFormElement>();
+const leaveDialog = ref<HTMLDialogElement>();
+let resolveLeave: ((allow: boolean) => void) | undefined;
 
+const restored = ref(false);
+function warnUnload(event: BeforeUnloadEvent) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+watch(hasUnsavedChanges, (dirty, _, cleanup) => {
+  if (!dirty) {
+    restored.value = false;
+    return;
+  }
+  notice.value = "";
+  window.addEventListener("beforeunload", warnUnload);
+  cleanup(() => window.removeEventListener("beforeunload", warnUnload));
+});
+watch([snapshot, savedSnapshot], () => {
+  if (!savedSnapshot.value || !draftKey || conflict.value) return;
+  cacheFailed.value = !storeDraft(
+    draftKey,
+    hasUnsavedChanges.value ? snapshot.value : null,
+  );
+});
+
+function finishLeave(allow: boolean) {
+  const resolve = resolveLeave;
+  resolveLeave = undefined;
+  leaveDialog.value?.close();
+  resolve?.(allow);
+}
+onBeforeRouteLeave((to) => {
+  if (to.path === "/auth" && !user.value && !mockEnabled) {
+    finishLeave(false);
+    return true;
+  }
+  if (!hasUnsavedChanges.value) return true;
+  if (saving.value || resolveLeave || !leaveDialog.value) return false;
+  leaveDialog.value.showModal();
+  return new Promise<boolean>((resolve) => {
+    resolveLeave = resolve;
+  });
+});
+onUnmounted(() => finishLeave(false));
+function discard() {
+  if (draftKey) storeDraft(draftKey, null);
+  finishLeave(true);
+}
+async function saveAndLeave() {
+  if (!form.value?.checkValidity() || issues.value.length) {
+    finishLeave(false);
+    form.value?.reportValidity();
+    return;
+  }
+  const success = await submit();
+  finishLeave(success);
+}
 const weeklyPresets = [
   {
     label: "工作日晚上",
@@ -118,10 +193,51 @@ const weeklyPresets = [
   },
 ] as const;
 
-function applyWeeklyPreset(slots: readonly Schema["WeeklySlot"][]) {
-  weeklySlots.value = slots.map((item) => ({ ...item }));
+const presetDialog = ref<HTMLDialogElement>();
+const selectedPreset = ref<(typeof weeklyPresets)[number]>();
+const replacing = ref(false);
+const undoSlots = ref<Schema["WeeklySlot"][]>();
+const canAppend = computed(() =>
+  weeklySlots.value.every(
+    (slot) =>
+      /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(slot.start) &&
+      /^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$/.test(slot.end) &&
+      slot.start < slot.end,
+  ),
+);
+function choosePreset(preset: (typeof weeklyPresets)[number]) {
+  selectedPreset.value = preset;
+  replacing.value = false;
+  if (!weeklySlots.value.length) applyPreset(false);
+  else presetDialog.value?.showModal();
 }
-
+function applyPreset(replace: boolean) {
+  const preset = selectedPreset.value;
+  if (!preset) return;
+  const next = replace
+    ? preset.slots.map((s) => ({ ...s }))
+    : mergeWeeklySlots(weeklySlots.value, preset.slots);
+  presetDialog.value?.close();
+  if (JSON.stringify(next) === JSON.stringify(weeklySlots.value)) {
+    notice.value = "这些时段已包含在当前安排中。";
+    return;
+  }
+  undoSlots.value = weeklySlots.value;
+  weeklySlots.value = next;
+}
+function undoPreset() {
+  if (!undoSlots.value) return;
+  weeklySlots.value = undoSlots.value;
+  undoSlots.value = undefined;
+}
+// A later manual edit must never be silently discarded by template undo.
+watch(
+  weeklySlots,
+  (value, old) => {
+    if (value === old) undoSlots.value = undefined;
+  },
+  { deep: true, flush: "sync" },
+);
 function sortWeeklySlots() {
   weeklySlots.value = [...weeklySlots.value].sort(
     (a, b) => a.weekday - b.weekday || a.start.localeCompare(b.start),
@@ -179,7 +295,16 @@ const draftPayload = computed<Schema["AvailabilityPutRequest"]>(() => ({
 const issues = computed(() => validateAvailabilityDraft(draftPayload.value));
 
 async function load() {
-  if (mockEnabled || loading.value) return;
+  if (mockEnabled) {
+    savedSnapshot.value = snapshot.value;
+    return;
+  }
+  if (loading.value || saving.value) return;
+  if (
+    hasUnsavedChanges.value &&
+    !window.confirm("重新加载会放弃当前未保存的修改，确定继续？")
+  )
+    return;
   loading.value = true;
   error.value = "";
   try {
@@ -196,7 +321,16 @@ async function load() {
       dailyLimitMinutes: item.dailyLimitMinutes ?? null,
       slots: item.slots.map((slot) => ({ ...slot })),
     }));
-    savedSnapshot.value = JSON.stringify(draftPayload.value);
+    const initial = !savedSnapshot.value;
+    savedSnapshot.value = snapshot.value;
+    undoSlots.value = undefined;
+    notice.value = "";
+    if (!initial && draftKey) storeDraft(draftKey, null);
+    const cached = initial && draftKey ? readDraft(draftKey) : null;
+    if (cached) {
+      if (cached.revision === revision.value) restoreDraft(cached);
+      else conflict.value = cached;
+    }
   } catch (cause) {
     error.value = formatUserError(cause, "无法读取可用学习时间。");
   } finally {
@@ -204,6 +338,21 @@ async function load() {
   }
 }
 
+function restoreDraft(cached: AvailabilityDraft) {
+  timezone.value = cached.timezone;
+  planningStartLocal.value = cached.planningStartLocal;
+  dailyLimitMinutes.value = cached.dailyLimitMinutes;
+  weeklySlots.value = cached.weeklySlots;
+  dateOverrides.value = cached.dateOverrides;
+  restored.value = hasUnsavedChanges.value;
+  conflict.value = null;
+  if (!hasUnsavedChanges.value && draftKey) storeDraft(draftKey, null);
+}
+function discardOlderDraft() {
+  if (!window.confirm("确定丢弃本标签页的旧草稿并使用服务器配置？")) return;
+  cacheFailed.value = !storeDraft(draftKey, null);
+  conflict.value = null;
+}
 onMounted(load);
 
 function addWeeklySlot() {
@@ -240,9 +389,9 @@ function removeOverrideSlot(overrideIndex: number, slotIndex: number) {
   dateOverrides.value[overrideIndex].slots.splice(slotIndex, 1);
 }
 
-async function submit() {
+async function submit(): Promise<boolean> {
   if (mockEnabled || loading.value || saving.value || issues.value.length)
-    return;
+    return false;
   saving.value = true;
   error.value = "";
   notice.value = "";
@@ -250,21 +399,28 @@ async function submit() {
   affectedTaskCount.value = 0;
   try {
     const submitted = draftPayload.value;
+    const submittedSnapshot = snapshot.value;
     const response = await saveAvailability(submitted);
     revision.value = response.availability.revision;
     savedSnapshot.value = JSON.stringify({
-      ...submitted,
+      ...JSON.parse(submittedSnapshot),
       revision: revision.value,
     });
-    notice.value = "可用时间已保存。";
+    undoSlots.value = undefined;
+    notice.value = hasUnsavedChanges.value
+      ? "还有新的修改未保存。"
+      : "可用时间已保存。";
     if (response.planImpact.reviewSuggested) {
       impactReasons.value = formatPlanImpactReasons(
         response.planImpact.reasons,
       );
       affectedTaskCount.value = response.planImpact.affectedTaskKeys.length;
     }
+    return !hasUnsavedChanges.value;
   } catch (cause) {
     error.value = formatUserError(cause, "保存可用时间失败。");
+    form.value?.closest("section")?.scrollIntoView({ block: "start" });
+    return false;
   } finally {
     saving.value = false;
   }
@@ -285,6 +441,18 @@ async function submit() {
       <button v-if="!mockEnabled" type="button" @click="load">重新加载</button>
     </p>
     <p v-if="notice" role="status">{{ notice }}</p>
+    <p v-else-if="restored" class="ep-banner" role="status">
+      已恢复本标签页的未保存修改，请核对后保存。
+    </p>
+    <div v-if="conflict" class="ep-banner" role="alert">
+      服务器配置已有更新。下方为最新配置，恢复旧草稿后仍需手动保存才会覆盖它。
+      <div class="ep-actions">
+        <button type="button" @click="restoreDraft(conflict)">
+          恢复旧草稿
+        </button>
+        <button type="button" @click="discardOlderDraft">使用服务器配置</button>
+      </div>
+    </div>
     <div
       v-if="impactReasons.length || affectedTaskCount > 0"
       class="ep-card ep-fields"
@@ -304,7 +472,95 @@ async function submit() {
       </ul>
     </div>
 
-    <form class="ep-card ep-fields" @submit.prevent="submit">
+    <dialog
+      class="ep-dialog time-dialog"
+      ref="leaveDialog"
+      aria-labelledby="leave-title"
+      @cancel.prevent="!saving && finishLeave(false)"
+    >
+      <h2 id="leave-title">还有未保存的修改</h2>
+      <p>离开前要保存可用时间吗？放弃修改将恢复上次保存的配置。</p>
+      <p v-if="issues.length" class="ep-error">{{ issues[0] }}</p>
+      <div class="ep-actions">
+        <button
+          type="button"
+          autofocus
+          :disabled="saving"
+          @click="finishLeave(false)"
+        >
+          继续编辑
+        </button>
+        <button
+          type="button"
+          class="tone-danger"
+          :disabled="saving"
+          @click="discard"
+        >
+          放弃修改
+        </button>
+        <button
+          v-if="!mockEnabled"
+          type="button"
+          class="primary"
+          :disabled="saving || !!issues.length"
+          @click="saveAndLeave"
+        >
+          {{ saving ? "保存中…" : "保存并离开" }}
+        </button>
+      </div>
+    </dialog>
+    <dialog
+      class="ep-dialog time-dialog"
+      ref="presetDialog"
+      aria-labelledby="preset-title"
+    >
+      <h2 id="preset-title">
+        {{
+          replacing
+            ? "确认替换全部每周时段？"
+            : "应用「" + selectedPreset?.label + "」"
+        }}
+      </h2>
+      <p v-if="replacing">
+        现有 {{ weeklySlots.length }} 个每周时段将被「{{
+          selectedPreset?.label
+        }}」替换。特殊日期设置不变。
+      </p>
+      <p v-else-if="canAppend">
+        已有
+        {{ weeklySlots.length }}
+        个每周时段。追加会保留原有安排，自动合并重叠时间。
+      </p>
+      <p v-else class="ep-error">请先补全每周时段的起止时间，再追加模板。</p>
+      <div class="ep-actions">
+        <button type="button" autofocus @click="presetDialog?.close()">
+          取消
+        </button>
+        <button
+          type="button"
+          class="tone-danger"
+          @click="replacing ? applyPreset(true) : (replacing = true)"
+        >
+          {{ replacing ? "确认替换" : "替换全部…" }}
+        </button>
+        <button
+          v-if="!replacing"
+          type="button"
+          class="primary"
+          :disabled="!canAppend"
+          @click="applyPreset(false)"
+        >
+          追加时段
+        </button>
+      </div>
+    </dialog>
+    <form
+      v-if="savedSnapshot"
+      ref="form"
+      :inert="loading || saving || !!conflict"
+      class="ep-card ep-fields"
+      @submit.prevent="submit"
+    >
       <div class="ep-grid">
         <label
           >时区<input v-model="timezone" placeholder="Asia/Shanghai" required
@@ -340,7 +596,7 @@ async function submit() {
               :key="preset.label"
               type="button"
               class="ep-btn-sm tone-indigo"
-              @click="applyWeeklyPreset(preset.slots)"
+              @click="choosePreset(preset)"
             >
               {{ preset.label }}
             </button>
@@ -482,6 +738,12 @@ async function submit() {
       </ul>
 
       <div class="ep-actions availability-footer">
+        <span v-if="cacheFailed" class="ep-error" role="alert"
+          >无法更新本地草稿，请保存后再离开。</span
+        >
+        <button v-if="undoSlots" type="button" @click="undoPreset">
+          撤销模板
+        </button>
         <button
           class="primary"
           type="submit"
@@ -515,6 +777,9 @@ async function submit() {
 </template>
 
 <style scoped>
+section {
+  scroll-margin-top: 150px;
+}
 .availability-section {
   display: grid;
   gap: 14px;
@@ -564,8 +829,23 @@ async function submit() {
   display: flex;
   padding-top: 2px;
 }
+.time-dialog {
+  padding: var(--space-6);
+}
+.time-dialog p {
+  margin: 14px 0 22px;
+  line-height: 1.7;
+}
+.time-dialog .ep-actions {
+  justify-content: flex-end;
+}
 .availability-footer {
-  padding-top: 16px;
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  background: var(--surface);
+  padding-block: 12px;
+  box-shadow: 0 -8px 16px -16px var(--muted);
   border-top: 1px solid var(--line-soft);
 }
 .slot-row:focus-within {
