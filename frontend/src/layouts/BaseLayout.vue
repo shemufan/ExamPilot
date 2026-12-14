@@ -64,6 +64,11 @@ const { preferences, syncPreferences } = usePreferences();
 const { user, loadSession } = useSession();
 const { courses, refresh, select } = useCourses();
 const route = useRoute();
+const showWorkspace = computed(
+  () =>
+    route.matched.length > 0 &&
+    (route.name !== "auth" || mockEnabled || Boolean(user.value)),
+);
 const router = useRouter();
 const settingsSection = computed(() =>
   settingsSections.find((item) => item.path === route.path),
@@ -190,6 +195,7 @@ function closeSearch(event: FocusEvent) {
   searchOpen.value = false;
 }
 function keyboardSearch(event: KeyboardEvent) {
+  if (!showWorkspace.value) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
     searchOpen.value = true;
@@ -260,13 +266,14 @@ onUnmounted(() => {
 <template>
   <div
     class="ep-shell"
+    :class="{ 'ep-standalone': !showWorkspace }"
     :data-theme="preferences.theme"
     :data-appearance="preferences.appearance"
     :data-mode="activeMode"
     :data-sidebar="sidebarHidden ? 'hidden' : 'open'"
   >
     <a href="#main-content" class="ep-skip">跳到主要内容</a>
-    <aside class="ep-sidebar" :aria-hidden="sidebarHidden">
+    <aside v-if="showWorkspace" class="ep-sidebar" :aria-hidden="sidebarHidden">
       <RouterLink class="ep-brand" to="/">
         <span class="ep-brand-mark">
           <img
@@ -317,7 +324,7 @@ onUnmounted(() => {
       </RouterLink>
     </aside>
     <div class="ep-workspace">
-      <header class="ep-topbar">
+      <header v-if="showWorkspace" class="ep-topbar">
         <button
           type="button"
           class="ep-sidebar-toggle"
@@ -455,9 +462,19 @@ onUnmounted(() => {
           </section>
         </details>
       </header>
-      <main id="main-content" class="ep-content" tabindex="-1">
-        <LinkedJobStatus /><slot />
+      <main
+        id="main-content"
+        :class="{ 'ep-content': showWorkspace }"
+        tabindex="-1"
+      >
+        <LinkedJobStatus v-if="showWorkspace" /><slot />
       </main>
     </div>
   </div>
 </template>
+
+<style scoped>
+.ep-shell.ep-standalone {
+  display: block;
+}
+</style>

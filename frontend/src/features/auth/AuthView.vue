@@ -3,31 +3,23 @@ import { ArrowLeft, Lock } from "@element-plus/icons-vue";
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { mockEnabled } from "../../api";
-import { useCourses } from "../../workspace/courses";
+import GuestAuth from "./GuestAuth.vue";
 import { formatUserError } from "../../workspace/jobPresentation";
 import { accountReturnPath } from "../../workspace/routes";
 import { useSession } from "../../workspace/session";
 
 const route = useRoute();
 const router = useRouter();
-const { refresh: refreshCourses } = useCourses();
 
 const {
   user,
   loading,
   loadSession,
-  loginAccount,
-  registerAccount,
   logoutAccount,
   updateNickname,
   changePassword,
 } = useSession();
 
-const tab = ref<"login" | "register">("login");
-const username = ref("");
-const password = ref("");
-const confirmPassword = ref("");
-const nickname = ref("");
 const newNickname = ref("");
 const currentPassword = ref("");
 const newPassword = ref("");
@@ -75,58 +67,6 @@ async function refreshSession() {
 
 onMounted(refreshSession);
 
-async function submitLogin() {
-  if (busy.value || mockEnabled) return;
-  busy.value = true;
-  error.value = "";
-  notice.value = "";
-  try {
-    const res = await loginAccount({
-      username: username.value.trim(),
-      password: password.value,
-    });
-    password.value = "";
-    newNickname.value = res.user.nickname;
-    if (returnPath.value) {
-      await router.replace(returnPath.value);
-      return;
-    }
-    void refreshCourses();
-    notice.value = `已登录为 ${res.user.nickname}。`;
-  } catch (cause) {
-    error.value = formatError(cause, "登录失败。");
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function submitRegister() {
-  if (busy.value || mockEnabled) return;
-  if (password.value !== confirmPassword.value) {
-    error.value = "两次输入的密码不一致。";
-    return;
-  }
-  busy.value = true;
-  error.value = "";
-  notice.value = "";
-  try {
-    const created = await registerAccount({
-      username: username.value.trim(),
-      password: password.value,
-      confirmPassword: confirmPassword.value,
-      nickname: nickname.value.trim(),
-    });
-    password.value = "";
-    confirmPassword.value = "";
-    tab.value = "login";
-    notice.value = `账号 ${created.username} 已创建，请登录。`;
-  } catch (cause) {
-    error.value = formatError(cause, "注册失败。");
-  } finally {
-    busy.value = false;
-  }
-}
-
 async function submitNickname() {
   if (busy.value || !newNickname.value.trim()) return;
   busy.value = true;
@@ -161,7 +101,7 @@ async function submitPasswordChange() {
     currentPassword.value = "";
     newPassword.value = "";
     confirmNewPassword.value = "";
-    tab.value = "login";
+
     await router.replace({ path: "/auth" });
     notice.value = "密码已修改，请重新登录。";
   } catch (cause) {
@@ -189,17 +129,20 @@ async function handleLogout() {
 </script>
 
 <template>
-  <section aria-labelledby="auth-title">
+  <GuestAuth
+    v-if="!mockEnabled && !user"
+    :return-path="returnPath"
+    :expired="route.query.expired === '1'"
+    :notice="notice"
+    :session-error="error"
+    @retry="refreshSession"
+    @clear-notice="notice = ''"
+  />
+  <section v-else aria-labelledby="auth-title">
     <header class="ep-page-head">
       <div>
         <h1 id="auth-title">
-          {{
-            isPasswordView
-              ? "修改密码"
-              : user || mockEnabled
-                ? "个人中心"
-                : "登录 / 注册"
-          }}
+          {{ isPasswordView ? "修改密码" : "个人中心" }}
         </h1>
       </div>
       <div v-if="isPasswordView" class="ep-actions">
@@ -218,13 +161,6 @@ async function handleLogout() {
       当前为本地演示模式，已跳过登录校验。
     </p>
     <p v-if="loading" class="ep-banner" role="status">正在检查会话…</p>
-    <p v-if="returnPath && !user && !loading" class="ep-banner" role="status">
-      {{
-        route.query.expired === "1"
-          ? "会话已过期，请重新登录后继续。"
-          : "请先登录，随后会返回刚才的页面。"
-      }}
-    </p>
     <p v-if="error" class="ep-error" role="alert">
       {{ error }}
       <button v-if="!mockEnabled" type="button" @click="refreshSession">
@@ -331,109 +267,6 @@ async function handleLogout() {
         >
       </div>
     </article>
-
-    <article v-else-if="!mockEnabled" class="ep-card ep-fields auth-card">
-      <div class="ep-tabs" role="tablist" aria-label="认证方式">
-        <button
-          type="button"
-          :aria-pressed="tab === 'login'"
-          @click="tab = 'login'"
-        >
-          登录
-        </button>
-        <button
-          type="button"
-          :aria-pressed="tab === 'register'"
-          @click="tab = 'register'"
-        >
-          注册
-        </button>
-      </div>
-      <form
-        v-if="tab === 'login'"
-        class="ep-fields"
-        @submit.prevent="submitLogin"
-      >
-        <label
-          >用户名<input
-            v-model="username"
-            autocomplete="username"
-            placeholder="3–32 位字母、数字或下划线"
-            minlength="3"
-            maxlength="32"
-            pattern="[A-Za-z0-9_]+"
-            required
-        /></label>
-        <label
-          >密码<input
-            v-model="password"
-            type="password"
-            autocomplete="current-password"
-            placeholder="请输入密码"
-            maxlength="128"
-            required
-        /></label>
-        <button
-          class="primary auth-submit"
-          type="submit"
-          :disabled="busy || !username.trim() || !password"
-        >
-          {{ busy ? "登录中…" : "登录" }}
-        </button>
-      </form>
-      <form v-else class="ep-fields" @submit.prevent="submitRegister">
-        <label
-          >用户名<input
-            v-model="username"
-            autocomplete="username"
-            placeholder="3–32 位字母、数字或下划线"
-            minlength="3"
-            maxlength="32"
-            pattern="[A-Za-z0-9_]+"
-            required
-        /></label>
-        <label
-          >昵称<input
-            v-model="nickname"
-            placeholder="显示昵称"
-            maxlength="50"
-            required
-        /></label>
-        <label
-          >密码<input
-            v-model="password"
-            type="password"
-            autocomplete="new-password"
-            placeholder="至少 8 位"
-            minlength="8"
-            maxlength="128"
-            required
-        /></label>
-        <label
-          >确认密码<input
-            v-model="confirmPassword"
-            type="password"
-            autocomplete="new-password"
-            placeholder="再次输入密码"
-            minlength="8"
-            maxlength="128"
-            required
-        /></label>
-        <button
-          class="primary auth-submit"
-          type="submit"
-          :disabled="
-            busy ||
-            !username.trim() ||
-            !nickname.trim() ||
-            !password ||
-            !confirmPassword
-          "
-        >
-          {{ busy ? "提交中…" : "创建账号" }}
-        </button>
-      </form>
-    </article>
   </section>
 </template>
 
@@ -443,11 +276,7 @@ async function handleLogout() {
   max-width: 560px;
   padding: var(--space-6);
 }
-.auth-submit {
-  width: 100%;
-  justify-self: stretch;
-  min-height: 40px;
-}
+
 .auth-account-head {
   display: flex;
   align-items: center;
@@ -489,14 +318,6 @@ async function handleLogout() {
 .auth-quick-links .ep-button {
   width: 100%;
   padding-inline: 8px;
-}
-section:has(article.auth-card) {
-  width: min(100%, 448px);
-  margin: clamp(24px, 6vh, 72px) auto;
-}
-section:has(article.auth-card) .ep-page-head {
-  justify-content: center;
-  text-align: center;
 }
 .auth-card {
   gap: 18px;
