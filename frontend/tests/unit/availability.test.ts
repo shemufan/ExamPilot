@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { loginRequest, loginResponse } from "../fixtures/session";
+import type { components } from "../../src/types/api.generated";
 import {
   saveAvailability,
   validateAvailabilityDraft,
 } from "../../src/features/availability/data";
 import { confirmDeleteCourse } from "../../src/features/courses/api";
 import { clearSession, loginAccount } from "../../src/workspace/session";
+
+type Schema = components["schemas"];
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -48,16 +52,7 @@ describe("availability validation and course delete contract", () => {
   it("sends PUT /availability with revision=0 and DELETE /courses with delete token", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            user: { id: "u1", username: "s1", nickname: "同学", revision: 1 },
-            csrfToken: "csrf_avail",
-            idleTimeoutSeconds: 1800,
-            absoluteTimeoutSeconds: 86400,
-          }),
-        ),
-      )
+      .mockResolvedValueOnce(loginResponse("csrf_avail"))
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -75,7 +70,7 @@ describe("availability validation and course delete contract", () => {
               affectedTaskKeys: [],
               reasons: [],
             },
-          }),
+          } satisfies Schema["AvailabilityMutationResponse"]),
         ),
       )
       .mockResolvedValueOnce(
@@ -97,12 +92,12 @@ describe("availability validation and course delete contract", () => {
               affectedTaskKeys: ["t1"],
               reasons: ["课程已删除"],
             },
-          }),
+          } satisfies Schema["DeleteResponse"]),
         ),
       );
     vi.stubGlobal("fetch", fetchMock);
 
-    await loginAccount({ username: "s1", password: "Password123!" });
+    await loginAccount(loginRequest);
     const saved = await saveAvailability({
       revision: 0,
       timezone: "Asia/Shanghai",

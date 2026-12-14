@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { components } from "../../src/types/api.generated";
+import { loginRequest } from "../fixtures/session";
 import { createApiClient } from "../../src/api/client";
 import { useCourses } from "../../src/workspace/courses";
 import {
@@ -15,6 +17,40 @@ afterEach(() => {
 });
 
 describe("session and JSON/DELETE transport", () => {
+  it("propagates API-02 validation errors without creating a session", async () => {
+    const invalid = { ...loginRequest, username: "s1" };
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      Response.json(
+        {
+          error: {
+            code: "INVALID_INPUT",
+            message: "输入无效",
+            details: {},
+            retryable: false,
+            requestId: "req_invalid_user",
+          },
+        } satisfies components["schemas"]["ErrorResponse"],
+        { status: 422 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(loginAccount(invalid)).rejects.toMatchObject({
+      status: 422,
+      code: "INVALID_INPUT",
+      requestId: "req_invalid_user",
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/sessions",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify(invalid),
+      }),
+    );
+    const { user, csrfToken } = useSession();
+    expect(user.value).toBeNull();
+    expect(csrfToken.value).toBe("");
+  });
+
   it("handles 204 No Content and forwards CSRF + delete headers", async () => {
     const fetchMock = vi
       .fn()

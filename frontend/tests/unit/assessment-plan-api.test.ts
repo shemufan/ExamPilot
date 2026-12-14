@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { loginRequest, loginResponse } from "../fixtures/session";
+import type { components } from "../../src/types/api.generated";
 import { ApiError } from "../../src/api/errors";
 import {
   confirmDeleteSubmission,
@@ -12,6 +14,8 @@ import {
   createManualAdjustmentDraft,
 } from "../../src/features/plan/api";
 import { clearSession, loginAccount } from "../../src/workspace/session";
+
+type Schema = components["schemas"];
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -57,16 +61,7 @@ describe("assessment and plan real API write contracts", () => {
   it("supports manual_adjustment (sync 201), preserves 409 STALE_DRAFT, and handles self-assessment + feedback", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            user: { id: "u1", username: "s1", nickname: "同学", revision: 1 },
-            csrfToken: "csrf_loop",
-            idleTimeoutSeconds: 1800,
-            absoluteTimeoutSeconds: 86400,
-          }),
-        ),
-      )
+      .mockResolvedValueOnce(loginResponse("csrf_loop"))
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -86,7 +81,7 @@ describe("assessment and plan real API write contracts", () => {
             conflicts: [],
             gapMinutes: null,
             diff: [],
-          }),
+          } satisfies Schema["PlanDraft"]),
           { status: 201 },
         ),
       )
@@ -100,7 +95,7 @@ describe("assessment and plan real API write contracts", () => {
               retryable: false,
               requestId: "req_stale",
             },
-          }),
+          } satisfies Schema["ErrorResponse"]),
           { status: 409 },
         ),
       )
@@ -124,7 +119,7 @@ describe("assessment and plan real API write contracts", () => {
               affectedTaskKeys: [],
               reasons: ["掌握度变化"],
             },
-          }),
+          } satisfies Schema["MasteryMutationResponse"]),
         ),
       )
       .mockResolvedValueOnce(
@@ -159,12 +154,12 @@ describe("assessment and plan real API write contracts", () => {
                 },
               ],
             },
-          }),
+          } satisfies Schema["QuestionFeedbackResponse"]),
         ),
       );
     vi.stubGlobal("fetch", fetchMock);
 
-    await loginAccount({ username: "s1", password: "Password123!" });
+    await loginAccount(loginRequest);
 
     const manual = await createManualAdjustmentDraft(["c1"], "ver_1", "k_m1");
     expect(manual.mode).toBe("manual_adjustment");
@@ -199,74 +194,83 @@ describe("assessment and plan real API write contracts", () => {
     expect(fbRes.result.questionResults[0].isCorrect).toBeNull();
   });
 
-  it("supports two-step assessment submission deletion (API-57 / API-58)", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            user: { id: "u1", username: "s1", nickname: "同学", revision: 1 },
-            csrfToken: "csrf_del",
-            idleTimeoutSeconds: 1800,
-            absoluteTimeoutSeconds: 86400,
-          }),
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            resourceType: "submission",
-            resourceId: "sub_1",
-            deleteToken: "del_tok_1",
-            expiresAt: "2026-12-09T09:30:00Z",
-            counts: {
-              materials: 0,
-              knowledgePoints: 0,
-              assessments: 0,
-              affectedTasks: 1,
-            },
-            warnings: ["已发布计划不会被自动重写。"],
-          }),
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            deleted: true,
-            resourceType: "submission",
-            resourceId: "sub_1",
-            counts: {
-              materials: 0,
-              knowledgePoints: 0,
-              assessments: 0,
-              affectedTasks: 1,
-            },
-          }),
-        ),
+  it.each([true, false])(
+    "handles submission deletion with reviewSuggested=%s (API-57 / API-58)",
+    async (reviewSuggested) => {
+      const counts = {
+        materials: 0,
+        knowledgePoints: 0,
+        assessments: 0,
+        submissions: 1,
+        affectedTasks: 0,
+      } satisfies Schema["DeleteCounts"];
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(loginResponse("csrf_del"))
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              resourceType: "submission",
+              resourceId: "sub_1",
+              deleteToken: "del_tok_1",
+              expiresAt: "2026-12-09T09:30:00Z",
+              counts,
+              affectedTaskKeys: [],
+              warnings: ["删除答卷会重新计算关联知识点的测验指标。"],
+            } satisfies Schema["DeletePreview"]),
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              deleted: true,
+              resourceType: "submission",
+              resourceId: "sub_1",
+              counts,
+              inputRevision: reviewSuggested ? 3 : 2,
+              planImpact: {
+                reviewSuggested,
+                affectedTaskKeys: [],
+                reasons: reviewSuggested ? ["MASTERY_CHANGED"] : [],
+              },
+            } satisfies Schema["DeleteResponse"]),
+          ),
+        );
+      vi.stubGlobal("fetch", fetchMock);
+
+      await loginAccount(loginRequest);
+
+      const preview = await previewDeleteSubmission("assess_1", "sub_1");
+      expect(preview.deleteToken).toBe("del_tok_1");
+      expect(preview.counts.submissions).toBe(1);
+      expect(preview.counts.affectedTasks).toBe(0);
+      expect(preview.affectedTaskKeys).toEqual([]);
+      expect(fetchMock.mock.calls[1][0]).toBe(
+        "/api/assessments/assess_1/submissions/sub_1/delete-preview",
       );
-    vi.stubGlobal("fetch", fetchMock);
 
-    await loginAccount({ username: "s1", password: "Password123!" });
-
-    const preview = await previewDeleteSubmission("assess_1", "sub_1");
-    expect(preview.deleteToken).toBe("del_tok_1");
-    expect(fetchMock.mock.calls[1][0]).toBe(
-      "/api/assessments/assess_1/submissions/sub_1/delete-preview",
-    );
-
-    const res = await confirmDeleteSubmission(
-      "assess_1",
-      "sub_1",
-      preview.deleteToken,
-      "idem_del_1",
-    );
-    expect(res.deleted).toBe(true);
-    expect(fetchMock.mock.calls[2][0]).toBe(
-      "/api/assessments/assess_1/submissions/sub_1",
-    );
-    const deleteHeaders = new Headers(fetchMock.mock.calls[2][1].headers);
-    expect(deleteHeaders.get("X-CSRF-Token")).toBe("csrf_del");
-    expect(deleteHeaders.get("X-Delete-Token")).toBe("del_tok_1");
-    expect(deleteHeaders.get("Idempotency-Key")).toBe("idem_del_1");
-  });
+      const res = await confirmDeleteSubmission(
+        "assess_1",
+        "sub_1",
+        preview.deleteToken,
+        "idem_del_1",
+      );
+      expect(res.deleted).toBe(true);
+      expect(res.counts).toEqual(preview.counts);
+      expect(res.inputRevision).toBe(reviewSuggested ? 3 : 2);
+      expect(res.planImpact).toEqual({
+        reviewSuggested,
+        affectedTaskKeys: [],
+        reasons: reviewSuggested ? ["MASTERY_CHANGED"] : [],
+      });
+      expect(fetchMock.mock.calls[2][1].method).toBe("DELETE");
+      expect(fetchMock.mock.calls[2][0]).toBe(
+        "/api/assessments/assess_1/submissions/sub_1",
+      );
+      const deleteHeaders = new Headers(fetchMock.mock.calls[2][1].headers);
+      expect(deleteHeaders.get("X-CSRF-Token")).toBe("csrf_del");
+      expect(deleteHeaders.get("X-Delete-Token")).toBe("del_tok_1");
+      expect(deleteHeaders.get("Idempotency-Key")).toBe("idem_del_1");
+    },
+  );
 });

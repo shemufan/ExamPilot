@@ -512,7 +512,7 @@ async function handleConfirmDeleteSubmission() {
   remoteBusy.value = true;
   remoteError.value = "";
   try {
-    await confirmDeleteSubmission(
+    const { planImpact } = await confirmDeleteSubmission(
       remoteResult.value.assessmentId,
       remoteResult.value.submissionId,
       submissionDeletePreview.value.deleteToken,
@@ -523,6 +523,12 @@ async function handleConfirmDeleteSubmission() {
     remoteResult.value = null;
     remoteNotice.value =
       "已删除本次作答记录并重算测量指标，当前正式计划保持不变。";
+    if (planImpact.reviewSuggested) {
+      const reasons = formatPlanImpactReasons(planImpact.reasons);
+      remoteNotice.value += reasons.length
+        ? reasons.join("、") + "，建议检查复习计划。"
+        : "建议检查复习计划。";
+    }
     reload.value++;
   } catch (cause) {
     remoteError.value = formatError(cause, "删除作答记录失败。");
