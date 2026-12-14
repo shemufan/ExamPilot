@@ -1115,10 +1115,9 @@ h2 .ep-icon {
 }
 .slot-row {
   display: grid;
-  grid-template-columns: minmax(100px, 0.85fr) minmax(112px, 1fr) 26px minmax(
-      112px,
-      1fr
-    ) minmax(90px, 1fr) 38px;
+  grid-template-columns:
+    minmax(100px, 0.85fr) minmax(112px, 1fr) 26px minmax(112px, 1fr)
+    minmax(90px, 1fr) 38px;
   gap: clamp(8px, 2cqw, 32px);
   align-items: center;
   padding: 12px 14px;
@@ -1245,10 +1244,9 @@ h2 .ep-icon {
   .slot-row {
     gap: 8px;
     padding-inline: 4px;
-    grid-template-columns: minmax(75px, 1fr) minmax(108px, 1.3fr) 16px minmax(
-        108px,
-        1.3fr
-      ) minmax(68px, 1fr) 34px;
+    grid-template-columns:
+      minmax(75px, 1fr) minmax(108px, 1.3fr) 16px minmax(108px, 1.3fr)
+      minmax(68px, 1fr) 34px;
   }
   .exception-head {
     gap: 8px;
