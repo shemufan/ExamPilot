@@ -1,0 +1,71 @@
+{
+  "login": {
+    "operation": "api02", "method": "POST", "path": "/api/sessions", "status": 200,
+    "request": {"username": "student01", "password": "FixtureOnly123!"},
+    "response": {
+      "user": {"id": "user_01", "username": "student01", "nickname": "同学", "revision": 1},
+      "csrfToken": "csrf_fixture", "idleTimeoutSeconds": 1800, "absoluteTimeoutSeconds": 86400
+    }
+  },
+  "diagnostic": {
+    "operation": "api27", "method": "POST", "path": "/api/courses/os/assessments", "status": 202,
+    "request": {
+      "kind": "diagnostic", "knowledgePointIds": [], "questionCount": 10,
+      "consentId": "consent_quiz", "idempotencyKey": "quiz_01"
+    },
+    "response": {"jobId": "job_quiz", "status": "pending", "resourceId": null}
+  },
+  "initial": {
+    "operation": "api40", "method": "POST", "path": "/api/plan-drafts", "status": 202,
+    "request": {
+      "mode": "initial", "courseIds": ["os", "net"], "basePlanVersionId": null,
+      "consentId": "consent_plan", "idempotencyKey": "initial_01"
+    },
+    "response": {"jobId": "job_plan", "status": "pending", "resourceId": null}
+  },
+  "manual": {
+    "operation": "api40", "method": "POST", "path": "/api/plan-drafts", "status": 201,
+    "request": {
+      "mode": "manual_adjustment", "courseIds": ["os", "net"], "basePlanVersionId": "version_01",
+      "consentId": null, "idempotencyKey": "manual_01"
+    },
+    "response": {
+      "draftId": "draft_01", "mode": "manual_adjustment", "revision": 1, "inputRevision": 2,
+      "basePlanVersionId": "version_01", "status": "draft", "feasibility": "feasible",
+      "canConfirm": true, "stale": false, "courseIds": ["os", "net"],
+      "createdAt": "2026-12-01T00:00:00Z", "tasks": [], "unscheduledTasks": [],
+      "conflicts": [], "gapMinutes": null, "diff": []
+    }
+  },
+  "stale": {
+    "operation": "api44", "method": "POST", "path": "/api/plan-drafts/draft_01/confirm", "status": 409,
+    "request": {"revision": 1, "idempotencyKey": "confirm_01"},
+    "response": {
+      "error": {
+        "code": "STALE_DRAFT", "message": "计划输入已变更，请重新生成草案。",
+        "details": {"currentInputRevision": 3}, "retryable": false, "requestId": "req_stale"
+      }
+    }
+  },
+  "preview": {
+    "operation": "api57", "method": "GET",
+    "path": "/api/assessments/assess_01/submissions/sub_01/delete-preview", "status": 200,
+    "response": {
+      "resourceType": "submission", "resourceId": "sub_01", "deleteToken": "del_fixture",
+      "expiresAt": "2026-12-01T00:10:00Z",
+      "counts": {"materials": 0, "knowledgePoints": 0, "assessments": 0, "submissions": 1, "affectedTasks": 1},
+      "affectedTaskKeys": ["task_01"], "warnings": ["已有计划不会自动改写。"]
+    }
+  },
+  "delete": {
+    "operation": "api58", "method": "DELETE",
+    "path": "/api/assessments/assess_01/submissions/sub_01", "status": 200,
+    "headers": {"X-Delete-Token": "del_fixture", "Idempotency-Key": "delete_01"},
+    "response": {
+      "resourceType": "submission", "resourceId": "sub_01", "deleted": true,
+      "counts": {"materials": 0, "knowledgePoints": 0, "assessments": 0, "submissions": 1, "affectedTasks": 1},
+      "inputRevision": 3,
+      "planImpact": {"reviewSuggested": true, "affectedTaskKeys": ["task_01"], "reasons": ["测验记录已删除"]}
+    }
+  }
+}
