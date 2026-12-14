@@ -13,6 +13,7 @@ import {
   useRoute,
   useRouter,
 } from "vue-router";
+import { weakThreshold } from "./review";
 import { findDraft, saveDraft, restoreAnswers } from "./answerDrafts";
 import AppSelect from "../../components/AppSelect.vue";
 import QuestionMap from "../../components/QuestionMap.vue";
@@ -640,7 +641,7 @@ const filteredMastery = computed(() =>
     if (masteryFilter.value === "unrated") return item.selfAssessment === null;
     if (masteryFilter.value === "weak") {
       const score = item.measuredScore ?? item.selfAssessment;
-      return score !== null && score < 60;
+      return score !== null && score < weakThreshold;
     }
     return true;
   }),
