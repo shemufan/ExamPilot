@@ -324,7 +324,11 @@ onUnmounted(() => {
       </RouterLink>
     </aside>
     <div class="ep-workspace">
-      <header v-if="showWorkspace" class="ep-topbar">
+      <header
+        v-if="showWorkspace"
+        class="ep-topbar"
+        :class="{ 'availability-topbar': route.path === '/availability' }"
+      >
         <button
           type="button"
           class="ep-sidebar-toggle"
@@ -347,7 +351,11 @@ onUnmounted(() => {
           </span>
           <span>ExamPilot</span>
         </RouterLink>
-        <nav v-if="inSettings" class="ep-crumb" aria-label="面包屑">
+        <nav
+          v-if="inSettings && route.path !== '/availability'"
+          class="ep-crumb"
+          aria-label="面包屑"
+        >
           <RouterLink v-if="settingsSection" to="/settings"
             >设置中心</RouterLink
           >
@@ -476,5 +484,51 @@ onUnmounted(() => {
 <style scoped>
 .ep-shell.ep-standalone {
   display: block;
+}
+
+.availability-topbar {
+  height: 64px;
+  flex-wrap: nowrap;
+}
+@media (max-width: 920px) {
+  .availability-topbar .ep-topbar-brand,
+  .availability-topbar .ep-sync-state {
+    display: none;
+  }
+  .availability-topbar .ep-search {
+    flex: 1;
+    min-width: 44px;
+  }
+  .availability-topbar :deep(.ep-mode button) {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 540px) {
+  .availability-topbar {
+    padding-inline: 8px;
+    gap: 4px;
+  }
+  .availability-topbar :deep(.ep-mode button[aria-pressed]) {
+    font-size: 0;
+    gap: 0;
+    min-width: 32px;
+    padding: 6px;
+  }
+  .availability-topbar :deep(.ep-mode button svg) {
+    display: block;
+    width: 16px;
+    height: 16px;
+  }
+  .availability-topbar .ep-search-results {
+    position: fixed;
+    top: 60px;
+    left: 10px;
+    right: 10px;
+    width: auto;
+  }
+  .availability-topbar .ep-search form {
+    padding-inline: 6px;
+    gap: 4px;
+  }
 }
 </style>

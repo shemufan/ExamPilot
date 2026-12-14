@@ -88,7 +88,7 @@ const weeklySummary = computed(() => {
     }
   }
   return {
-    hours: (minutes / 60).toFixed(1),
+    total: duration(minutes) === "—" ? "0 小时" : duration(minutes),
     days: days.size,
   };
 });
@@ -356,7 +356,14 @@ function discardOlderDraft() {
 onMounted(load);
 
 function addWeeklySlot() {
-  weeklySlots.value.push({ weekday: 1, start: "19:00", end: "21:00" });
+  const free = weekdayNames.findIndex(
+    (_, idx) => !weeklySlots.value.some((slot) => slot.weekday === idx + 1),
+  );
+  weeklySlots.value.push({
+    weekday: free < 0 ? 1 : free + 1,
+    start: "19:00",
+    end: "21:00",
+  });
 }
 
 function removeWeeklySlot(index: number) {
@@ -364,9 +371,18 @@ function removeWeeklySlot(index: number) {
 }
 
 function addOverride() {
-  const today = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Asia/Shanghai",
-  }).format(new Date());
+  const date = new Date(
+    new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(
+      new Date(),
+    ),
+  );
+  while (
+    dateOverrides.value.some(
+      (item) => item.date === date.toISOString().slice(0, 10),
+    )
+  )
+    date.setUTCDate(date.getUTCDate() + 1);
+  const today = date.toISOString().slice(0, 10);
   dateOverrides.value.push({
     date: today,
     slots: [],
@@ -416,6 +432,8 @@ async function submit(): Promise<boolean> {
       );
       affectedTaskCount.value = response.planImpact.affectedTaskKeys.length;
     }
+    if (impactReasons.value.length || affectedTaskCount.value)
+      form.value?.closest("section")?.scrollIntoView({ block: "start" });
     return !hasUnsavedChanges.value;
   } catch (cause) {
     error.value = formatUserError(cause, "保存可用时间失败。");
@@ -425,10 +443,69 @@ async function submit(): Promise<boolean> {
     saving.value = false;
   }
 }
+import {
+  Calendar,
+  Clock,
+  Delete,
+  Plus,
+  RefreshLeft,
+  Sort,
+  ArrowDown,
+} from "@element-plus/icons-vue";
+import TimeChoice from "./TimeChoice.vue";
+import { duration, type Step } from "./timeOptions";
+const step = ref<Step>(15);
+const planningDay = computed({
+  get: () => planningStartLocal.value.split("T")[0],
+  set: (day: string) => {
+    planningStartLocal.value = day + "T" + planningTime.value;
+  },
+});
+const planningTime = computed({
+  get: (): string =>
+    planningStartLocal.value.split("T")[1]?.slice(0, 5) || "00:00",
+  set: (time: string) => {
+    planningStartLocal.value = planningDay.value + "T" + time;
+  },
+});
+const zoneOptions = computed(() => {
+  const zones = Intl.supportedValuesOf?.("timeZone") ?? [];
+  return [...new Set(["Asia/Shanghai", "UTC", timezone.value, ...zones])]
+    .filter(Boolean)
+    .map((value) => ({
+      value,
+      label: value === "Asia/Shanghai" ? "北京时间 (UTC+8)" : value,
+    }));
+});
+const resetDialog = ref<HTMLDialogElement>();
+function resetChanges() {
+  if (!savedSnapshot.value) return;
+  restoreDraft(JSON.parse(savedSnapshot.value) as AvailabilityDraft);
+  undoSlots.value = undefined;
+  error.value = "";
+  notice.value = "";
+  resetDialog.value?.close();
+}
+function changeLimit(delta: number) {
+  dailyLimitMinutes.value = Math.min(
+    720,
+    Math.max(15, Number(dailyLimitMinutes.value) + delta),
+  );
+}
+function usePreset(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const preset = weeklyPresets[select.selectedIndex - 1];
+  select.selectedIndex = 0;
+  if (preset) choosePreset(preset);
+}
 </script>
 
 <template>
   <section aria-labelledby="availability-title">
+    <nav class="crumb" aria-label="面包屑">
+      <RouterLink to="/settings">设置中心</RouterLink><span>/</span
+      ><span aria-current="page">学习可用时间</span>
+    </nav>
     <header class="ep-page-head">
       <div>
         <h1 id="availability-title">学习可用时间</h1>
@@ -554,283 +631,333 @@ async function submit(): Promise<boolean> {
         </button>
       </div>
     </dialog>
+    <dialog
+      class="ep-dialog time-dialog"
+      ref="resetDialog"
+      aria-labelledby="reset-title"
+    >
+      <h2 id="reset-title">重置本次修改？</h2>
+      <p>将恢复上次保存的学习时间，未保存的修改会被清除。</p>
+      <div class="ep-actions">
+        <button type="button" autofocus @click="resetDialog?.close()">
+          继续编辑</button
+        ><button type="button" class="primary" @click="resetChanges">
+          确认重置
+        </button>
+      </div>
+    </dialog>
     <form
       v-if="savedSnapshot"
       ref="form"
       :inert="loading || saving || !!conflict"
-      class="ep-card ep-fields"
+      class="availability-form"
       @submit.prevent="submit"
     >
-      <div class="ep-grid">
-        <label
-          >时区<input v-model="timezone" placeholder="Asia/Shanghai" required
-        /></label>
-        <label
-          >规划起点（北京时间）<input
-            v-model="planningStartLocal"
-            type="datetime-local"
-            required
-        /></label>
-        <label
-          >默认每日学习上限（分钟，15–720）<input
-            v-model.number="dailyLimitMinutes"
-            type="number"
-            min="15"
-            max="720"
-            required
-        /></label>
-      </div>
-
-      <div class="availability-section">
-        <div class="ep-card-head availability-section-head">
-          <div class="ep-row">
-            <h2>每周常规时段</h2>
-            <span class="ep-badge"
-              >覆盖 {{ weeklySummary.days }} 天 · 共 {{ weeklySummary.hours }}h
-              / 周</span
-            >
+      <section class="ep-card basics" aria-label="规划设置">
+        <div class="field zone">
+          <span>时区</span
+          ><AppSelect
+            v-model="timezone"
+            :options="zoneOptions"
+            aria-label="时区"
+          />
+        </div>
+        <div class="field start">
+          <span
+            >规划起点<small v-if="timezone !== 'Asia/Shanghai'"
+              >（北京时间）</small
+            ></span
+          >
+          <div class="start-pair">
+            <input
+              type="date"
+              class="ep-control"
+              aria-label="规划起点日期（北京时间）"
+              required
+              v-model="planningDay"
+            /><TimeChoice
+              label="规划起点时间（北京时间）"
+              :step="step"
+              v-model="planningTime"
+            />
           </div>
-          <div class="ep-actions availability-presets">
+        </div>
+        <div class="field">
+          <span>每日学习上限</span>
+          <div class="limit">
             <button
-              v-for="preset in weeklyPresets"
-              :key="preset.label"
               type="button"
-              class="ep-btn-sm tone-indigo"
-              @click="choosePreset(preset)"
+              aria-label="减少15分钟"
+              :disabled="Number(dailyLimitMinutes) <= 15"
+              @click="changeLimit(-15)"
             >
-              {{ preset.label }}
-            </button>
-            <button
-              v-if="weeklySlots.length > 1"
+              −</button
+            ><input
+              v-model.number="dailyLimitMinutes"
+              type="number"
+              min="15"
+              max="720"
+              required
+              aria-label="每日学习上限（分钟）"
+            /><span>分钟</span
+            ><button
               type="button"
-              class="ep-btn-sm"
-              @click="sortWeeklySlots"
+              aria-label="增加15分钟"
+              :disabled="Number(dailyLimitMinutes) >= 720"
+              @click="changeLimit(15)"
             >
-              按星期排序
+              +
             </button>
           </div>
         </div>
-        <p
-          v-if="!mockEnabled && !loading && !hasSlots"
-          class="ep-banner"
-          role="status"
-        >
-          当前没有可排程的时段。请选择上方预设，或添加每周时段、特殊日期时段后保存。
-        </p>
-        <ul v-if="weeklySlots.length" class="ep-list slot-list">
-          <li
+      </section>
+      <section class="ep-card weekly">
+        <header class="bar">
+          <div class="ep-actions">
+            <h2><Clock class="ep-icon" />每周常规时段</h2>
+            <span class="summary"
+              >{{ weeklySummary.days }} 天 · 每周
+              {{ weeklySummary.total }}</span
+            >
+          </div>
+          <div class="ep-actions">
+            <div class="preset">
+              <select
+                aria-label="快捷模板"
+                class="ep-control"
+                @change="usePreset"
+              >
+                <option disabled selected>快捷模板</option>
+                <option v-for="p in weeklyPresets" :key="p.label">
+                  {{ p.label }}
+                </option></select
+              ><ArrowDown class="ep-icon" />
+            </div>
+            <button
+              type="button"
+              :disabled="weeklySlots.length < 2"
+              @click="sortWeeklySlots"
+            >
+              <Sort class="ep-icon" />按星期排序
+            </button>
+          </div>
+        </header>
+        <div v-if="weeklySlots.length" class="slots">
+          <div class="slot-row headings" aria-hidden="true">
+            <span>星期</span><span>开始时间</span><span /><span>结束时间</span
+            ><span>时长</span>
+          </div>
+          <div
             v-for="(slot, index) in weeklySlots"
             :key="index"
-            class="ep-actions slot-row"
+            class="slot-row"
           >
             <AppSelect
               v-model="slot.weekday"
-              class="slot-weekday-select"
               :options="weekdayOptions"
-              aria-label="星期"
+              :aria-label="'时段' + (index + 1) + '星期'"
             />
-            <input v-model="slot.start" type="time" class="ep-control" />
-            <span class="slot-sep">至</span>
-            <input
+            <TimeChoice
+              :label="'时段' + (index + 1) + '开始时间'"
+              :step="step"
+              v-model="slot.start"
+            />
+            <span class="sep">至</span>
+            <TimeChoice
+              :label="'时段' + (index + 1) + '结束时间'"
+              :step="step"
+              end
               v-model="slot.end"
-              class="ep-control"
-              placeholder="HH:mm 或 24:00"
             />
+            <span class="duration">{{
+              duration(
+                parseSlotMinutes(slot.end) - parseSlotMinutes(slot.start),
+              )
+            }}</span>
             <button
               type="button"
-              class="ep-btn-sm tone-danger slot-remove"
+              class="remove"
+              :aria-label="'删除每周时段' + (index + 1)"
               @click="removeWeeklySlot(index)"
             >
-              删除
+              <Delete class="ep-icon" />
             </button>
-          </li>
-        </ul>
-        <p v-else class="ep-empty">暂无每周时段</p>
-        <div class="availability-section-action">
-          <button type="button" class="tone-teal" @click="addWeeklySlot">
-            + 添加每周时段
-          </button>
+          </div>
         </div>
-      </div>
-
-      <div class="availability-section">
-        <div class="availability-section-head">
-          <h2>特殊日期覆盖</h2>
-        </div>
-        <ul v-if="dateOverrides.length" class="ep-list override-list">
-          <li
-            v-for="(override, oIndex) in dateOverrides"
-            :key="oIndex"
-            class="override-card ep-fields"
-          >
-            <div class="ep-actions override-head">
-              <label
-                >日期<input
-                  v-model="override.date"
-                  type="date"
-                  class="ep-control"
-              /></label>
-              <label
-                >当日上限（留空继承默认）<input
-                  :value="override.dailyLimitMinutes ?? ''"
-                  type="number"
-                  min="15"
-                  max="720"
-                  class="ep-control"
-                  @input="
-                    override.dailyLimitMinutes = (
-                      $event.target as HTMLInputElement
-                    ).value
-                      ? Number(($event.target as HTMLInputElement).value)
-                      : null
-                  "
-              /></label>
+        <p v-else class="ep-muted">
+          {{
+            hasSlots
+              ? "仅使用特殊日期安排。"
+              : "暂无可用时段，请添加时段或选择快捷模板。"
+          }}
+        </p>
+        <div class="bar weekly-actions">
+          <div class="ep-actions">
+            <button type="button" class="text-action" @click="addWeeklySlot">
+              <Plus class="ep-icon" />添加时段
+            </button>
+            <button v-if="undoSlots" type="button" @click="undoPreset">
+              撤销模板
+            </button>
+          </div>
+          <div class="ep-actions">
+            时间间隔
+            <div class="steps" role="group" aria-label="时间间隔">
               <button
+                v-for="n in [15, 30] as const"
+                :key="n"
                 type="button"
-                class="ep-btn-sm tone-danger slot-remove"
-                @click="removeOverride(oIndex)"
+                :aria-pressed="step === n"
+                @click="step = n"
               >
-                删除覆盖日
+                {{ n }} 分钟
               </button>
             </div>
-            <ul v-if="override.slots.length" class="ep-list slot-list">
-              <li
-                v-for="(slot, sIndex) in override.slots"
-                :key="sIndex"
-                class="ep-actions slot-row"
-              >
-                <input v-model="slot.start" type="time" class="ep-control" />
-                <span class="slot-sep">至</span>
-                <input
-                  v-model="slot.end"
-                  class="ep-control"
-                  placeholder="HH:mm 或 24:00"
-                />
-                <button
-                  type="button"
-                  class="ep-btn-sm tone-danger slot-remove"
-                  @click="removeOverrideSlot(oIndex, sIndex)"
-                >
-                  移除时段
-                </button>
-              </li>
-            </ul>
-            <div class="availability-section-action">
-              <button
-                type="button"
-                class="tone-teal"
-                @click="addOverrideSlot(oIndex)"
-              >
-                + 为该日添加时段
-              </button>
-            </div>
-          </li>
-        </ul>
-        <div class="availability-section-action">
-          <button type="button" class="tone-indigo" @click="addOverride">
-            + 添加特殊日期覆盖
-          </button>
+          </div>
         </div>
-      </div>
-
+      </section>
+      <section class="ep-card overrides">
+        <header class="bar">
+          <div>
+            <h2><Calendar class="ep-icon" />特殊日期</h2>
+            <p>特殊日期的安排将替代当天的常规时段。</p>
+          </div>
+          <button type="button" class="outline" @click="addOverride">
+            <Plus class="ep-icon" />添加特殊日期
+          </button>
+        </header>
+        <div v-for="(day, i) in dateOverrides" :key="i" class="exception">
+          <div class="exception-head">
+            <input
+              type="date"
+              class="ep-control"
+              :aria-label="'特殊日期' + (i + 1)"
+              v-model="day.date"
+              required
+            />
+            <span v-if="!day.slots.length" class="rest">全天休息</span>
+            <button
+              class="text-action"
+              type="button"
+              :disabled="day.slots.length >= 12"
+              @click="addOverrideSlot(i)"
+            >
+              <Plus class="ep-icon" />添加时段
+            </button>
+            <label
+              >当日上限<input
+                type="number"
+                class="ep-control"
+                placeholder="沿用默认"
+                min="15"
+                max="720"
+                :value="day.dailyLimitMinutes ?? ''"
+                @input="
+                  day.dailyLimitMinutes = Number.isNaN(
+                    ($event.target as HTMLInputElement).valueAsNumber,
+                  )
+                    ? null
+                    : ($event.target as HTMLInputElement).valueAsNumber
+                "
+              />分钟</label
+            >
+            <button
+              type="button"
+              class="remove"
+              :aria-label="'删除特殊日期' + (i + 1)"
+              @click="removeOverride(i)"
+            >
+              <Delete class="ep-icon" />
+            </button>
+          </div>
+          <div class="slot-row special" v-for="(slot, j) in day.slots" :key="j">
+            <span class="slot-index">时段 {{ j + 1 }}</span>
+            <TimeChoice
+              v-model="slot.start"
+              :step="step"
+              :label="day.date + '时段' + (j + 1) + '开始时间'"
+            /><span class="sep">至</span>
+            <TimeChoice
+              v-model="slot.end"
+              :step="step"
+              end
+              :label="day.date + '时段' + (j + 1) + '结束时间'"
+            />
+            <span class="duration">{{
+              duration(
+                parseSlotMinutes(slot.end) - parseSlotMinutes(slot.start),
+              )
+            }}</span>
+            <button
+              type="button"
+              class="remove"
+              :aria-label="'删除' + day.date + '时段' + (j + 1)"
+              @click="removeOverrideSlot(i, j)"
+            >
+              <Delete class="ep-icon" />
+            </button>
+          </div>
+        </div>
+      </section>
       <ul v-if="issues.length" class="ep-error" role="alert">
         <li v-for="issue in issues" :key="issue">{{ issue }}</li>
       </ul>
-
-      <div class="ep-actions availability-footer">
-        <span v-if="cacheFailed" class="ep-error" role="alert"
-          >无法更新本地草稿，请保存后再离开。</span
-        >
-        <button v-if="undoSlots" type="button" @click="undoPreset">
-          撤销模板
-        </button>
-        <button
-          class="primary"
-          type="submit"
-          :disabled="mockEnabled || saving || loading || issues.length > 0"
-        >
-          {{ saving ? "正在保存…" : "保存可用时间" }}
-        </button>
-        <RouterLink
-          v-if="
-            !mockEnabled &&
-            !loading &&
-            !saving &&
-            hasSlots &&
-            revision &&
-            !hasUnsavedChanges
-          "
-          class="ep-button"
-          :to="returnLink.to"
-          >{{ returnLink.label }}</RouterLink
-        >
-        <span
-          v-if="hasUnsavedChanges"
-          class="ep-badge"
-          data-state="pending"
-          role="status"
-          >有未保存修改</span
-        >
-      </div>
+      <p v-if="cacheFailed" class="ep-error" role="alert">
+        无法更新本地草稿，请保存后再离开。
+      </p>
+      <footer class="ep-card bar availability-footer">
+        <div class="ep-actions">
+          <span
+            role="status"
+            class="save-state"
+            :class="{ dirty: hasUnsavedChanges }"
+            >{{
+              saving
+                ? "正在保存…"
+                : hasUnsavedChanges
+                  ? "有未保存的修改"
+                  : revision
+                    ? "已保存"
+                    : "尚未保存"
+            }}</span
+          >
+          <button
+            type="button"
+            class="text-action"
+            :disabled="!hasUnsavedChanges"
+            @click="resetDialog?.showModal()"
+          >
+            <RefreshLeft class="ep-icon" />重置
+          </button>
+        </div>
+        <div class="ep-actions">
+          <RouterLink
+            v-if="!mockEnabled"
+            class="ep-button"
+            :to="returnLink.to"
+            >{{ returnLink.label }}</RouterLink
+          >
+          <button
+            type="submit"
+            class="primary"
+            :disabled="
+              mockEnabled ||
+              saving ||
+              loading ||
+              !!issues.length ||
+              (!hasUnsavedChanges && !!revision)
+            "
+          >
+            {{ saving ? "正在保存…" : "保存可用时间" }}
+          </button>
+        </div>
+      </footer>
     </form>
   </section>
 </template>
-
 <style scoped>
-section {
-  scroll-margin-top: 150px;
-}
-.availability-section {
-  display: grid;
-  gap: 14px;
-  padding-top: 18px;
-  border-top: 1px solid var(--line-soft);
-}
-.availability-section-head p {
-  margin: 4px 0 0;
-  font-size: var(--text-ui);
-}
-.slot-list,
-.override-list {
-  margin: 0;
-  gap: 10px;
-}
-.slot-row {
-  padding: 12px 0;
-  gap: 12px;
-  border-bottom: 1px solid var(--line-soft);
-  font-variant-numeric: tabular-nums;
-}
-.slot-weekday-select {
-  width: 112px;
-  min-width: 112px;
-}
-.slot-sep {
-  color: var(--muted);
-  font-size: var(--text-ui);
-}
-.slot-remove {
-  margin-inline-start: auto;
-}
-.override-card {
-  padding: var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--surface-alt);
-}
-.override-card .slot-row {
-  background: var(--surface);
-}
-.override-head {
-  align-items: flex-end;
-  gap: var(--space-3);
-}
-.availability-section-action {
-  display: flex;
-  padding-top: 2px;
-}
 .time-dialog {
-  padding: var(--space-6);
+  padding: 24px;
 }
 .time-dialog p {
   margin: 14px 0 22px;
@@ -839,20 +966,364 @@ section {
 .time-dialog .ep-actions {
   justify-content: flex-end;
 }
-.availability-footer {
-  position: sticky;
-  bottom: 0;
-  z-index: 3;
+.crumb {
+  font-size: 13px;
+  display: flex;
+  gap: 10px;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+.availability-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  container-type: inline-size;
+  padding-bottom: 20px;
+}
+.availability-form .ep-card {
+  margin: 0;
+  padding: 22px 24px;
+}
+.basics {
+  display: grid;
+  grid-template-columns: minmax(168px, 1fr) minmax(290px, 1.5fr) auto;
+  align-items: end;
+  gap: 22px;
+}
+.field {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+}
+.start-pair {
+  display: grid;
+  grid-template-columns: minmax(146px, 1.25fr) minmax(108px, 1fr);
+  gap: 8px;
+}
+.start-pair input {
+  width: 100%;
+}
+.limit,
+.steps,
+.bar,
+h2,
+.exception-head,
+.exception-head label,
+.save-state {
+  display: flex;
+  align-items: center;
+}
+.limit,
+.steps {
+  border: 1px solid var(--input-line);
+  border-radius: 8px;
+  overflow: hidden;
   background: var(--surface);
-  padding-block: 12px;
-  box-shadow: 0 -8px 16px -16px var(--muted);
-  border-top: 1px solid var(--line-soft);
 }
-.slot-row:focus-within {
-  border-bottom-color: var(--accent);
+.limit input {
+  appearance: textfield;
+  width: 54px;
+  background: none;
+  border: none;
+  color: inherit;
+  text-align: center;
+  font: inherit;
 }
-.slot-row:last-child {
-  padding-bottom: 4px;
+.limit input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.limit span {
+  padding-right: 10px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.limit button,
+.steps button {
   border: 0;
+  border-radius: 0;
+  min-height: 36px;
+  box-shadow: none;
+  padding: 5px 14px;
+}
+.limit button {
+  font-size: 18px;
+  padding-inline: 12px;
+  border-right: 1px solid var(--line);
+}
+.limit button:last-child {
+  margin-left: auto;
+  border-left: 1px solid var(--line);
+  border-right: none;
+}
+.steps button[aria-pressed="true"] {
+  background: #eff5ff;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  border-radius: 7px;
+}
+.bar {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 14px;
+}
+h2 {
+  font-size: 18px;
+  gap: 10px;
+  margin: 0;
+}
+h2 .ep-icon {
+  width: 21px;
+  height: 21px;
+}
+.summary,
+.rest {
+  font-size: 13px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.summary {
+  background: #edf4ff;
+  color: var(--accent);
+  margin-left: 6px;
+}
+.rest {
+  background: var(--surface-alt);
+  color: var(--muted);
+}
+.preset {
+  position: relative;
+}
+.preset select {
+  appearance: none;
+  padding-right: 32px;
+  cursor: pointer;
+}
+.preset svg {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  width: 13px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.slots {
+  margin-top: 18px;
+}
+.slot-row {
+  display: grid;
+  grid-template-columns: minmax(100px, 0.85fr) minmax(112px, 1fr) 26px minmax(
+      112px,
+      1fr
+    ) minmax(90px, 1fr) 38px;
+  gap: clamp(8px, 2cqw, 32px);
+  align-items: center;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 14px;
+}
+.headings {
+  background: var(--surface-alt);
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 600;
+  padding-block: 10px;
+  border-radius: 7px;
+}
+.duration,
+.headings span:nth-child(5),
+.sep {
+  text-align: center;
+}
+.slot-row :deep(.ep-select) {
+  min-width: 0;
+  width: 100%;
+}
+.sep,
+.duration,
+.slot-index {
+  color: var(--muted);
+}
+.weekly-actions {
+  margin-top: 14px;
+}
+.availability-form .text-action,
+.availability-form .remove {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  padding-inline: 6px;
+  color: var(--accent);
+}
+.availability-form .remove {
+  width: 36px;
+  color: var(--muted);
+}
+.availability-form .remove:hover {
+  background: #fff0f0;
+  color: #b52d34;
+}
+.availability-form .text-action:hover {
+  background: var(--surface-alt);
+}
+.availability-form .outline {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.overrides p {
+  margin: 6px 0 0 31px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.exception {
+  margin-top: 18px;
+  border-top: 1px solid var(--line-soft);
+  padding-top: 16px;
+}
+.exception-head {
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-inline: 14px;
+  font-size: 14px;
+}
+.exception-head label {
+  margin-left: auto;
+  gap: 8px;
+}
+.exception-head label input {
+  width: 114px;
+}
+.special {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.availability-form .availability-footer {
+  padding-block: 16px;
+}
+.save-state {
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  margin-right: 12px;
+}
+.save-state:before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #169b77;
+}
+.save-state.dirty:before {
+  background: #e99a13;
+}
+@container (min-width:1140px) {
+  .field {
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 12px;
+  }
+  .basics {
+    grid-template-columns: 1fr 1.55fr auto;
+  }
+  .field + .field {
+    border-left: 1px solid var(--line);
+    padding-left: 18px;
+  }
+}
+@container (max-width:800px) {
+  .basics {
+    grid-template-columns: 1fr auto;
+    gap: 14px;
+  }
+  .start {
+    order: 3;
+    grid-column: 1/-1;
+  }
+  .slot-row {
+    gap: 8px;
+    padding-inline: 4px;
+    grid-template-columns: minmax(75px, 1fr) minmax(108px, 1.3fr) 16px minmax(
+        108px,
+        1.3fr
+      ) minmax(68px, 1fr) 34px;
+  }
+  .exception-head {
+    gap: 8px;
+    padding: 0;
+  }
+  .exception-head label {
+    order: 5;
+    width: 100%;
+    margin-left: 0;
+  }
+  .exception-head .remove {
+    margin-left: auto;
+  }
+}
+@container (max-width:570px) {
+  .availability-form .ep-card {
+    padding: 16px 12px;
+  }
+  .basics {
+    grid-template-columns: 1fr;
+  }
+  .start {
+    order: 0;
+  }
+  .limit {
+    justify-self: start;
+  }
+  .headings {
+    display: none;
+  }
+  .slot-row:not(.headings) {
+    grid-template-columns: minmax(100px, 1fr) 16px minmax(100px, 1fr);
+    gap: 8px;
+    padding-inline: 0;
+  }
+  .slot-row > :first-child {
+    grid-area: 1/1;
+  }
+  .slot-row .remove {
+    grid-area: 1/3;
+    justify-self: end;
+  }
+  .slot-row .duration {
+    grid-area: 1/2/2/4;
+    margin-right: 36px;
+    font-size: 12px;
+  }
+  .start-pair {
+    grid-template-columns: minmax(124px, 1.35fr) minmax(100px, 1fr);
+  }
+  .start-pair input {
+    padding-inline: 4px;
+  }
+  .overrides p {
+    margin-left: 0;
+  }
+  .exception-head {
+    display: grid;
+    grid-template-columns: 1fr auto;
+  }
+  .exception-head label {
+    grid-column: 1/-1;
+  }
+  .exception-head .remove {
+    grid-area: 1/2;
+  }
+  .exception-head .text-action {
+    grid-column: 2;
+  }
+  .availability-footer > .ep-actions:last-child {
+    width: 100%;
+  }
+  .availability-footer > .ep-actions:last-child > * {
+    flex: 1;
+    padding-inline: 5px;
+  }
 }
 </style>
