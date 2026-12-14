@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { loginRequest, loginResponse } from "../fixtures/session";
+import type { components } from "../../src/types/api.generated";
 import {
   CONSENT_DATA_CATEGORIES,
   consentCoversCourses,
@@ -14,6 +16,8 @@ import {
   updateKnowledgePoint,
 } from "../../src/features/materials/data";
 import { clearSession, loginAccount } from "../../src/workspace/session";
+
+type Schema = components["schemas"];
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -42,16 +46,7 @@ describe("consents and material/knowledge P0 operations", () => {
   it("sends contract-compliant consent create/revoke, knowledge CRUD, job ops, and material delete", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            user: { id: "u1", username: "s1", nickname: "同学", revision: 1 },
-            csrfToken: "csrf_ops",
-            idleTimeoutSeconds: 1800,
-            absoluteTimeoutSeconds: 86400,
-          }),
-        ),
-      )
+      .mockResolvedValueOnce(loginResponse("csrf_ops"))
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -62,7 +57,7 @@ describe("consents and material/knowledge P0 operations", () => {
             status: "active",
             createdAt: "2026-12-07T00:00:00Z",
             expiresAt: "2026-12-08T00:00:00Z",
-          }),
+          } satisfies Schema["ModelConsent"]),
           { status: 201 },
         ),
       )
@@ -80,7 +75,7 @@ describe("consents and material/knowledge P0 operations", () => {
             sources: [],
             eligibleForAssessment: false,
             revision: 1,
-          }),
+          } satisfies Schema["KnowledgePoint"]),
           { status: 201 },
         ),
       )
@@ -105,7 +100,7 @@ describe("consents and material/knowledge P0 operations", () => {
               affectedTaskKeys: [],
               reasons: ["复习范围缩小"],
             },
-          }),
+          } satisfies Schema["KnowledgeMutationResponse"]),
         ),
       )
       .mockResolvedValueOnce(
@@ -114,7 +109,7 @@ describe("consents and material/knowledge P0 operations", () => {
             jobId: "job_retry",
             status: "pending",
             resourceId: "mat_1",
-          }),
+          } satisfies Schema["JobReceipt"]),
           { status: 202 },
         ),
       )
@@ -124,7 +119,7 @@ describe("consents and material/knowledge P0 operations", () => {
             jobId: "job_retry",
             kind: "material_processing",
             status: "cancelled",
-            stage: "parse",
+            stage: "parse_pages",
             attempt: 1,
             resourceId: "mat_1",
             courseIds: ["c1"],
@@ -140,7 +135,7 @@ describe("consents and material/knowledge P0 operations", () => {
             updatedAt: "2026-12-07T00:01:00Z",
             cancelRequested: true,
             canRetry: false,
-          }),
+          } satisfies Schema["CancelledJob"]),
         ),
       )
       .mockResolvedValueOnce(
@@ -162,12 +157,12 @@ describe("consents and material/knowledge P0 operations", () => {
               affectedTaskKeys: [],
               reasons: [],
             },
-          }),
+          } satisfies Schema["DeleteResponse"]),
         ),
       );
     vi.stubGlobal("fetch", fetchMock);
 
-    await loginAccount({ username: "s1", password: "Password123!" });
+    await loginAccount(loginRequest);
 
     const createdConsent = await createConsent(
       "material_processing",
@@ -199,6 +194,7 @@ describe("consents and material/knowledge P0 operations", () => {
 
     const cancelled = await cancelJob("job_retry", "idem_x1");
     expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.stage).toBe("parse_pages");
 
     const deleted = await confirmDeleteMaterial("mat_1", "del_m1", "idem_dm1");
     expect(deleted.deleted).toBe(true);
