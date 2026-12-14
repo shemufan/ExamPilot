@@ -1499,7 +1499,7 @@ const pageOptions = computed(() =>
         <RouterLink
           class="ep-button primary"
           :to="selected ? '/materials' : '/courses'"
-          >{{ selected ? "去上传资料" : "前往课程与考试" }}</RouterLink
+          >{{ selected ? "去上传资料" : "前往我的课程" }}</RouterLink
         >
       </div>
     </article>

@@ -206,7 +206,7 @@ async function save() {
           >
         </label>
         <RouterLink
-          to="/availability"
+          to="/availability?from=preferences"
           class="ep-button tone-teal prefs-link"
           @click="embedded && emit('close')"
           >配置学习可用时间</RouterLink

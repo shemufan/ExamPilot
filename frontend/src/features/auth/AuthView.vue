@@ -193,7 +193,13 @@ async function handleLogout() {
     <header class="ep-page-head">
       <div>
         <h1 id="auth-title">
-          {{ isPasswordView ? "修改密码" : "账号与会话" }}
+          {{
+            isPasswordView
+              ? "修改密码"
+              : user || mockEnabled
+                ? "个人中心"
+                : "登录 / 注册"
+          }}
         </h1>
       </div>
       <div v-if="isPasswordView" class="ep-actions">
@@ -204,7 +210,7 @@ async function handleLogout() {
       <div v-else-if="!mockEnabled && user" class="ep-actions">
         <RouterLink class="ep-button primary" to="/">学习概览</RouterLink>
         <RouterLink class="ep-button tone-teal" to="/courses"
-          >课程与考试</RouterLink
+          >我的课程</RouterLink
         >
       </div>
     </header>
@@ -315,9 +321,9 @@ async function handleLogout() {
       </div>
       <div class="auth-quick-links">
         <RouterLink class="ep-button tone-indigo" to="/courses"
-          >课程与考试</RouterLink
+          >我的课程</RouterLink
         >
-        <RouterLink class="ep-button tone-teal" to="/availability"
+        <RouterLink class="ep-button tone-teal" to="/availability?from=auth"
           >可用时间</RouterLink
         >
         <RouterLink class="ep-button tone-amber" to="/consents"

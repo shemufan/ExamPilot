@@ -3,5 +3,5 @@ export default {
   path: "/tutor",
   name: "tutor",
   component: () => import("./TutorView.vue"),
-  meta: { label: "资料问答", order: 60 },
+  meta: { label: "AI 答疑", order: 60 },
 } satisfies WorkspaceRoute;

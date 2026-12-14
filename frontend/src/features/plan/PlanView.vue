@@ -870,7 +870,7 @@ const draftSummary = computed(() => {
           {{ course.name }}
         </label>
         <RouterLink v-if="!courses.length" to="/courses"
-          >前往课程与考试</RouterLink
+          >前往我的课程</RouterLink
         >
         <small v-else-if="!planCourseIds.length">请至少选择一门课程。</small>
         <span v-else-if="consentCheckFailed" role="alert" class="ep-row">

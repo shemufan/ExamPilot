@@ -11,20 +11,19 @@ import {
   Files,
   Fold,
   Grid,
-  Lock,
+  ArrowRight,
   Reading,
   Search,
   Setting,
-  Timer,
   User,
 } from "@element-plus/icons-vue";
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { apiClient, mockEnabled } from "../api";
 import brandLogo from "../assets/logo.png";
 import StudyModeSwitch from "../components/StudyModeSwitch.vue";
 import LinkedJobStatus from "../components/LinkedJobStatus.vue";
-import PreferencesView from "../features/preferences/PreferencesView.vue";
+import { navigationGroups, settingsSections } from "../workspace/navigation";
 import type { components } from "../types/api.generated";
 import { updateExamClock, useCourses } from "../workspace/courses";
 import { activeMode, usePreferences } from "../workspace/preferences";
@@ -45,25 +44,33 @@ const icons = {
   "/plan": Calendar,
   "/progress": DataAnalysis,
   "/tutor": ChatDotRound,
-  "/availability": Timer,
-  "/consents": Lock,
-  "/preferences": Setting,
 };
 const destinations = [
   { path: "/", label: "学习概览" },
-  ...workspaceRoutes
-    .filter((item) => item.path !== "/auth")
-    .map((item) => ({ path: item.path, label: item.meta.label })),
+  ...workspaceRoutes.map((item) => ({
+    path: item.path,
+    label: item.meta.label,
+  })),
+  { path: "/health", label: "服务状态" },
 ];
-const mainLinks = destinations.filter(
-  (item) => !["/availability", "/consents", "/preferences"].includes(item.path),
-);
-const toolLinks = destinations.filter((item) => !mainLinks.includes(item));
+const navGroups = navigationGroups.map((group) => ({
+  title: group.title,
+  links: group.paths.map((path) => ({
+    ...destinations.find((item) => item.path === path)!,
+    icon: icons[path],
+  })),
+}));
 const { preferences, syncPreferences } = usePreferences();
 const { user, loadSession } = useSession();
 const { courses, refresh, select } = useCourses();
 const route = useRoute();
 const router = useRouter();
+const settingsSection = computed(() =>
+  settingsSections.find((item) => item.path === route.path),
+);
+const inSettings = computed(
+  () => route.path === "/settings" || !!settingsSection.value,
+);
 watch(
   [() => route.query.course, courses],
   ([id, available]) => {
@@ -77,9 +84,6 @@ const searchOpen = ref(false);
 const searchActiveIndex = ref(0);
 const searchBox = ref<HTMLElement | null>(null);
 const searchInput = ref<HTMLInputElement | null>(null);
-const preferencesDialog = ref<HTMLDialogElement | null>(null);
-const preferencesOpen = ref(false);
-let preferencesTrigger: HTMLElement | null = null;
 const notifications = ref<HTMLDetailsElement | null>(null);
 const SIDEBAR_STORAGE_KEY = "ep-sidebar-hidden";
 const sidebarHidden = ref(false);
@@ -103,22 +107,6 @@ function jobCourseNames(ids: string[]) {
     .map((id) => courses.value.find((course) => course.id === id)?.name)
     .filter(Boolean)
     .join("、");
-}
-async function openPreferences() {
-  preferencesTrigger =
-    document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
-  preferencesOpen.value = true;
-  await nextTick();
-  const dialog = preferencesDialog.value;
-  if (dialog && !dialog.open) dialog.showModal();
-}
-
-function closePreferences() {
-  preferencesOpen.value = false;
-  preferencesTrigger?.focus();
-  preferencesTrigger = null;
 }
 async function loadJobs() {
   if (!user.value) {
@@ -172,10 +160,6 @@ function navigate(target: { path: string; courseId?: string }) {
   searchOpen.value = false;
   search.value = "";
   searchActiveIndex.value = 0;
-  if (target.path === "/preferences") {
-    void openPreferences();
-    return;
-  }
   void router
     .push(
       target.courseId
@@ -238,7 +222,7 @@ watch(
     if (userId && !mockEnabled) {
       void refresh();
       void syncPreferences().catch(() => {
-        /* 偏好弹窗或偏好页展示同步错误。 */
+        /* 偏好页展示同步错误。 */
       });
     }
   },
@@ -294,44 +278,26 @@ onUnmounted(() => {
         </span>
         <span class="ep-brand-title">ExamPilot</span>
       </RouterLink>
-      <nav aria-label="学习工作区" class="ep-sidebar-main">
-        <span class="ep-nav-label">学习空间</span>
-        <RouterLink v-for="item in mainLinks" :key="item.path" :to="item.path">
-          <component
-            :is="icons[item.path as keyof typeof icons]"
-            class="ep-icon"
-            aria-hidden="true"
-          />
-          <span>{{ item.label }}</span>
-        </RouterLink>
-      </nav>
-      <nav aria-label="工作区设置" class="ep-sidebar-tools">
-        <span class="ep-nav-label">管理与设置</span>
-        <RouterLink
-          v-for="item in toolLinks.filter(
-            (link) => link.path !== '/preferences',
-          )"
-          :key="item.path"
-          :to="item.path"
+      <div class="ep-sidebar-main">
+        <nav
+          v-for="group in navGroups"
+          :key="group.title"
+          :aria-label="group.title"
         >
-          <component
-            :is="icons[item.path as keyof typeof icons]"
-            class="ep-icon"
-            aria-hidden="true"
-          />
-          <span>{{ item.label }}</span>
-        </RouterLink>
-        <RouterLink to="/preferences" custom v-slot="{ href }">
-          <a
-            :href="href"
-            aria-haspopup="dialog"
-            @click.exact.prevent="openPreferences"
+          <span class="ep-nav-label">{{ group.title }}</span>
+          <RouterLink
+            v-for="item in group.links"
+            :key="item.path"
+            :to="item.path"
           >
-            <Setting class="ep-icon" aria-hidden="true" />偏好设置
-          </a>
-        </RouterLink>
-        <RouterLink v-if="!mockEnabled" to="/health">
-          <DataAnalysis class="ep-icon" aria-hidden="true" />服务状态
+            <component :is="item.icon" class="ep-icon" aria-hidden="true" />
+            <span>{{ item.label }}</span>
+          </RouterLink>
+        </nav>
+      </div>
+      <nav aria-label="工作区设置" class="ep-sidebar-tools">
+        <RouterLink to="/settings" :class="{ 'is-section': inSettings }">
+          <Setting class="ep-icon" aria-hidden="true" />设置
         </RouterLink>
       </nav>
       <RouterLink class="ep-account" to="/auth">
@@ -342,9 +308,12 @@ onUnmounted(() => {
           ><User v-else aria-hidden="true"
         /></span>
         <span
-          ><strong>{{ accountName }}</strong
-          ><small>{{ user || mockEnabled ? "已登录" : "未登录" }}</small></span
+          ><strong>{{ user || mockEnabled ? "个人中心" : accountName }}</strong
+          ><small>{{
+            user || mockEnabled ? accountName : "未登录"
+          }}</small></span
         >
+        <ArrowRight class="ep-icon" aria-hidden="true" />
       </RouterLink>
     </aside>
     <div class="ep-workspace">
@@ -371,6 +340,15 @@ onUnmounted(() => {
           </span>
           <span>ExamPilot</span>
         </RouterLink>
+        <nav v-if="inSettings" class="ep-crumb" aria-label="面包屑">
+          <RouterLink v-if="settingsSection" to="/settings"
+            >设置中心</RouterLink
+          >
+          <span v-else>设置</span><span aria-hidden="true">/</span>
+          <strong aria-current="page">{{
+            settingsSection?.label ?? "设置中心"
+          }}</strong>
+        </nav>
         <div
           ref="searchBox"
           class="ep-search"
@@ -481,18 +459,5 @@ onUnmounted(() => {
         <LinkedJobStatus /><slot />
       </main>
     </div>
-    <dialog
-      ref="preferencesDialog"
-      class="ep-dialog"
-      aria-labelledby="dialog-preferences-title"
-      @close="closePreferences"
-      @click.self="preferencesDialog?.close()"
-    >
-      <PreferencesView
-        v-if="preferencesOpen"
-        embedded
-        @close="preferencesDialog?.close()"
-      />
-    </dialog>
   </div>
 </template>

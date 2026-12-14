@@ -38,6 +38,20 @@ const impactReasons = ref<string[]>([]);
 const affectedTaskCount = ref(0);
 const savedSnapshot = ref("");
 const route = useRoute();
+const returnLink = computed(() => {
+  switch (route.query.from) {
+    case "courses":
+      return { to: "/courses", label: "返回我的课程" };
+    case "auth":
+      return { to: "/auth", label: "返回个人中心" };
+    case "preferences":
+      return { to: "/preferences", label: "返回偏好设置" };
+    case "settings":
+      return { to: "/settings", label: "返回设置中心" };
+    default:
+      return { to: planLink.value, label: "返回复习计划" };
+  }
+});
 const planLink = computed(() => ({
   path: "/plan",
   query: { planCourse: route.query.planCourse },
@@ -485,8 +499,8 @@ async function submit() {
             !hasUnsavedChanges
           "
           class="ep-button"
-          :to="planLink"
-          >返回复习计划</RouterLink
+          :to="returnLink.to"
+          >{{ returnLink.label }}</RouterLink
         >
         <span
           v-if="hasUnsavedChanges"

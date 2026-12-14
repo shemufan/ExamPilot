@@ -1133,7 +1133,7 @@ const assessmentKindOptions = [
         <h2>先选择一门课程</h2>
         <div class="ep-actions">
           <RouterLink class="ep-button primary" to="/courses"
-            >前往课程与考试</RouterLink
+            >前往我的课程</RouterLink
           >
         </div>
       </article>
