@@ -51,7 +51,6 @@ const destinations = [
     path: item.path,
     label: item.meta.label,
   })),
-  { path: "/health", label: "服务状态" },
 ];
 const navGroups = navigationGroups.map((group) => ({
   title: group.title,

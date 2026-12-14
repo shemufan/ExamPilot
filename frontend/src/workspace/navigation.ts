@@ -23,9 +23,4 @@ export const settingsSections = [
     label: "偏好设置",
     description: "调整学习模式、主题外观和阅读字号",
   },
-  {
-    path: "/health",
-    label: "服务状态",
-    description: "检查服务连接，排查使用问题",
-  },
 ] as const;

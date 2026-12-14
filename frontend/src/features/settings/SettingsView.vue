@@ -4,15 +4,13 @@ import {
   Calendar,
   Lock,
   Operation,
-  Monitor,
   User,
-  CircleCheck,
   Sunny,
   Moon,
   Setting,
 } from "@element-plus/icons-vue";
 import { computed, ref, watch } from "vue";
-import { checkApiHealth, mockEnabled } from "../../api";
+import { mockEnabled } from "../../api";
 import { getAvailability } from "../availability/data";
 import { allActiveConsents } from "../consents/data";
 import { useSession } from "../../workspace/session";
@@ -24,7 +22,6 @@ const icons = {
   "/availability": Calendar,
   "/consents": Lock,
   "/preferences": Operation,
-  "/health": Monitor,
 };
 const { user, checked } = useSession();
 const { preferences } = usePreferences();
@@ -32,16 +29,7 @@ const appearance = { light: "浅色", dark: "深色", system: "跟随系统" };
 const daily = ref<number[]>([]);
 const availability = ref("");
 const grants = ref("");
-const api = ref<"checking" | "ok" | "failed">("checking");
 const maxMinutes = computed(() => Math.max(...daily.value, 1));
-if (!mockEnabled)
-  void checkApiHealth()
-    .then((result) => {
-      api.value = result.status === "ok" ? "ok" : "failed";
-    })
-    .catch(() => {
-      api.value = "failed";
-    });
 
 watch(
   [() => user.value?.id, checked],
@@ -196,17 +184,6 @@ watch(
               class="extra"
               aria-hidden="true"
           /></template>
-          <template v-else
-            ><CircleCheck v-if="api === 'ok'" class="ok" aria-hidden="true" />{{
-              mockEnabled
-                ? "本地演示"
-                : api === "ok"
-                  ? "API 连接正常"
-                  : api === "failed"
-                    ? "API 连接异常，点击检查"
-                    : "正在检查连接…"
-            }}</template
-          >
         </div>
       </RouterLink>
     </div>
@@ -224,6 +201,7 @@ watch(
 </template>
 <style scoped>
 .settings {
+  container-type: inline-size;
   max-width: 1160px;
   margin: 0 auto;
 }
@@ -268,7 +246,7 @@ footer {
 }
 .tiles {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 20px;
 }
 .tile {
@@ -279,7 +257,7 @@ footer {
   border-radius: 16px;
   box-shadow: 0 4px 14px #15386b08;
   text-decoration: none;
-  padding: clamp(18px, 2vw, 32px);
+  padding: clamp(16px, 2cqi, 24px);
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -297,9 +275,6 @@ footer {
 }
 .tile[data-section="/preferences"] {
   --tint: light-dark(#7654ce, #b698ff);
-}
-.tile[data-section="/health"] {
-  --tint: light-dark(#cc710c, #ffc980);
 }
 .intro-row {
   gap: 16px;
@@ -319,8 +294,7 @@ footer {
   width: 34px;
 }
 .arrow,
-.extra,
-.ok {
+.extra {
   width: 19px;
   flex: none;
 }
@@ -338,9 +312,6 @@ footer {
   font-size: 15px;
   min-height: 46px;
   font-weight: 550;
-}
-.ok {
-  color: var(--positive);
 }
 .bars,
 .extra {
@@ -370,7 +341,7 @@ footer a {
   color: var(--accent);
   text-decoration: none;
 }
-@media (max-width: 1100px) {
+@container (max-width: 1050px) {
   .intro-row {
     gap: 10px;
   }
@@ -389,7 +360,7 @@ footer a {
     font-size: 13px;
   }
 }
-@media (max-width: 900px) {
+@container (max-width: 760px) {
   .tiles {
     grid-template-columns: 1fr;
   }

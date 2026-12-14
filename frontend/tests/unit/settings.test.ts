@@ -21,12 +21,11 @@ describe("设置中心", () => {
       "/settings",
     ];
     expect(links.sort()).toEqual(
-      ["/", "/health", ...workspaceRoutes.map((route) => route.path)].sort(),
+      ["/", ...workspaceRoutes.map((route) => route.path)].sort(),
     );
     expect(settingsSections.map((s) => requiresAccount(s.path))).toEqual([
       true,
       true,
-      false,
       false,
     ]);
     expect(requiresAccount("/settings")).toBe(false);
