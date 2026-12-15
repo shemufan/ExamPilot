@@ -1,6 +1,14 @@
 <script setup lang="ts">
+import { onBeforeRouteLeave } from "vue-router";
 import { Close, Check, Right } from "@element-plus/icons-vue";
-import { onMounted, onBeforeUnmount, ref, watch, watchEffect } from "vue";
+import {
+  computed,
+  onMounted,
+  onBeforeUnmount,
+  ref,
+  watch,
+  watchEffect,
+} from "vue";
 import { mockEnabled } from "../../api";
 import { getAvailability } from "../availability/data";
 import AppSelect from "../../components/AppSelect.vue";
@@ -25,18 +33,18 @@ const {
   savePreferencesRemote,
 } = usePreferences();
 const draft = ref({ ...preferences.value });
-let baseline = { ...preferences.value };
+const baseline = ref({ ...preferences.value });
 const saved = ref(false);
 function changedFields() {
   return Object.fromEntries(
     (Object.keys(draft.value) as (keyof LocalPreferences)[])
-      .filter((key) => draft.value[key] !== baseline[key])
+      .filter((key) => draft.value[key] !== baseline.value[key])
       .map((key) => [key, draft.value[key]]),
   ) as Partial<LocalPreferences>;
 }
 watch(preferences, (next) => {
   const edits = changedFields();
-  baseline = { ...next };
+  baseline.value = { ...next };
   draft.value = { ...next, ...edits };
 });
 onMounted(() => {
@@ -60,12 +68,51 @@ const appearanceOptions = [
   { value: "dark", label: "夜间" },
   { value: "system", label: "跟随系统" },
 ] as const;
+const dirty = computed(() => Object.keys(changedFields()).length > 0);
+const leaveDialog = ref<HTMLDialogElement>();
+const form = ref<HTMLFormElement>();
+let resolveLeave: ((ok: boolean) => void) | undefined;
+function resolveChoice(ok: boolean) {
+  leaveDialog.value?.close();
+  resolveLeave?.(ok);
+  resolveLeave = undefined;
+}
+onBeforeRouteLeave((to) => {
+  if (to.path === "/auth" && !user.value) return true;
+  if (saving.value || resolveLeave) return false;
+  if (!dirty.value) return true;
+  return new Promise<boolean>((resolve) => {
+    resolveLeave = resolve;
+    leaveDialog.value?.showModal();
+  });
+});
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (dirty.value) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
+}
+onMounted(() => window.addEventListener("beforeunload", beforeUnload));
+onBeforeUnmount(() => {
+  window.removeEventListener("beforeunload", beforeUnload);
+  resolveChoice(false);
+});
+async function saveAndLeave() {
+  if (!form.value?.checkValidity()) {
+    resolveChoice(false);
+    form.value?.reportValidity();
+    return;
+  }
+  await save();
+  if (saved.value) resolveChoice(true);
+}
 async function save() {
   const payload = changedFields();
 
   if (!mockEnabled && user.value) {
     try {
-      await savePreferencesRemote(payload);
+      const result = await savePreferencesRemote(payload);
+      if (!result) return;
       if (props.embedded) emit("close");
       else saved.value = true;
     } catch {
@@ -124,7 +171,29 @@ function adjust(days: number) {
       <RouterLink to="/settings">设置中心</RouterLink> /
       <strong aria-current="page">偏好设置</strong>
     </nav>
-    <form @submit.prevent="save" class="ep-card" :inert="saving">
+    <dialog
+      ref="leaveDialog"
+      class="ep-dialog"
+      aria-label="尚未保存的设置"
+      @cancel.prevent="!saving && resolveChoice(false)"
+    >
+      <h2>要保存偏好设置吗？</h2>
+      <p>离开后将丢弃未保存的更改。</p>
+      <p class="ep-error" role="alert" v-if="syncError">{{ syncError }}</p>
+      <div class="ep-actions">
+        <button :disabled="saving" @click="resolveChoice(false)">取消</button
+        ><button :disabled="saving" @click="resolveChoice(true)">
+          放弃修改</button
+        ><button
+          class="primary"
+          :disabled="saving || syncing"
+          @click="saveAndLeave"
+        >
+          {{ saving ? "保存中…" : "保存并继续" }}
+        </button>
+      </div>
+    </dialog>
+    <form ref="form" @submit.prevent="save" class="ep-card" :inert="saving">
       <header>
         <h1 :id="embedded ? 'dialog-preferences-title' : 'preferences-title'">
           偏好设置
@@ -258,9 +327,9 @@ function adjust(days: number) {
             max="120"
             required
             title="15–120 分钟"
-          /><small title="新任务会尽量接近这个时长，已有任务的剩余时长不变。"
-            >时长偏好已参与排程</small
-          >
+          /><small title="新任务会尽量接近这个时长，已有任务的剩余时长不变。">{{
+            dirty ? "保存后用于新排程" : "新任务会尽量接近此时长"
+          }}</small>
           <RouterLink
             to="/availability?from=preferences"
             @click="embedded && emit('close')"
@@ -271,11 +340,13 @@ function adjust(days: number) {
       </section>
       <footer>
         <span role="status">{{
-          saved
-            ? "设置已保存"
-            : mockEnabled || !user
-              ? "设置仅保存在本机"
-              : "外观变更已实时预览，保存后同步至云端（主题色仅限本机）"
+          dirty
+            ? "有尚未保存的更改"
+            : saved
+              ? "设置已保存，新排程将采用已保存的偏好"
+              : mockEnabled || !user
+                ? "设置仅保存在本机"
+                : "外观变更已实时预览，保存后同步至云端（主题色仅限本机）"
         }}</span>
         <button type="button" @click="resetDefaults">恢复默认</button
         ><button type="submit" class="primary" :disabled="syncing || saving">

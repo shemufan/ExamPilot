@@ -4,6 +4,7 @@ import { ApiError } from "../api/errors";
 import type { components } from "../types/api.generated";
 import { setNearestExam, usePreferences } from "./preferences";
 import { useSession } from "./session";
+import { nearestExam } from "./studyLinks";
 import { browserState } from "./storage";
 
 export type Course = components["schemas"]["Course"];
@@ -69,14 +70,10 @@ export function daysToExam(examAt: string, now = new Date()) {
   );
 }
 
-const examDays = computed(() => {
-  const upcoming = courses.value
-    .flatMap((course) =>
-      course.examAt ? [daysToExam(course.examAt, now.value)] : [],
-    )
-    .filter((days) => days >= 0);
-  return upcoming.length ? Math.min(...upcoming) : null;
-});
+const nearest = computed(() => nearestExam(courses.value, now.value.getTime()));
+const examDays = computed(() =>
+  nearest.value?.examAt ? daysToExam(nearest.value.examAt, now.value) : null,
+);
 watch(examDays, setNearestExam, { immediate: true, flush: "sync" });
 
 export function clearCourses() {
@@ -161,6 +158,8 @@ export function useCourses() {
     error,
     loading,
     examDays,
+    nearest,
+    now,
     sprintSuggested,
   };
 }

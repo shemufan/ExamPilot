@@ -6,7 +6,7 @@ import {
   Lock,
   Timer,
 } from "@element-plus/icons-vue";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import {
   onBeforeRouteLeave,
   onBeforeRouteUpdate,
@@ -29,7 +29,7 @@ import ConsentAction from "../consents/ConsentAction.vue";
 import { activeMode } from "../../workspace/preferences";
 import { browserState } from "../../workspace/storage";
 import type { components } from "../../types/api.generated";
-import { getJob, listKnowledge } from "../materials/data";
+import { notifyJobSubmitted, getJob, listKnowledge } from "../materials/data";
 import {
   confirmDeleteSubmission,
   generateAssessment,
@@ -70,10 +70,12 @@ const selfScores = ref<Record<string, string>>({});
 const feedbackReasons = ref<Record<string, string>>({});
 const generateKind = ref<Schema["AssessmentKind"]>("diagnostic");
 const generateCount = ref(5);
+const customCount = ref(false);
+const assessmentConsent = ref<InstanceType<typeof ConsentAction>>();
 watch(
   activeMode,
   (mode) => {
-    generateCount.value = mode === "fragment" ? 2 : 5;
+    if (!customCount.value) generateCount.value = mode === "fragment" ? 2 : 5;
   },
   { immediate: true },
 );
@@ -339,8 +341,14 @@ async function saveRemoteDecision(
     );
     await refresh();
     remoteNotice.value = `已保存诊断选择：${decisionLabels[res.diagnosticDecision]}（不阻断学习或计划生成）。`;
-    if (decision === "deferred" || decision === "skipped") {
-      void router.push("/learning");
+    if (
+      selected.value?.id === res.courseId &&
+      (decision === "deferred" || decision === "skipped")
+    ) {
+      void router.push({
+        path: "/learning",
+        query: { course: selected.value?.id },
+      });
     }
   } catch (cause) {
     remoteError.value = formatError(cause, "保存诊断选择失败。");
@@ -372,6 +380,7 @@ async function handleGenerateAssessment() {
       crypto.randomUUID(),
     );
     if (courseId !== selected.value?.id) return;
+    notifyJobSubmitted();
     pendingJobId.value = receipt.jobId;
     remoteNotice.value = "已提交出题任务，正在后台生成…";
   } catch (cause) {
@@ -380,6 +389,10 @@ async function handleGenerateAssessment() {
     assessmentConsentRecovery.value =
       (cause instanceof ApiError && /CONSENT/.test(cause.code)) ||
       remoteError.value.includes("授权");
+    if (assessmentConsentRecovery.value) {
+      remoteError.value = "";
+      void nextTick(() => assessmentConsent.value?.open());
+    }
   } finally {
     remoteBusy.value = false;
   }
@@ -641,6 +654,20 @@ const selfAssessmentPresets = [
 ] as const;
 
 const masteryFilter = ref<"all" | "unrated" | "weak">("all");
+watch(
+  () => route.query.filter,
+  (filter) => {
+    masteryFilter.value = filter === "weak" ? "weak" : "all";
+  },
+  { immediate: true },
+);
+watch(
+  () => route.query.kind,
+  (kind) => {
+    generateKind.value = kind === "retest" ? "retest" : "diagnostic";
+  },
+  { immediate: true },
+);
 const filteredMastery = computed(() =>
   remoteMastery.value.filter((item) => {
     if (conflicts.value[item.knowledgePointId]) return true;
@@ -711,7 +738,11 @@ function decide(decision: "deferred" | "skipped" | "participating") {
   if (!selected.value || !mockEnabled) return;
   chooseDemo(selected.value.id, decision);
   if (decision === "participating") status.value = "answering";
-  else void router.push("/learning");
+  else
+    void router.push({
+      path: "/learning",
+      query: { course: selected.value?.id },
+    });
 }
 function submit() {
   if (
@@ -818,6 +849,7 @@ const assessmentKindOptions = [
             <label class="quiz-count"
               >题量<input
                 v-model.number="generateCount"
+                @input="customCount = true"
                 :disabled="remoteBusy || !!pendingJobId"
                 type="number"
                 min="1"
@@ -846,6 +878,22 @@ const assessmentKindOptions = [
               }}
             </button>
             <ConsentAction
+              ref="assessmentConsent"
+              :action="
+                !pendingJobId &&
+                !remoteBusy &&
+                !knowledgeError &&
+                eligiblePointCount &&
+                Number.isInteger(generateCount) &&
+                generateCount >= 1 &&
+                generateCount <= 20
+                  ? '生成 ' + generateCount + ' 道题'
+                  : undefined
+              "
+              :request-key="
+                JSON.stringify([generateKind, generateCount, selected.revision])
+              "
+              @proceed="handleGenerateAssessment"
               purpose="assessment_generation"
               :courses="[selected]"
               @granted="assessmentConsentGranted"
@@ -856,20 +904,28 @@ const assessmentKindOptions = [
             >
           </form>
           <div class="ep-actions decision-options">
-            <button
-              type="button"
-              :disabled="remoteBusy"
-              @click="saveRemoteDecision('deferred')"
+            <RouterLink
+              v-if="selected.diagnosticDecision !== 'undecided'"
+              class="ep-button"
+              :to="{ path: '/learning', query: { course: selected.id } }"
+              >继续复习</RouterLink
             >
-              先阅读资料（暂缓）
-            </button>
-            <button
-              type="button"
-              :disabled="remoteBusy"
-              @click="saveRemoteDecision('skipped')"
+            <template v-if="selected.diagnosticDecision === 'undecided'">
+              <button
+                type="button"
+                :disabled="remoteBusy"
+                @click="saveRemoteDecision('deferred')"
+              >
+                先阅读，稍后决定
+              </button>
+              <button
+                type="button"
+                :disabled="remoteBusy"
+                @click="saveRemoteDecision('skipped')"
+              >
+                跳过本次诊断
+              </button></template
             >
-              暂不参加（跳过）
-            </button>
             <button
               v-if="
                 ['deferred', 'skipped'].includes(selected.diagnosticDecision)
@@ -882,7 +938,7 @@ const assessmentKindOptions = [
             </button>
           </div>
           <p v-if="assessmentConsentRecovery" class="ep-hint" role="status">
-            请先授权当前课程，再重新生成测评。
+            当前课程需要出题授权，可在授权窗口直接生成测评。
           </p>
           <p v-if="knowledgeError" class="ep-error" role="alert">
             {{ knowledgeError }}
@@ -993,7 +1049,9 @@ const assessmentKindOptions = [
               {{ remoteResult.validQuestionCount }} 道有效题答对
             </p>
             <div class="ep-actions">
-              <RouterLink class="ep-button primary" to="/learning"
+              <RouterLink
+                class="ep-button primary"
+                :to="{ path: '/learning', query: { course: selected?.id } }"
                 >开始复习</RouterLink
               >
               <button
@@ -1104,6 +1162,7 @@ const assessmentKindOptions = [
                   :to="{
                     path: '/learning',
                     query: {
+                      course: selected?.id,
                       material: source.materialId,
                       page: source.page,
                       chunk: source.chunkId,
@@ -1198,7 +1257,7 @@ const assessmentKindOptions = [
         </article>
 
         <article class="ep-card">
-          <div class="ep-card-head mastery-section-head">
+          <div id="mastery" class="ep-card-head mastery-section-head">
             <div class="ep-row">
               <h2>知识点掌握与自评</h2>
               <span
@@ -1432,10 +1491,10 @@ const assessmentKindOptions = [
           </p>
           <div class="ep-actions">
             <button type="button" class="tone-teal" @click="decide('deferred')">
-              <Document class="ep-icon" aria-hidden="true" />先阅读资料
+              <Document class="ep-icon" aria-hidden="true" />先阅读，稍后决定
             </button>
             <button type="button" class="tone-amber" @click="decide('skipped')">
-              暂不参加
+              跳过本次诊断
             </button>
             <button
               class="primary"
@@ -1518,7 +1577,9 @@ const assessmentKindOptions = [
           </div>
           <h2>阶段测评已完成</h2>
           <p>答对 {{ result.correct }} / {{ questions.length }} 题</p>
-          <RouterLink class="ep-button primary" to="/learning"
+          <RouterLink
+            class="ep-button primary"
+            :to="{ path: '/learning', query: { course: selected?.id } }"
             >开始复习</RouterLink
           >
         </article>
@@ -1562,6 +1623,7 @@ const assessmentKindOptions = [
               :to="{
                 path: '/learning',
                 query: {
+                  course: selected?.id,
                   material: selected.id + '-sample',
                   page: question.page,
                 },
@@ -1571,7 +1633,9 @@ const assessmentKindOptions = [
           </li>
         </ul>
         <div class="ep-actions">
-          <RouterLink class="ep-button primary" to="/learning"
+          <RouterLink
+            class="ep-button primary"
+            :to="{ path: '/learning', query: { course: selected?.id } }"
             >开始复习</RouterLink
           >
           <button type="button" @click="retake">重新参加</button>
