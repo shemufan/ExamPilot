@@ -160,7 +160,7 @@ def test_three_public_agents_require_strict_results_and_actual_usage(
             return await run_scenarios(client, smoke_settings())
 
     assert asyncio.run(exercise()) == exit_code
-    assert [request["max_tokens"] for request in sent] == [4096, 4096, 8192]
+    assert [request["max_tokens"] for request in sent] == [16384, 4096, 8192]
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [row["scenario"] for row in rows] == ["knowledge", "assessment", "planning"]
     assert all(row["status"] == status and row["error_code"] == code for row in rows)

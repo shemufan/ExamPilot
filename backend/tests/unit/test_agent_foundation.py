@@ -196,7 +196,7 @@ def test_prompt_serialization_error_is_sanitized(agent_input):
         ({}, AssessmentOutput),
         ({}, ModelUsage),
         ({"schema_version": "2.0"}, KnowledgeOutput),
-        ({"max_output_tokens": 4097}, KnowledgeOutput),
+        ({"max_output_tokens": 16385}, KnowledgeOutput),
         ({"allowed_tools": ["unregistered"]}, KnowledgeOutput),
     ],
 )
