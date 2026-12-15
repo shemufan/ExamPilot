@@ -18,6 +18,13 @@ import {
   useRouter,
 } from "vue-router";
 import { mockEnabled } from "../../api";
+import KnowledgeText from "../materials/KnowledgeText.vue";
+import KnowledgeDelete from "../materials/KnowledgeDelete.vue";
+import PdfRegions from "./PdfRegions.vue";
+import { useReadingMarks } from "./useReadingMarks";
+import type { Region } from "./regions";
+import ReadingTask from "./ReadingTask.vue";
+import ReadingQuestion from "./ReadingQuestion.vue";
 import { usePdfPage } from "./usePdfPage";
 import { findQuoteRange } from "./quoteRange";
 import "./pdfPage.css";
@@ -33,6 +40,7 @@ import {
   listMaterialNotes,
   listMaterials,
   listPages,
+  updateKnowledgePoint,
   updateMaterialNote,
 } from "../materials/data";
 import { useCourses } from "../../workspace/courses";
@@ -65,7 +73,7 @@ const pages = ref<Schema["MaterialPage"][]>([]);
 const points = ref<Schema["KnowledgePoint"][]>([]);
 const remoteNotes = ref<Schema["Note"][]>([]);
 const pageNumber = ref(1);
-const tab = ref<"points" | "notes">("points");
+const tab = ref<"points" | "notes" | "qa" | "cards">("points");
 const pointsScope = ref<"page" | "all">("page");
 const summaryVisible = ref(false);
 const pdfVisible = ref(false);
@@ -84,6 +92,60 @@ const excerpts = browserState<Record<string, string>>(
   "sessionStorage",
 );
 const selection = ref("");
+const pickedText = ref("");
+const question = ref("");
+const clipMessage = ref("");
+function clearSelection() {
+  selection.value = "";
+  pickedText.value = "";
+  clipMessage.value = "";
+  window.getSelection()?.removeAllRanges();
+}
+const cardIndex = ref(0),
+  flipped = ref(false);
+const cards = computed(() =>
+  points.value.filter((p) => p.included && p.description.trim()),
+);
+const card = computed(() => cards.value[cardIndex.value]);
+function moveCard(delta: number) {
+  cardIndex.value =
+    (cardIndex.value + cards.value.length + delta) % cards.value.length;
+  flipped.value = false;
+}
+function askSelection() {
+  if (question.value.trim() && !window.confirm("用本次选文替换未发送的问题？"))
+    return;
+  question.value = "请结合本课程资料解释这段内容：「" + pickedText.value + "」";
+  companionVisible.value = true;
+  tab.value = "qa";
+  clearSelection();
+  nextTick(() =>
+    document.querySelector<HTMLTextAreaElement>(".reader-qa textarea")?.focus(),
+  );
+}
+async function copySelection() {
+  try {
+    await navigator.clipboard.writeText(pickedText.value);
+    clipMessage.value = "已复制";
+  } catch {
+    clipMessage.value = "请按 Ctrl+C 复制";
+  }
+}
+watch(
+  () => selected.value?.id,
+  () => {
+    question.value = "";
+  },
+);
+function isCurrentPage(query: typeof route.query) {
+  return (
+    !!materialId.value &&
+    query.course === selected.value?.id &&
+    query.material === materialId.value &&
+    query.page === String(pageNumber.value) &&
+    !query.chunk
+  );
+}
 const content = ref<HTMLElement | null>(null);
 const tabs = {
   points: "关联知识点",
@@ -106,18 +168,36 @@ function canLeaveNotes() {
   if (noteBusy.value) return false;
   const dirty =
     (noteComposerOpen.value &&
-      (noteTextDraft.value.trim() || noteQuoteDraft.value)) ||
+      (draftAreas.value.length ||
+        noteTextDraft.value.trim() ||
+        noteQuoteDraft.value)) ||
     (editingNoteId.value &&
-      editingNoteText.value !==
-        remoteNotes.value.find((n) => n.id === editingNoteId.value)?.text);
+      (JSON.stringify(draftAreas.value) !==
+        JSON.stringify(regionsFor(editingNoteId.value)) ||
+        editingNoteText.value !==
+          noteList.value.find((n) => n.id === editingNoteId.value)?.text));
   return !dirty || window.confirm("笔记还未保存，确定放弃修改并离开吗？");
 }
-onBeforeRouteLeave((to) => to.path === "/auth" || canLeaveNotes());
+onBeforeRouteLeave(
+  (to) =>
+    (to.path === "/auth" && to.query.expired === "1") ||
+    (leavePoint() &&
+      canLeaveNotes() &&
+      (!question.value.trim() ||
+        window.confirm("问题还没发送，确定放弃并离开吗？"))),
+);
 onBeforeRouteUpdate(
   (to, from) =>
-    ["course", "material", "page", "chunk"].every(
-      (key) => to.query[key] === from.query[key],
-    ) || canLeaveNotes(),
+    isCurrentPage(to.query) ||
+    ((to.query.course === from.query.course || leavePoint()) &&
+      (!question.value.trim() ||
+        !to.query.course ||
+        to.query.course === selected.value?.id ||
+        window.confirm("当前问题尚未发送，确定切换课程吗？")) &&
+      (["course", "material", "page", "chunk"].every(
+        (key) => to.query[key] === from.query[key],
+      ) ||
+        canLeaveNotes())),
 );
 const noteQuoteDraft = ref("");
 const noteTextDraft = ref("");
@@ -134,7 +214,6 @@ const pointsReload = ref(0);
 let noteReadSequence = 0;
 let pendingNoteCreate: { signature: string; key: string } | null = null;
 
-const scale = ref(100);
 const loading = ref(false);
 const error = ref("");
 const sourceNotice = ref("");
@@ -147,6 +226,144 @@ const pageIndex = computed(() =>
   pages.value.findIndex((item) => item.page === pageNumber.value),
 );
 const materialId = computed(() => activeMaterial.value?.id ?? "");
+const { scale, regionsFor, saveRegions, localNotes, warning } =
+  useReadingMarks(materialId);
+const noteList = computed(() => [...localNotes.value, ...remoteNotes.value]);
+const draftAreas = ref<Region[]>([]);
+const draw = ref(false);
+const drawing = computed(() =>
+  !mockEnabled &&
+  companionVisible.value &&
+  draw.value &&
+  !noteBusy.value &&
+  tab.value === "notes" &&
+  (noteComposerOpen.value || editingNoteId.value)
+    ? "notes"
+    : "",
+);
+const marks = computed(() => {
+  const entries = noteList.value
+    .filter((n) => n.id !== editingNoteId.value)
+    .map((n) => ({ id: n.id, areas: regionsFor(n.id) }));
+  if (noteComposerOpen.value || editingNoteId.value)
+    entries.push({ id: "draft", areas: draftAreas.value });
+  return entries
+    .flatMap(({ id, areas }) =>
+      areas.map((region, i) => ({ id, region, first: i === 0 })),
+    )
+    .filter((m) => m.region.page === pageNumber.value);
+});
+function setMode(mode: typeof tab.value) {
+  tab.value = mode;
+  draw.value =
+    mode === "notes" && !!(noteComposerOpen.value || editingNoteId.value);
+  if (mode === "qa" && pickedText.value) askSelection();
+  else if (mode === "qa") clearSelection();
+}
+function pickArea(box: Region, text: string) {
+  if (drawing.value !== "notes") return;
+  if (!draftAreas.value.length && noteComposerOpen.value)
+    noteOrigin.value = { material: materialId.value, page: box.page };
+  draftAreas.value.push(box);
+  if (noteComposerOpen.value && draftAreas.value.length === 1) {
+    const original = page.value?.text ?? "";
+    const match = findQuoteRange(original, text.slice(0, 390));
+    noteQuoteDraft.value = match
+      ? original.slice(match.start, match.end).trim().slice(0, 500)
+      : "";
+  }
+}
+function undoArea() {
+  draftAreas.value.pop();
+  if (!draftAreas.value.length && noteComposerOpen.value)
+    noteQuoteDraft.value = "";
+}
+function stopDrawing() {
+  draw.value = false;
+  draftAreas.value = [];
+  noteComposerOpen.value = false;
+  editingNoteId.value = "";
+}
+function newNote() {
+  if (editingNoteId.value || noteBusy.value) return;
+  openNoteComposer();
+  draw.value = true;
+}
+function isLocal(note: Schema["Note"]) {
+  return localNotes.value.some((n) => n.id === note.id);
+}
+watch(materialId, () => {
+  draftAreas.value = [];
+  draw.value = false;
+  activeNoteId.value = "";
+  activeNoteQuote.value = "";
+});
+function notePage(note: Pick<Schema["Note"], "id" | "page">) {
+  return regionsFor(note.id)[0]?.page ?? note.page;
+}
+type Point = Schema["KnowledgePoint"];
+const edit = ref<{ point: Point; title: string; description: string }>();
+const editError = ref("");
+const savingPoint = ref(false);
+const pointNotice = ref("");
+function leavePoint() {
+  const d = edit.value;
+  return (
+    !savingPoint.value &&
+    (!d ||
+      (d.title === d.point.title && d.description === d.point.description) ||
+      window.confirm("放弃未保存的知识点修改？"))
+  );
+}
+function editPoint(point: Point) {
+  if (!leavePoint()) return;
+  edit.value = { point, title: point.title, description: point.description };
+  editError.value = "";
+  pointNotice.value = "";
+  void nextTick(() =>
+    document.querySelector<HTMLInputElement>(".point-edit input")?.focus(),
+  );
+}
+function pointDeleted(p: Point) {
+  if (p.courseId !== selected.value?.id) return;
+  points.value = points.value.filter((item) => item.id !== p.id);
+  cardIndex.value = 0;
+  flipped.value = false;
+  pointNotice.value = "已删除「" + p.title + "」。";
+}
+async function savePoint() {
+  const draft = edit.value;
+  if (!draft || savingPoint.value || !draft.title.trim()) return;
+  savingPoint.value = true;
+  editError.value = "";
+  try {
+    const result = await updateKnowledgePoint(draft.point.id, {
+      revision: draft.point.revision,
+      title: draft.title.trim(),
+      description: draft.description.trim(),
+    });
+    if (edit.value !== draft) return;
+    points.value = points.value.map((p) =>
+      p.id === draft.point.id ? result.knowledgePoint : p,
+    );
+    edit.value = undefined;
+    cardIndex.value = 0;
+    flipped.value = false;
+    pointNotice.value = "已保存「" + result.knowledgePoint.title + "」。";
+  } catch (cause) {
+    if (edit.value === draft)
+      editError.value = formatUserError(cause, "保存失败，请重试。");
+  } finally {
+    savingPoint.value = false;
+  }
+}
+watch(
+  () => selected.value?.id,
+  () => {
+    edit.value = undefined;
+    pointNotice.value = "";
+  },
+);
 const viewedPages = computed(
   () =>
     pages.value.filter((item) =>
@@ -155,8 +372,33 @@ const viewedPages = computed(
 );
 watch([materialId, pageNumber], ([id, number]) => {
   selection.value = "";
+  pickedText.value = "";
+  clipMessage.value = "";
   if (!id || !pages.value.some((item) => item.page === number)) return;
-  if (selected.value) rememberReading(selected.value.id, id, number);
+  if (selected.value) {
+    rememberReading(selected.value.id, id, number);
+    if (
+      !isCurrentPage(route.query) &&
+      route.path === "/learning" &&
+      !(
+        route.query.chunk &&
+        route.query.course === selected.value.id &&
+        route.query.material === id &&
+        route.query.page === String(number)
+      )
+    ) {
+      void router.replace({
+        path: "/learning",
+        query: {
+          ...route.query,
+          course: selected.value.id,
+          material: id,
+          page: String(number),
+          chunk: undefined,
+        },
+      });
+    }
+  }
   const previous = visited.value[id] ?? [];
   if (!previous.includes(number)) visited.value[id] = [...previous, number];
 });
@@ -178,7 +420,11 @@ const pagePoints = computed(() =>
   ),
 );
 const pageRemoteNotes = computed(() =>
-  remoteNotes.value.filter((item) => item.page === pageNumber.value),
+  noteList.value.filter(
+    (item) =>
+      item.page === pageNumber.value ||
+      regionsFor(item.id).some((r) => r.page === pageNumber.value),
+  ),
 );
 const displayedPoints = computed(() =>
   pointsScope.value === "page" ? pagePoints.value : points.value,
@@ -198,12 +444,27 @@ const {
   () => ((scale.value / 100) * preferences.value.fontSize) / 14,
   () =>
     activeNoteQuote.value ||
-    pageRemoteNotes.value.find((item) => item.quote)?.quote ||
+    pageRemoteNotes.value.find(
+      (item) => !regionsFor(item.id).length && item.quote,
+    )?.quote ||
     "",
 );
 let locatingNote = false;
 function scrollToQuote() {
-  if (!locatingNote || !activeNoteQuote.value) return;
+  if (!locatingNote) return;
+  if (regionsFor(activeNoteId.value).length) {
+    const first = Array.from(
+      rendered.value?.querySelectorAll<HTMLElement>(
+        ".pdf-region[data-first=true]",
+      ) ?? [],
+    ).find((el) => el.dataset.note === activeNoteId.value);
+    if (!first) return;
+    locatingNote = false;
+    first.scrollIntoView({ block: "center", inline: "center" });
+    sourceNotice.value = "已定位至第 " + pageNumber.value + " 页的首个标注。";
+    return;
+  }
+  if (!activeNoteQuote.value) return;
   const marker = rendered.value?.querySelector(".pdf-highlight");
   if (
     !rendered.value &&
@@ -256,6 +517,8 @@ function captureSelection() {
     container?.contains(selectedText.focusNode)
       ? selectedText.toString().trim().slice(0, 320)
       : "";
+  pickedText.value = picked;
+  clipMessage.value = "";
   if (mockEnabled || !picked) {
     selection.value = picked;
     return;
@@ -269,8 +532,20 @@ function captureSelection() {
     sourceNotice.value =
       "这段文字与资料索引不一致，请缩短选区，或在笔记中核对可用摘录。";
 }
-function validSourcesOf(point: Schema["KnowledgePoint"]) {
-  return point.sources.filter((item) => item.valid);
+const locationDialog = ref<HTMLDialogElement>();
+const locationPoint = ref<Point>();
+function validSourcesOf(point: Point) {
+  const pages = new Map<string, Schema["SourceRef"]>();
+  for (const s of point.sources) {
+    const key = s.materialId + ":" + s.page;
+    if (s.valid && !pages.has(key)) pages.set(key, s);
+  }
+  return Array.from(pages.values());
+}
+function locatePoint(point: Point) {
+  if (validSourcesOf(point).length <= 1) return openPoint(point);
+  locationPoint.value = point;
+  locationDialog.value?.showModal();
 }
 function openPointSource(
   point: Schema["KnowledgePoint"],
@@ -278,6 +553,12 @@ function openPointSource(
 ) {
   const source =
     (preferred?.valid ? preferred : undefined) ??
+    point.sources.find(
+      (s) =>
+        s.valid &&
+        s.materialId === materialId.value &&
+        s.page === pageNumber.value,
+    ) ??
     point.sources.find(
       (item) => item.valid && item.materialId === materialId.value,
     ) ??
@@ -300,6 +581,7 @@ function openPointSource(
   void router.push({
     path: "/learning",
     query: {
+      course: selected.value?.id,
       material: source.materialId,
       page: String(source.page),
       ...(mockEnabled ? {} : { chunk: source.chunkId }),
@@ -312,13 +594,25 @@ function openPoint(point: Schema["KnowledgePoint"]) {
 async function openNote(
   target: number | Pick<Schema["Note"], "id" | "page" | "quote">,
 ) {
-  const targetPage = typeof target === "number" ? target : target.page;
+  const targetPage = typeof target === "number" ? target : notePage(target);
+  const hasAreas =
+    typeof target !== "number" && regionsFor(target.id).length > 0;
+  if (
+    typeof target !== "number" &&
+    editingNoteId.value === target.id &&
+    hasAreas
+  ) {
+    sourceNotice.value = "请先完成当前标注编辑。";
+    return;
+  }
   const quote =
     typeof target === "number"
       ? (excerpts.value[materialId.value + ":" + target] ?? "")
       : (target.quote ?? "");
   activeNoteId.value = typeof target === "number" ? "" : target.id;
-  activeNoteQuote.value = quote;
+  activeNoteQuote.value = hasAreas ? "" : quote;
+  draw.value = false;
+  companionVisible.value = true;
   pdfVisible.value = false;
   summaryVisible.value = false;
   tab.value = "notes";
@@ -326,6 +620,11 @@ async function openNote(
     pageNumber.value = targetPage;
   }
   await nextTick();
+  if (hasAreas) {
+    locatingNote = true;
+    scrollToQuote();
+    return;
+  }
   const currentText = page.value?.text ?? "";
   if (!quote.trim()) {
     sourceNotice.value = `已跳转到第 ${targetPage} 页（该笔记未附带原文摘录）。`;
@@ -357,11 +656,15 @@ const markedPages = computed(() =>
         notes.value.includes(materialId.value + ":" + item.page),
       )
     : pages.value.filter((item) =>
-        remoteNotes.value.some((note) => note.page === item.page),
+        noteList.value.some(
+          (note) =>
+            note.page === item.page ||
+            regionsFor(note.id).some((r) => r.page === item.page),
+        ),
       ),
 );
 const noteCount = computed(() =>
-  mockEnabled ? markedPages.value.length : remoteNotes.value.length,
+  mockEnabled ? markedPages.value.length : noteList.value.length,
 );
 const readerFontSize = computed(
   () => `${Math.round((preferences.value.fontSize * scale.value) / 100)}px`,
@@ -431,11 +734,16 @@ onMounted(() => {
   }
 });
 watch(
-  [activeMode, () => route.query.mode],
+  [activeMode, () => route.query.mode, () => route.query.view],
   ([mode, entryMode], previous) => {
     const selectedMode =
       previous?.[0] && mode !== previous[0] ? mode : (entryMode ?? mode);
-    tab.value = selectedMode === "fragment" ? "notes" : "points";
+    tab.value =
+      selectedMode === "fragment"
+        ? route.query.view === "cards"
+          ? "cards"
+          : "notes"
+        : "points";
     summaryVisible.value = false;
   },
   { immediate: true },
@@ -450,9 +758,13 @@ watch(
   ],
   async (
     [id, requestedMaterial, requestedPage, requestedChunk],
-    _,
+    previous,
     onCleanup,
   ) => {
+    // 翻页写回网址时不重新拉取讲义，也不清空正在编辑的笔记。
+    if (previous?.[4] === reload.value && isCurrentPage(route.query)) return;
+    cardIndex.value = 0;
+    flipped.value = false;
     let active = true;
     onCleanup(() => {
       active = false;
@@ -502,12 +814,12 @@ watch(
       if (!active) return;
       materials.value = ready;
       const recent =
-        !resolvedMaterial && !requestedChunk && !resolvedPage
-          ? recentReading(id)
-          : undefined;
+        !requestedChunk && !resolvedPage ? recentReading(id) : undefined;
       const resumed =
-        recent && ready.find((item) => item.id === recent.material);
-      if (recent && !resumed)
+        recent &&
+        (!resolvedMaterial || resolvedMaterial === recent.material) &&
+        ready.find((item) => item.id === recent.material);
+      if (!resolvedMaterial && recent && !resumed)
         sourceNotice.value =
           "上次阅读的资料暂不可用。可从资料列表选择其他讲义。";
       if (resumed) resolvedPage = recent?.page;
@@ -551,7 +863,7 @@ watch(
     });
     try {
       const loaded = await listKnowledge(id);
-      if (active) points.value = loaded;
+      if (active) points.value = loaded.filter((item) => item.included);
     } catch (cause) {
       if (active)
         pointsError.value = formatError(cause, "暂时无法读取关联知识点。");
@@ -577,8 +889,19 @@ async function reloadRemoteNotes() {
   notesReadError.value = "";
   try {
     const res = await listMaterialNotes(material);
+    const notes = [...res.items];
+    while (notes.length < res.total && request === noteReadSequence) {
+      const next = await listMaterialNotes(
+        material,
+        undefined,
+        50,
+        notes.length,
+      );
+      if (!next.items.length) break;
+      notes.push(...next.items);
+    }
     if (request === noteReadSequence && material === materialId.value)
-      remoteNotes.value = res.items;
+      remoteNotes.value = notes;
   } catch (cause) {
     if (request === noteReadSequence && material === materialId.value)
       notesReadError.value = formatError(cause, "暂时无法读取笔记。");
@@ -588,7 +911,8 @@ async function reloadRemoteNotes() {
 }
 
 function openNoteComposer() {
-  if (noteBusy.value) return;
+  if (noteBusy.value || editingNoteId.value) return;
+  pickedText.value = "";
   noteError.value = "";
   savedNote.value = "";
   companionVisible.value = true;
@@ -602,6 +926,8 @@ function openNoteComposer() {
     return;
   }
   if (noteComposerOpen.value && !canLeaveNotes()) return;
+  draftAreas.value = [];
+  draw.value = !selection.value;
   noteOrigin.value = { material: materialId.value, page: pageNumber.value };
   noteComposerOpen.value = true;
   noteQuoteDraft.value = selection.value;
@@ -617,7 +943,25 @@ async function submitRemoteNote() {
   const text = noteTextDraft.value.trim();
   const quote = noteQuoteDraft.value.trim();
   const origin = noteOrigin.value;
-  if (!text || !quote || origin.material !== materialId.value) return;
+  if (!text || origin.material !== materialId.value) return;
+  if (!quote) {
+    const note: Schema["Note"] = {
+      id: "local-" + crypto.randomUUID(),
+      materialId: origin.material,
+      page: origin.page,
+      quote: "",
+      text,
+      revision: 1,
+      createdAt: new Date().toISOString(),
+    };
+    if (saveRegions(note.id, draftAreas.value, note)) {
+      stopDrawing();
+      savedNote.value = "笔记已保存。";
+      noteTextDraft.value = "";
+      activeNoteId.value = note.id;
+    }
+    return;
+  }
   noteBusy.value = true;
   noteError.value = "";
   const signature = JSON.stringify([origin.material, origin.page, quote, text]);
@@ -632,7 +976,11 @@ async function submitRemoteNote() {
       idempotencyKey: pendingNoteCreate.key,
     });
     if (origin.material !== materialId.value) return;
+    if (draftAreas.value.length) saveRegions(created.id, draftAreas.value);
     remoteNotes.value = [created, ...remoteNotes.value];
+    activeNoteId.value = created.id;
+    activeNoteQuote.value = "";
+    stopDrawing();
     savedNote.value = "笔记已保存到第 " + origin.page + " 页。";
     noteComposerOpen.value = false;
     noteQuoteDraft.value = "";
@@ -646,6 +994,9 @@ async function submitRemoteNote() {
 }
 
 function startEditNote(note: Schema["Note"]) {
+  if (noteComposerOpen.value || editingNoteId.value) return;
+  draftAreas.value = [...regionsFor(note.id)];
+  draw.value = false;
   editingNoteId.value = note.id;
   editingNoteText.value = note.text;
   noteError.value = "";
@@ -656,10 +1007,23 @@ async function saveEditNote(note: Schema["Note"]) {
   noteBusy.value = true;
   noteError.value = "";
   try {
+    if (isLocal(note)) {
+      if (
+        saveRegions(note.id, draftAreas.value, {
+          ...note,
+          text: editingNoteText.value.trim(),
+        })
+      )
+        stopDrawing();
+      return;
+    }
     const updated = await updateMaterialNote(note.id, {
       revision: note.revision,
       text: editingNoteText.value.trim(),
     });
+    if (note.materialId !== materialId.value) return;
+    saveRegions(note.id, draftAreas.value);
+    stopDrawing();
     remoteNotes.value = remoteNotes.value.map((item) =>
       item.id === updated.id ? updated : item,
     );
@@ -681,9 +1045,15 @@ async function removeRemoteNote(note: Schema["Note"]) {
   noteBusy.value = true;
   noteError.value = "";
   try {
-    await deleteMaterialNote(note.id, note.revision);
+    if (!isLocal(note)) await deleteMaterialNote(note.id, note.revision);
+    if (note.materialId !== materialId.value) return;
+    if (!saveRegions(note.id, []) && isLocal(note)) return;
+    if (activeNoteId.value === note.id) {
+      activeNoteId.value = "";
+      activeNoteQuote.value = "";
+    }
     remoteNotes.value = remoteNotes.value.filter((item) => item.id !== note.id);
-    if (editingNoteId.value === note.id) editingNoteId.value = "";
+    if (editingNoteId.value === note.id) stopDrawing();
     confirmDeleteNoteId.value = "";
   } catch (cause) {
     noteError.value = formatError(cause, "删除笔记失败。");
@@ -776,6 +1146,20 @@ const pageOptions = computed(() =>
         </label>
       </div>
     </header>
+    <ReadingTask
+      v-if="
+        !mockEnabled &&
+        selected &&
+        materialId &&
+        typeof route.query.plan === 'string' &&
+        typeof route.query.task === 'string'
+      "
+      :plan="route.query.plan"
+      :task-key="route.query.task"
+      :course="selected.id"
+      :material="materialId"
+    />
+    <p v-if="warning" class="ep-error" role="alert">{{ warning }}</p>
     <p v-if="sourceNotice" class="ep-banner" role="status">
       {{ sourceNotice }}
     </p>
@@ -904,14 +1288,14 @@ const pageOptions = computed(() =>
             <button type="button" @click="reloadRemoteNotes">重试笔记</button>
           </p>
           <p
-            v-if="!remoteNotes.length && !notesLoading && !notesReadError"
+            v-if="!noteList.length && !notesLoading && !notesReadError"
             class="ep-empty"
           >
             暂无笔记。
           </p>
-          <ul v-if="remoteNotes.length" class="ep-grid ep-list">
+          <ul v-if="noteList.length" class="ep-grid ep-list">
             <li
-              v-for="note in remoteNotes"
+              v-for="note in noteList"
               :key="note.id"
               class="ep-row-card ep-fields"
             >
@@ -1002,7 +1386,19 @@ const pageOptions = computed(() =>
                 @click="scale -= 10"
               >
                 A−</button
-              ><span class="ep-muted">{{ scale }}%</span
+              ><select
+                class="reader-zoom"
+                aria-label="正文缩放比例"
+                title="自动记住正文大小"
+                v-model.number="scale"
+              >
+                <option
+                  v-for="n in [90, 100, 110, 120, 130, 140]"
+                  :key="n"
+                  :value="n"
+                >
+                  {{ n }}%
+                </option></select
               ><button
                 type="button"
                 aria-label="增大字号"
@@ -1066,21 +1462,47 @@ const pageOptions = computed(() =>
                 <button
                   type="button"
                   class="tone-amber"
+                  v-if="!pickedText || !selection"
                   :aria-pressed="mockEnabled ? marked && !selection : false"
                   @mousedown.prevent
                   @click="toggleMark"
                 >
                   <Star class="ep-icon" aria-hidden="true" />{{
-                    !mockEnabled
-                      ? selection
-                        ? "摘录并记笔记"
-                        : "记笔记"
-                      : selection
-                        ? "标注选中文本"
-                        : marked
-                          ? "已标注"
-                          : "标注重点"
+                    !mockEnabled ? "记笔记" : marked ? "已标注" : "标注重点"
                   }}
+                </button>
+              </div>
+              <div
+                v-if="pickedText && !drawing"
+                role="group"
+                aria-label="选文操作"
+                class="ep-actions selection-tools"
+              >
+                <button
+                  v-if="selection"
+                  class="ep-btn-sm"
+                  @mousedown.prevent
+                  @click="toggleMark"
+                >
+                  {{ mockEnabled ? "标注选中文本" : "摘录并记笔记" }}
+                </button>
+                <button
+                  v-if="!mockEnabled"
+                  @mousedown.prevent
+                  @click="askSelection"
+                >
+                  询问 AI</button
+                ><button @mousedown.prevent @click="copySelection">复制</button
+                ><small v-if="clipMessage" role="status">{{
+                  clipMessage
+                }}</small
+                ><button
+                  type="button"
+                  class="ep-btn-sm"
+                  aria-label="关闭选文操作"
+                  @click="clearSelection"
+                >
+                  ×
                 </button>
               </div>
               <div v-if="!mockEnabled" class="pdf-stage">
@@ -1095,11 +1517,22 @@ const pageOptions = computed(() =>
                   ref="pdfHost"
                   class="pdf-host"
                   :aria-busy="pdfState === 'loading'"
-                  @pointerup="captureSelection"
-                  @keyup="captureSelection"
+                  @pointerup="!drawing && captureSelection()"
+                  @keyup="!drawing && captureSelection()"
                 ></div>
+                <PdfRegions
+                  v-if="
+                    rendered && rendered.dataset.page === String(pageNumber)
+                  "
+                  :surface="rendered"
+                  :page="pageNumber"
+                  :mode="drawing"
+                  :marks="marks"
+                  :active="activeNoteId"
+                  @pick="pickArea"
+                />
                 <p v-if="pdfState === 'image'" class="ep-muted">
-                  此页没有可选文字。可点击「记笔记」，核对可用摘录后再保存。
+                  此页没有可选文字，仍可框选标注。答疑需要手动输入问题。
                 </p>
               </div>
               <div
@@ -1169,7 +1602,7 @@ const pageOptions = computed(() =>
               :key="id"
               type="button"
               :aria-pressed="tab === id"
-              @click="tab = id"
+              @click="setMode(id)"
             >
               <component
                 :is="id === 'points' ? Collection : Star"
@@ -1180,8 +1613,83 @@ const pageOptions = computed(() =>
                 id === "points" ? pagePoints.length : noteCount
               }}</span>
             </button>
+            <button
+              v-if="cards.length"
+              :aria-pressed="tab === 'cards'"
+              @click="tab = 'cards'"
+            >
+              知识卡片
+            </button>
+            <button
+              v-if="!mockEnabled"
+              :aria-pressed="tab === 'qa'"
+              @click="setMode('qa')"
+            >
+              AI 答疑
+            </button>
           </div>
-          <template v-if="tab === 'points'">
+          <div
+            class="region-controls"
+            v-if="
+              !mockEnabled &&
+              tab === 'notes' &&
+              (noteComposerOpen || editingNoteId)
+            "
+          >
+            <button
+              type="button"
+              class="ep-btn-sm"
+              :class="draw ? 'tone-teal' : ''"
+              :aria-pressed="draw"
+              @click="draw = !draw"
+            >
+              {{ draw ? "取消框选" : "框选标注" }}
+            </button>
+            <button
+              v-if="draftAreas.length"
+              type="button"
+              class="ep-btn-sm"
+              :disabled="noteBusy"
+              @click="undoArea"
+            >
+              撤销上一框
+            </button>
+            <small
+              >已标注 {{ draftAreas.length }} 处 ·
+              {{ draw ? "可连续拖框，支持跨页" : "可直接选择文字" }}。</small
+            >
+          </div>
+          <ReadingQuestion
+            v-if="!mockEnabled && selected"
+            v-show="tab === 'qa'"
+            :key="selected.id"
+            :course="selected"
+            v-model="question"
+          />
+          <div class="ep-fields reader-flash" v-if="tab === 'cards'">
+            <template v-if="card">
+              <small>知识卡片 · {{ cardIndex + 1 }} / {{ cards.length }}</small>
+              <h3>{{ card.title }}</h3>
+              <KnowledgeText v-if="flipped" :text="card.description" />
+              <button @click="flipped = !flipped">
+                {{ flipped ? "收起解释" : "查看解释" }}
+              </button>
+              <button
+                v-if="validSourcesOf(card).length"
+                @click="openPoint(card)"
+              >
+                查看来源页
+              </button>
+              <div v-if="cards.length > 1" class="ep-actions">
+                <button @click="moveCard(-1)">上一张</button
+                ><button @click="moveCard(1)">下一张</button>
+              </div>
+            </template>
+            <p v-else>
+              {{ pointsLoading ? "读取中…" : "暂无可回顾的知识卡片。" }}
+            </p>
+          </div>
+          <template v-else-if="tab === 'points'">
             <div
               v-if="points.length"
               class="ep-tabs reader-points-scope"
@@ -1203,6 +1711,34 @@ const pageOptions = computed(() =>
                 本课程 {{ points.length }}
               </button>
             </div>
+            <dialog
+              ref="locationDialog"
+              class="ep-dialog locate-dialog"
+              aria-label="选择知识点来源"
+            >
+              <div v-if="locationPoint" class="ep-fields">
+                <h3>定位「{{ locationPoint.title }}」</h3>
+                <button
+                  v-for="source in validSourcesOf(locationPoint)"
+                  :key="source.chunkId"
+                  type="button"
+                  @click="
+                    locationDialog?.close();
+                    openPointSource(locationPoint, source);
+                  "
+                >
+                  {{ source.fileName.replace(/\.pdf$/i, "") }} P{{
+                    source.page
+                  }}
+                </button>
+                <button type="button" @click="locationDialog?.close()">
+                  取消
+                </button>
+              </div>
+            </dialog>
+            <p v-if="pointNotice" role="status" class="ep-muted">
+              {{ pointNotice }}
+            </p>
             <p v-if="pointsLoading" role="status">正在读取关联知识点…</p>
             <p v-if="pointsError" class="ep-error" role="alert">
               {{ pointsError }}
@@ -1224,41 +1760,95 @@ const pageOptions = computed(() =>
                 :key="point.id"
                 class="ep-row-card reader-point-card"
               >
-                <div class="ep-card-head">
-                  <div class="eyebrow">{{ point.chapter || "未分类" }}</div>
-                  <span
-                    class="ep-badge"
-                    :data-state="point.included ? 'ready' : undefined"
-                    >{{ point.included ? "纳入复习" : "未纳入" }}</span
-                  >
-                </div>
-                <h3>{{ point.title }}</h3>
-                <p v-if="point.description">{{ point.description }}</p>
-                <div
-                  v-if="validSourcesOf(point).length"
-                  class="ep-actions reader-point-sources"
+                <div class="eyebrow">{{ point.chapter || "未分类" }}</div>
+                <form
+                  v-if="edit && edit.point.id === point.id"
+                  class="point-edit ep-fields"
+                  @submit.prevent="savePoint"
                 >
-                  <button
-                    v-for="source in validSourcesOf(point)"
-                    :key="source.chunkId"
-                    type="button"
-                    class="ep-btn-sm tone-teal"
-                    @click="openPointSource(point, source)"
+                  <label
+                    >标题<input
+                      v-model="edit.title"
+                      required
+                      maxlength="120"
+                      :disabled="savingPoint"
+                  /></label>
+                  <label
+                    >说明<textarea
+                      v-model="edit.description"
+                      rows="4"
+                      maxlength="2000"
+                      :disabled="savingPoint"
+                    />
+                  </label>
+                  <p v-if="editError" role="alert" class="ep-error">
+                    {{ editError }}
+                  </p>
+                  <div class="ep-actions">
+                    <button
+                      class="primary ep-btn-sm"
+                      :disabled="savingPoint || !edit.title.trim()"
+                    >
+                      {{ savingPoint ? "保存中…" : "保存" }}
+                    </button>
+                    <button
+                      type="button"
+                      class="ep-btn-sm"
+                      :disabled="savingPoint"
+                      @click="edit = undefined"
+                    >
+                      取消
+                    </button>
+                  </div>
+                </form>
+                <template v-else>
+                  <h3>{{ point.title }}</h3>
+                  <KnowledgeText
+                    v-if="point.description"
+                    :text="point.description"
+                  />
+                  <small
+                    v-if="!validSourcesOf(point).length"
+                    class="ep-muted"
+                    >{{
+                      point.sources.length ? "来源已失效" : "暂无可用资料来源"
+                    }}</small
                   >
-                    {{
-                      source.materialId === materialId
-                        ? `定位到第 ${source.page} 页`
-                        : `${source.fileName} · P.${source.page}`
-                    }}
-                  </button>
-                </div>
-                <span v-else class="ep-badge">
-                  {{ point.sources.length ? "来源已失效" : "暂无可用资料来源" }}
-                </span>
+                  <div class="point-tools">
+                    <button
+                      type="button"
+                      class="ep-btn-sm tone-teal"
+                      :disabled="!validSourcesOf(point).length"
+                      :title="
+                        validSourcesOf(point)
+                          .map((s) => s.fileName + ' P' + s.page)
+                          .join('、')
+                      "
+                      @click="locatePoint(point)"
+                    >
+                      定位
+                    </button>
+                    <template v-if="!mockEnabled">
+                      <button
+                        type="button"
+                        class="ep-btn-sm"
+                        :disabled="savingPoint"
+                        @click="editPoint(point)"
+                      >
+                        编辑
+                      </button>
+                      <KnowledgeDelete
+                        :point="point"
+                        :disabled="savingPoint"
+                        @deleted="pointDeleted"
+                      />
+                    </template>
+                  </div>
+                </template>
               </li>
             </ul>
           </template>
-          <template v-else>
+          <template v-else-if="tab === 'notes'">
             <p v-if="notesLoading" role="status">正在读取笔记…</p>
             <p v-if="notesReadError" class="ep-error" role="alert">
               {{ notesReadError }}
@@ -1271,16 +1861,16 @@ const pageOptions = computed(() =>
               {{ savedNote }}
             </p>
             <div
-              v-if="!mockEnabled && !noteComposerOpen"
+              v-if="!mockEnabled && !noteComposerOpen && !editingNoteId"
               class="reader-note-actions"
             >
               <button
                 type="button"
                 class="primary"
                 :disabled="noteBusy"
-                @click="openNoteComposer"
+                @click="newNote"
               >
-                + 记第 {{ pageNumber }} 页笔记
+                ＋ 新建笔记
               </button>
             </div>
             <form
@@ -1297,17 +1887,7 @@ const pageOptions = computed(() =>
                 回到来源页
               </button>
               <template v-if="!noteQuoteDraft">
-                <p class="ep-muted">
-                  {{
-                    !mockEnabled &&
-                    pdfState === "image" &&
-                    pageNumber === noteOrigin.page
-                      ? suggestedQuote
-                        ? "请对照原页核对下方索引摘录，确认无误后再选用。"
-                        : "此页没有可用摘录，暂时无法保存带原文的笔记。"
-                      : "请在来源页选中文字，点击「摘录并记笔记」后再保存。"
-                  }}
-                </p>
+                <p class="ep-muted">可框选原文标注重点，或选择下方摘录。</p>
                 <button
                   v-if="suggestedQuote"
                   class="note-suggestion"
@@ -1343,17 +1923,11 @@ const pageOptions = computed(() =>
                 <button
                   type="submit"
                   class="primary"
-                  :disabled="
-                    noteBusy || !noteTextDraft.trim() || !noteQuoteDraft.trim()
-                  "
+                  :disabled="noteBusy || !noteTextDraft.trim()"
                 >
-                  {{ noteBusy ? "保存中…" : "保存" }}
+                  {{ noteBusy ? "保存中…" : "保存笔记" }}
                 </button>
-                <button
-                  type="button"
-                  :disabled="noteBusy"
-                  @click="noteComposerOpen = false"
-                >
+                <button type="button" :disabled="noteBusy" @click="stopDrawing">
                   取消
                 </button>
               </div>
@@ -1379,7 +1953,7 @@ const pageOptions = computed(() =>
             <template v-else>
               <p
                 v-if="
-                  !remoteNotes.length &&
+                  !noteList.length &&
                   !noteComposerOpen &&
                   !notesLoading &&
                   !notesReadError
@@ -1390,7 +1964,7 @@ const pageOptions = computed(() =>
               </p>
               <ul v-else class="ep-list">
                 <li
-                  v-for="note in remoteNotes"
+                  v-for="note in noteList"
                   :key="note.id"
                   class="ep-row-card ep-fields"
                   :class="{ 'is-active-note': activeNoteId === note.id }"
@@ -1401,7 +1975,11 @@ const pageOptions = computed(() =>
                       class="ep-btn-sm tone-teal"
                       @click="openNote(note)"
                     >
-                      定位第 {{ note.page }} 页
+                      定位第 {{ notePage(note) }} 页{{
+                        regionsFor(note.id).length
+                          ? ` · ${regionsFor(note.id).length} 处`
+                          : ""
+                      }}
                     </button>
                     <div class="ep-actions note-ops">
                       <template v-if="confirmDeleteNoteId === note.id">
@@ -1426,7 +2004,9 @@ const pageOptions = computed(() =>
                         <button
                           type="button"
                           class="ep-btn-sm tone-indigo"
-                          :disabled="noteBusy"
+                          :disabled="
+                            noteBusy || noteComposerOpen || !!editingNoteId
+                          "
                           @click="startEditNote(note)"
                         >
                           编辑
@@ -1472,13 +2052,21 @@ const pageOptions = computed(() =>
                       <button
                         type="button"
                         :disabled="noteBusy"
-                        @click="editingNoteId = ''"
+                        @click="stopDrawing"
                       >
                         取消
                       </button>
                     </div>
                   </form>
-                  <p v-else class="reader-note-text">{{ note.text }}</p>
+                  <button
+                    v-else
+                    type="button"
+                    class="reader-note-text note-jump"
+                    @click="openNote(note)"
+                    :aria-label="'定位笔记：' + note.text"
+                  >
+                    {{ note.text }}
+                  </button>
                 </li>
               </ul>
             </template>
@@ -1507,6 +2095,66 @@ const pageOptions = computed(() =>
 </template>
 
 <style scoped>
+.reader-zoom {
+  width: 5.4em;
+  padding: 4px;
+  border: 1px solid var(--line);
+  background: var(--surface-elevated);
+  color: var(--ink);
+  border-radius: 6px;
+  font: inherit;
+}
+.region-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 4px;
+}
+.region-controls small {
+  width: 100%;
+  color: var(--muted);
+  line-height: 1.65;
+}
+
+.reader-flash {
+  padding: 18px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.reader-companion > .ep-tabs {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.selection-tools {
+  position: fixed;
+  bottom: 26px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 32;
+  padding: 8px 12px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--line);
+  box-shadow: var(--float-shadow);
+  border-radius: 10px;
+}
+
+.reader-companion .note-jump {
+  background: transparent;
+  padding: 4px 0;
+  border: 0;
+  text-align: left;
+  width: 100%;
+  color: var(--ink);
+  white-space: pre-wrap;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  box-shadow: none;
+}
+.reader-companion .note-jump:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
 .reader-empty-state {
   display: grid;
   justify-items: start;
@@ -1763,10 +2411,38 @@ const pageOptions = computed(() =>
 }
 .reader-point-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
-.reader-point-sources {
-  margin-top: 2px;
+.locate-dialog {
+  width: min(420px, 90vw);
+  max-height: 70vh;
+  overflow: auto;
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+.locate-dialog button {
+  white-space: normal;
+  height: auto;
+  overflow-wrap: anywhere;
+}
+.point-tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+.point-tools > button {
+  min-width: 0;
+  padding-inline: 4px;
+}
+.point-edit input,
+.point-edit textarea {
+  width: 100%;
+}
+.reader-point-card {
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .is-active-note {
   border-color: var(--teal-line);

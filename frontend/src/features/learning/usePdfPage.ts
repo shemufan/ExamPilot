@@ -40,6 +40,26 @@ export function usePdfPage(
   const width = ref(0);
   const state = ref<"loading" | "ready" | "image" | "failed">("loading");
   const retry = ref(0);
+  let recovering = false;
+  function reloadPdf() {
+    recovering = false;
+    retry.value++;
+  }
+  function failed() {
+    if (recovering) {
+      state.value = "failed";
+      return;
+    }
+    recovering = true;
+    retry.value++;
+  }
+  watch(
+    url,
+    () => {
+      recovering = false;
+    },
+    { flush: "sync" },
+  );
   const rendered = shallowRef<HTMLElement>();
   watch(
     [url, retry],
@@ -48,17 +68,38 @@ export function usePdfPage(
       state.value = "loading";
       if (!source) return;
       let active = true;
+      const controller = new AbortController();
+      const timeout = window.setTimeout(abandon, 30000);
+      function abandon() {
+        if (!active) return;
+        active = false;
+        controller.abort();
+        failed();
+      }
       let task: ReturnType<typeof import("pdfjs-dist").getDocument> | undefined;
       cleanup(() => {
         active = false;
-        void task?.destroy();
+        clearTimeout(timeout);
+        controller.abort();
+        void task?.destroy().catch(() => undefined);
       });
       try {
-        const pdf = await import("pdfjs-dist");
+        // Uploads are capped at 20 MiB. One authenticated read keeps later pages
+        // independent of range requests and expired or intermittent connections.
+        const [pdf, data] = await Promise.all([
+          import("pdfjs-dist"),
+          fetch(source, {
+            credentials: "same-origin",
+            signal: controller.signal,
+          }).then((response) => {
+            if (response.status !== 200) throw new Error("Incomplete PDF");
+            return response.arrayBuffer();
+          }),
+        ]);
         if (!active) return;
         pdf.GlobalWorkerOptions.workerSrc = workerSrc;
         task = pdf.getDocument({
-          url: source,
+          data,
           cMapUrl: assets + "cmaps/",
           cMapPacked: true,
           standardFontDataUrl: assets + "standard_fonts/",
@@ -68,7 +109,9 @@ export function usePdfPage(
         const doc = await task.promise;
         if (active) documentRef.value = doc;
       } catch {
-        if (active) state.value = "failed";
+        if (active) failed();
+      } finally {
+        clearTimeout(timeout);
       }
     },
     { immediate: true },
@@ -78,32 +121,59 @@ export function usePdfPage(
     (el, _, cleanup) => {
       width.value = el?.clientWidth ?? 0;
       if (!el) return;
+      let timer: number | undefined;
       const observer = new ResizeObserver(() => {
-        width.value = el.clientWidth;
+        const next = el.clientWidth;
+        if (!next || next === width.value) return;
+        clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          if (el.clientWidth) width.value = el.clientWidth;
+        }, 90);
       });
       observer.observe(el);
-      cleanup(() => observer.disconnect());
+      cleanup(() => {
+        clearTimeout(timer);
+        observer.disconnect();
+      });
     },
     { flush: "post" },
   );
   watch(
     [documentRef, host, page, width, zoom],
     async ([doc, el, number, size, factor], _, cleanup) => {
-      rendered.value = undefined;
+      const previous = rendered.value;
+      const samePage =
+        !!doc &&
+        previous?.parentElement === el &&
+        previous?.dataset.page === String(number);
+      if (!samePage) {
+        rendered.value = undefined;
+        el?.replaceChildren();
+      }
       if (!el || !doc || !size) return;
       let active = true;
       let sheet: Awaited<ReturnType<PDFDocumentProxy["getPage"]>> | undefined;
       let paint: RenderTask | undefined;
       let text: TextLayer | undefined;
+      const timer = window.setTimeout(() => {
+        if (!active) return;
+        active = false;
+        paint?.cancel();
+        failed();
+      }, 20000);
+      let textTimer: number | undefined;
       cleanup(() => {
         active = false;
+        clearTimeout(timer);
+        clearTimeout(textTimer);
         paint?.cancel();
         text?.cancel();
         sheet?.cleanup();
-        el.replaceChildren();
       });
-      state.value = "loading";
-      el.scrollTo(0, 0);
+      if (!samePage) {
+        state.value = "loading";
+        el.scrollTo(0, 0);
+      }
       try {
         const pdf = await import("pdfjs-dist");
         if (!active) return;
@@ -119,6 +189,7 @@ export function usePdfPage(
         );
         const surface = document.createElement("div");
         surface.className = "pdf-surface";
+        surface.dataset.page = String(number);
         surface.style.width = viewport.width + "px";
         surface.style.height = viewport.height + "px";
         surface.style.setProperty(
@@ -139,7 +210,10 @@ export function usePdfPage(
         });
         await paint.promise;
         if (!active) return;
+        clearTimeout(timer);
+        recovering = false;
         el.replaceChildren(surface);
+        rendered.value = undefined;
         state.value = "ready";
         try {
           text = new pdf.TextLayer({
@@ -147,15 +221,22 @@ export function usePdfPage(
             viewport,
             textContentSource: sheet.streamTextContent(),
           });
+          textTimer = window.setTimeout(() => text?.cancel(), 8000);
           await text.render();
           if (!active) return;
           rendered.value = surface;
           if (!layer.textContent?.trim()) state.value = "image";
         } catch {
-          if (active) state.value = "image";
+          if (active) {
+            rendered.value = surface;
+            state.value = "image";
+          }
         }
       } catch {
-        if (active) state.value = "failed";
+        if (active) failed();
+      } finally {
+        clearTimeout(timer);
+        clearTimeout(textTimer);
       }
     },
     { flush: "post" },
@@ -183,5 +264,5 @@ export function usePdfPage(
     }
   }
   watch([rendered, quote], mark, { flush: "post" });
-  return { state, rendered, reloadPdf: () => retry.value++ };
+  return { state, rendered, reloadPdf };
 }
