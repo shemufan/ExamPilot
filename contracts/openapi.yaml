@@ -1310,6 +1310,57 @@
           "application/json":
             "schema":
               "$ref": "#/components/schemas/KnowledgePatchRequest"
+    "delete":
+      "operationId": "api65"
+      "summary": "删除知识点"
+      "description": "按修订号删除本人知识点、引用关系和掌握度，保留原始资料、测验及已发布计划。版本不一致返回 VERSION_CONFLICT。"
+      "x-api-id": "API-65"
+      "x-requirements": "Design §7.3.5 · 扩展"
+      "x-priority": "UI-extension"
+      "x-implementation-status": "implemented"
+      "tags":
+        - "UI-extension"
+      "security":
+        -
+          "SessionCookie": []
+          "CsrfToken": []
+      "parameters":
+        -
+          "name": "id"
+          "in": "path"
+          "required": true
+          "schema":
+            "$ref": "#/components/schemas/Identifier"
+        -
+          "$ref": "#/components/parameters/Origin"
+        -
+          "$ref": "#/components/parameters/CsrfToken"
+        -
+          "$ref": "#/components/parameters/IfMatch"
+      "responses":
+        "204":
+          "description": "成功，无响应体。"
+          "headers":
+            "X-Request-Id":
+              "$ref": "#/components/headers/RequestId"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "422":
+          "$ref": "#/components/responses/Error422"
+        "429":
+          "$ref": "#/components/responses/Error429"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
   "/api/courses/{courseId}/search":
     "post":
       "operationId": "api24"

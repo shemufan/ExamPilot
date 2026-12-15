@@ -364,7 +364,11 @@ export interface paths {
     get?: never;
     put?: never;
     post?: never;
-    delete?: never;
+    /**
+     * 删除知识点
+     * @description 按修订号删除本人知识点、引用关系和掌握度，保留原始资料、测验及已发布计划。版本不一致返回 VERSION_CONFLICT。
+     */
+    delete: operations["api65"];
     options?: never;
     head?: never;
     /**
@@ -3334,6 +3338,43 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["KnowledgePoint"];
         };
+      };
+      400: components["responses"]["Error400"];
+      401: components["responses"]["Error401"];
+      403: components["responses"]["Error403"];
+      404: components["responses"]["Error404"];
+      409: components["responses"]["Error409"];
+      422: components["responses"]["Error422"];
+      429: components["responses"]["Error429"];
+      500: components["responses"]["Error500"];
+      503: components["responses"]["Error503"];
+    };
+  };
+  api65: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 必须与应用同源；由服务端校验。 */
+        Origin: components["parameters"]["Origin"];
+        /** @description 绑定当前会话，存于前端内存。 */
+        "X-CSRF-Token": components["parameters"]["CsrfToken"];
+        /** @description 已看到的笔记revision，带双引号。 */
+        "If-Match": components["parameters"]["IfMatch"];
+      };
+      path: {
+        id: components["schemas"]["Identifier"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 成功，无响应体。 */
+      204: {
+        headers: {
+          "X-Request-Id": components["headers"]["RequestId"];
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       400: components["responses"]["Error400"];
       401: components["responses"]["Error401"];

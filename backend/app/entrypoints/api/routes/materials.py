@@ -41,6 +41,7 @@ from app.entrypoints.api.dependencies import (
     get_csrf_header,
     get_delete_headers,
     get_material_service,
+    get_resource_revision,
     require_same_origin,
     require_same_origin_json,
 )
@@ -255,6 +256,28 @@ async def create_knowledge_point(
     result = await service.create_knowledge_point(account.token_hash, csrf, course_id, payload)
     response.headers["Cache-Control"] = "private, no-store"
     return result
+
+
+@router.delete(
+    "/knowledge-points/{id}",
+    operation_id="api65",
+    status_code=204,
+    response_class=Response,
+    dependencies=[Depends(require_same_origin)],
+    responses={
+        code: {"model": ErrorResponse} for code in (400, 401, 403, 404, 409, 422, 429, 500, 503)
+    },
+    openapi_extra=SESSION_WRITE_HEADERS,
+)
+async def delete_knowledge_point(
+    point_id: Annotated[Identifier, Path(alias="id")],
+    revision: Annotated[int, Depends(get_resource_revision)],
+    account: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
+    csrf: Annotated[str | None, Depends(get_csrf_header)],
+    service: Annotated[MaterialService, Depends(get_material_service)],
+) -> Response:
+    await service.delete_knowledge_point(account.token_hash, csrf, point_id, revision)
+    return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
 
 
 @router.patch(

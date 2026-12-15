@@ -115,6 +115,10 @@ class MaterialRepository(Protocol):
         request_hash: bytes,
     ) -> KnowledgePoint: ...
 
+    async def delete_knowledge_point(
+        self, token_hash: bytes, csrf: str | None, point_id: str, revision: int
+    ) -> None: ...
+
     async def update_knowledge_point(
         self, token_hash: bytes, csrf: str | None, point_id: str, request: KnowledgePatchRequest
     ) -> KnowledgeMutationResponse: ...

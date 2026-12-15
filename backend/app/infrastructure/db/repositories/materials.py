@@ -360,6 +360,34 @@ async def invalidate_materials(database: AsyncSession, ids: Sequence[str], now: 
     )
 
 
+async def _point_for_write(
+    database: AsyncSession, user_id: str, point_id: str, revision: int
+) -> KnowledgePointRow:
+    point = None
+    if _canonical_uuid(point_id):
+        point = await database.scalar(
+            select(KnowledgePointRow)
+            .join(CourseRow, CourseRow.id == KnowledgePointRow.course_id)
+            .where(
+                KnowledgePointRow.id == point_id,
+                CourseRow.user_id == user_id,
+                CourseRow.deleted_at.is_(None),
+            )
+        )
+    if point is None:
+        raise ContractError("NOT_FOUND", "知识点不存在。")
+    if point.revision != revision:
+        raise ContractError(
+            "VERSION_CONFLICT",
+            "知识点已更新，请刷新后重试。",
+            details={
+                "expectedRevision": revision,
+                "currentRevision": point.revision,
+            },
+        )
+    return point
+
+
 class PostgresMaterials:
     def __init__(
         self,
@@ -559,6 +587,21 @@ class PostgresMaterials:
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 
+    async def delete_knowledge_point(
+        self, token_hash: bytes, csrf: str | None, point_id: str, revision: int
+    ) -> None:
+        try:
+            async with self.sessions.begin() as database:
+                user = await lock_account_for_session(database, token_hash)
+                session, now = await lock_active_session(database, token_hash)
+                check_csrf(session, csrf)
+                point = await _point_for_write(database, user.id, point_id, revision)
+                await database.delete(point)
+                user.input_revision += 1
+                refresh_idle_expiration(session, now)
+        except (InterfaceError, OperationalError):
+            raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
+
     async def update_knowledge_point(
         self, token_hash: bytes, csrf: str | None, point_id: str, request: KnowledgePatchRequest
     ) -> KnowledgeMutationResponse:
@@ -567,29 +610,7 @@ class PostgresMaterials:
                 user = await lock_account_for_session(database, token_hash)
                 session, now = await lock_active_session(database, token_hash)
                 check_csrf(session, csrf)
-                point = None
-                if _canonical_uuid(point_id):
-                    point = await database.scalar(
-                        select(KnowledgePointRow)
-                        .join(CourseRow, CourseRow.id == KnowledgePointRow.course_id)
-                        .where(
-                            KnowledgePointRow.id == point_id,
-                            CourseRow.user_id == user.id,
-                            CourseRow.deleted_at.is_(None),
-                        )
-                    )
-                if point is None:
-                    raise ContractError("NOT_FOUND", "知识点不存在。")
-                if point.revision != request.revision:
-                    raise ContractError(
-                        "VERSION_CONFLICT",
-                        "知识点已更新，请刷新后重试。",
-                        details={
-                            "expectedRevision": request.revision,
-                            "currentRevision": point.revision,
-                        },
-                    )
-
+                point = await _point_for_write(database, user.id, point_id, request.revision)
                 sources = await _knowledge_sources(
                     database, user.id, point.course_id, point_id=point_id
                 )

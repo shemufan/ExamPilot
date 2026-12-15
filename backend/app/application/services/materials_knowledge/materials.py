@@ -108,6 +108,11 @@ class MaterialService:
             token_hash, csrf, course_id, request, sha256(canonical.encode("utf-8")).digest()
         )
 
+    async def delete_knowledge_point(
+        self, token_hash: bytes, csrf: str | None, point_id: str, revision: int
+    ) -> None:
+        await self.repository.delete_knowledge_point(token_hash, csrf, point_id, revision)
+
     async def update_knowledge_point(
         self, token_hash: bytes, csrf: str | None, point_id: str, request: KnowledgePatchRequest
     ) -> KnowledgeMutationResponse:
