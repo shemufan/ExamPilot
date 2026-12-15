@@ -37,6 +37,7 @@ from app.infrastructure.db.models.material_result import (
 )
 from app.infrastructure.db.repositories.material_jobs import PostgresMaterialJobs
 from app.infrastructure.storage.material_files import PrivateMaterialFiles
+from app.infrastructure.storage.pdf_text import extract_page_text
 
 _PAYLOAD_TYPES = {
     "parse_pages": ParsedMaterial,
@@ -76,14 +77,13 @@ class PostgresMaterialProcessing:
         try:
             with pymupdf.open(self.files.path(material_id)) as pdf:
                 for number, page in enumerate(pdf, start=1):
-                    try:
-                        text = page.get_text(sort=True).replace("\x00", "").strip()
-                    except (RuntimeError, ValueError):
-                        text = ""
+                    text = extract_page_text(page)
                     if text:
                         pages.append(ParsedPage(page=number, text=text))
                     else:
                         missing.append(number)
+                if not pages:
+                    raise ContractError("PDF_PARSE_FAILED", "PDF 中没有可识别的正文。")
                 return ParsedMaterial(
                     material_id=material_id,
                     material_revision=revision,
