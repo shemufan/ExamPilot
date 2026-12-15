@@ -61,7 +61,7 @@ const returnLink = computed(() => {
 });
 const planLink = computed(() => ({
   path: "/plan",
-  query: { planCourse: route.query.planCourse },
+  query: { planCourse: route.query.planCourse, panel: route.query.panel },
 }));
 const hasSlots = computed(
   () =>

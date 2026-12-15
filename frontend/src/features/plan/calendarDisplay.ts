@@ -1,0 +1,36 @@
+type Course = { id: string; name: string; examAt: string | null };
+export function examEvents(courses: Course[]) {
+  return courses.flatMap((course) => {
+    const start = course.examAt ? Date.parse(course.examAt) : NaN;
+    if (!Number.isFinite(start)) return [];
+    return [
+      {
+        id: "exam:" + course.id,
+        title: course.name + "考试",
+        start: new Date(start).toISOString(),
+        end: new Date(start + 3600000).toISOString(),
+        classNames: ["exam-event"],
+        editable: false,
+        extendedProps: { exam: true, course: course.name },
+      },
+    ];
+  });
+}
+export function firstStudyDay(
+  tasks: readonly { start: string; done: boolean }[],
+  fallback = new Date(),
+) {
+  const first = Math.min(
+    ...tasks
+      .filter((t) => !t.done)
+      .map((t) => Date.parse(t.start))
+      .filter(Number.isFinite),
+  );
+  return Number.isFinite(first) ? new Date(first) : fallback;
+}
+export function pendingFirst<T>(
+  tasks: readonly T[],
+  done: (task: T) => boolean,
+) {
+  return [...tasks].sort((a, b) => Number(done(a)) - Number(done(b)));
+}
