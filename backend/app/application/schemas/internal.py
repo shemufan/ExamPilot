@@ -188,19 +188,21 @@ class ModelRequest(StrictDTO):
         list[Literal["searchCourseChunks", "resolveSource"]], Field(max_length=2)
     ]
     temperature: Annotated[float, Field(ge=0.2, le=0.2)] = 0.2
-    max_output_tokens: Annotated[int, Field(ge=1, le=8192)] = 2048
-    timeout_seconds: Annotated[int, Field(ge=30, le=30)] = 30
+    max_output_tokens: Annotated[int, Field(ge=1, le=16384)] = 2048
+    timeout_seconds: Literal[30, 60] = 30
 
     @model_validator(mode="after")
     def token_limit(self) -> Self:
         limits = {
-            "KnowledgeOutput": 4096,
+            "KnowledgeOutput": 16384,
             "AssessmentOutput": 4096,
             "PlanningOutput": 8192,
             "QuestionOutput": 2048,
         }
         if self.max_output_tokens > limits[self.output_schema_name]:
             raise ValueError("Model output budget exceeds the schema-specific limit")
+        if self.timeout_seconds == 60 and self.output_schema_name != "KnowledgeOutput":
+            raise ValueError("A 60-second model timeout is only supported for knowledge extraction")
         if len(self.allowed_tools) != len(set(self.allowed_tools)):
             raise ValueError("Duplicate tool whitelist entries")
         return self
