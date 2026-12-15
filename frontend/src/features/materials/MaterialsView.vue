@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { Aim, Check, Collection, UploadFilled } from "@element-plus/icons-vue";
+import {
+  Aim,
+  ArrowDown,
+  Check,
+  Close,
+  Collection,
+  Document,
+  UploadFilled,
+} from "@element-plus/icons-vue";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { mockEnabled } from "../../api";
@@ -98,7 +106,9 @@ const rowRecovery = ref<{
 } | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const dragging = ref(false);
+const knowledgeDialog = ref<HTMLDialogElement | null>(null);
 const knowledgeFormOpen = ref(false);
+const collapsedChapters = ref<Record<string, boolean>>({});
 
 const deletePreview = ref<Schema["DeletePreview"] | null>(null);
 const deleteKey = ref("");
@@ -128,6 +138,45 @@ const filteredPoints = computed(() => {
     );
   });
 });
+const groupedPoints = computed(() => {
+  const groups = new Map<string, Schema["KnowledgePoint"][]>();
+  for (const point of filteredPoints.value) {
+    const chapter = point.chapter?.trim() || "未分类";
+    const list = groups.get(chapter);
+    if (list) list.push(point);
+    else groups.set(chapter, [point]);
+  }
+  return Array.from(groups.entries()).map(([chapter, items]) => ({
+    chapter,
+    items,
+    includedCount: items.filter((item) => item.included).length,
+  }));
+});
+const allChaptersCollapsed = computed(
+  () =>
+    groupedPoints.value.length > 0 &&
+    groupedPoints.value.every((group) =>
+      Boolean(collapsedChapters.value[group.chapter]),
+    ),
+);
+function isChapterCollapsed(chapter: string) {
+  if (kpSearch.value.trim()) return false;
+  return Boolean(collapsedChapters.value[chapter]);
+}
+function toggleChapter(chapter: string) {
+  collapsedChapters.value = {
+    ...collapsedChapters.value,
+    [chapter]: !collapsedChapters.value[chapter],
+  };
+}
+function toggleAllChapters() {
+  const nextCollapsed = !allChaptersCollapsed.value;
+  const next: Record<string, boolean> = {};
+  for (const group of groupedPoints.value) {
+    next[group.chapter] = nextCollapsed;
+  }
+  collapsedChapters.value = next;
+}
 
 function formatFileSize(bytes: number) {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -193,7 +242,9 @@ watch(
     deletePreview.value = null;
     clearSourceSearch();
     decisionError.value = "";
-    resetKnowledgeForm();
+    collapsedChapters.value = {};
+    kpSearch.value = "";
+    closeKnowledgeDialog(true);
     opNotice.value = "";
     if (fileInput.value) fileInput.value.value = "";
   },
@@ -396,26 +447,46 @@ function resetKnowledgeForm() {
   pendingKnowledgeCreate = null;
 }
 
-function startKnowledgeEdit(point: Schema["KnowledgePoint"]) {
+function openKnowledgeDialog() {
   knowledgeFormOpen.value = true;
+  const dialog = knowledgeDialog.value;
+  if (dialog && !dialog.open) dialog.showModal();
+}
+
+function closeKnowledgeDialog(reset = false) {
+  const dialog = knowledgeDialog.value;
+  if (dialog?.open) dialog.close();
+  knowledgeFormOpen.value = false;
+  if (reset) resetKnowledgeForm();
+}
+
+function openNewKnowledgeEditor() {
+  if (editingPoint.value) resetKnowledgeForm();
+  uploadError.value = "";
+  openKnowledgeDialog();
+}
+
+function startKnowledgeEdit(point: Schema["KnowledgePoint"]) {
   resetKnowledgeForm();
+  uploadError.value = "";
   editingPoint.value = point;
   newKpTitle.value = point.title;
   newKpChapter.value = point.chapter;
   newKpDesc.value = point.description;
   knowledgeIncluded.value = point.included;
   draftSources.value = [...point.sources];
+  openKnowledgeDialog();
 }
 
 function addDraftSource(source: Schema["SourceRef"]) {
-  knowledgeFormOpen.value = true;
   if (
-    !source.valid ||
-    draftSources.value.some((item) => item.chunkId === source.chunkId)
-  )
-    return;
-  draftSources.value.push(source);
-  sourcesChanged.value = true;
+    source.valid &&
+    !draftSources.value.some((item) => item.chunkId === source.chunkId)
+  ) {
+    draftSources.value.push(source);
+    sourcesChanged.value = true;
+  }
+  openKnowledgeDialog();
 }
 
 function removeDraftSource(chunkId: string) {
@@ -463,7 +534,7 @@ async function saveKnowledgePoint() {
       });
     }
     if (id !== selected.value?.id) return;
-    resetKnowledgeForm();
+    closeKnowledgeDialog(true);
     planImpact.value = impact?.reviewSuggested ? impact : null;
     opNotice.value = `已${point ? "更新" : "新增"}知识点「${saved.title}」。`;
     reload.value++;
@@ -471,7 +542,7 @@ async function saveKnowledgePoint() {
     if (id === selected.value?.id) {
       uploadError.value = formatError(cause, "保存知识点失败。");
       if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT") {
-        resetKnowledgeForm();
+        closeKnowledgeDialog(true);
         reload.value++;
       }
     }
@@ -938,7 +1009,7 @@ const statuses = {
           </div>
         </form>
 
-        <article class="ep-card">
+        <article class="ep-card materials-docs-card">
           <header class="ep-card-head">
             <h2>已上传资料</h2>
             <span class="ep-badge">{{ materials.length }} 份</span>
@@ -1084,231 +1155,327 @@ const statuses = {
         </article>
       </div>
       <article id="knowledge-review" class="ep-card materials-knowledge">
-        <header class="ep-card-head">
-          <h2 class="ep-row">
-            <Collection class="ep-icon" aria-hidden="true" />知识结构
-          </h2>
-          <div v-if="!mockEnabled" class="ep-actions">
-            <button
-              v-if="points.length && !scopeEditMode"
-              type="button"
-              class="tone-indigo"
-              :disabled="opBusy"
-              @click="startScopeEdit"
-            >
-              批量调整范围
-            </button>
-            <button
-              type="button"
-              class="tone-teal"
-              :aria-expanded="knowledgeFormOpen"
-              aria-controls="knowledge-editor"
-              @click="knowledgeFormOpen = !knowledgeFormOpen"
-            >
-              {{ knowledgeFormOpen ? "收起编辑器" : "添加知识点" }}
-            </button>
-          </div>
-        </header>
-        <div
-          v-if="!mockEnabled && scopeEditMode"
-          class="ep-banner materials-scope-bar"
-          role="region"
-          aria-label="批量调整学习范围"
-        >
-          <span>
-            已勾选 {{ scopeDraftIds.length }} / {{ points.length }} 个知识点
-            <small v-if="!scopeDraftIds.length" class="ep-muted"
-              >（清空后暂无法生成新计划）</small
-            >
-          </span>
-          <p v-if="scopeConflict" role="alert">
-            学习范围已有更新。请载入最新范围，核对保留的勾选后再保存。
-          </p>
-          <div class="ep-actions">
-            <button
-              v-if="scopeConflict"
-              class="primary"
-              type="button"
-              @click="reviewScopeConflict"
-            >
-              载入最新范围
-            </button>
-            <button
-              type="button"
-              :disabled="opBusy"
-              @click="scopeDraftIds = points.map((item) => item.id)"
-            >
-              全选
-            </button>
-            <button
-              type="button"
-              :disabled="opBusy"
-              @click="scopeDraftIds = []"
-            >
-              清空
-            </button>
-            <button
-              type="button"
-              class="primary"
-              :disabled="opBusy || !!scopeConflict"
-              @click="saveBulkScope"
-            >
-              {{ opBusy ? "正在保存…" : "保存范围" }}
-            </button>
-            <button
-              type="button"
-              :disabled="opBusy"
-              @click="scopeEditMode = false"
-            >
-              取消
-            </button>
-          </div>
-        </div>
-        <div v-if="points.length" class="materials-kp-filter">
-          <input
-            v-model="kpSearch"
-            type="search"
-            class="ep-control"
-            aria-label="筛选知识点或章节"
-            placeholder="筛选知识点或章节…"
-          />
-          <div
-            class="ep-tabs kp-filter-tabs"
-            role="group"
-            aria-label="按复习范围筛选"
-          >
-            <button
-              type="button"
-              :aria-pressed="kpFilter === 'all'"
-              @click="kpFilter = 'all'"
-            >
-              全部 {{ points.length }}
-            </button>
-            <button
-              type="button"
-              :aria-pressed="kpFilter === 'included'"
-              @click="kpFilter = 'included'"
-            >
-              已纳入 {{ points.filter((p) => p.included).length }}
-            </button>
-            <button
-              type="button"
-              :aria-pressed="kpFilter === 'excluded'"
-              @click="kpFilter = 'excluded'"
-            >
-              未纳入 {{ points.filter((p) => !p.included).length }}
-            </button>
-          </div>
-        </div>
-        <p v-if="!points.length && !loading" class="ep-empty">暂无知识点</p>
-        <p v-else-if="!filteredPoints.length" class="ep-empty">
-          没有匹配的知识点
-        </p>
-        <ul v-else class="ep-list">
-          <li
-            v-for="point in filteredPoints"
-            :key="point.id"
-            class="materials-knowledge-row"
-          >
-            <input
-              v-if="!mockEnabled && scopeEditMode"
-              type="checkbox"
-              class="scope-checkbox"
-              :aria-label="'纳入复习范围：' + point.title"
-              :checked="scopeDraftIds.includes(point.id)"
-              @change="toggleScopeDraft(point.id)"
-            />
-            <span v-else class="review-check" :data-checked="point.included"
-              ><Check v-if="point.included" class="ep-icon" aria-hidden="true"
-            /></span>
-            <div>
-              <div class="ep-card-head">
-                <div>
-                  <small class="ep-muted">{{ point.chapter }}</small
-                  ><br /><strong>{{ point.title }}</strong>
-                </div>
-                <span
-                  class="ep-badge"
-                  :data-state="point.included ? 'ready' : undefined"
-                  >{{ point.included ? "已纳入复习" : "未纳入" }}</span
-                >
-              </div>
-              <p v-if="point.description" class="ep-muted">
-                {{ point.description }}
-              </p>
-              <div v-if="!mockEnabled" class="ep-actions">
-                <button
-                  type="button"
-                  class="ep-btn-sm tone-teal"
-                  :disabled="opBusy"
-                  @click="toggleIncluded(point)"
-                >
-                  {{ point.included ? "移出范围" : "纳入范围" }}
-                </button>
-                <button
-                  type="button"
-                  class="ep-btn-sm tone-indigo"
-                  :disabled="opBusy"
-                  @click="startKnowledgeEdit(point)"
-                >
-                  编辑知识点
-                </button>
-              </div>
-              <div
-                v-if="point.sources.length"
-                class="ep-actions materials-source-links"
-              >
-                <template v-for="source in point.sources" :key="source.chunkId">
-                  <RouterLink
-                    v-if="source.valid"
-                    class="ep-button ep-btn-sm tone-teal"
-                    :to="{
-                      path: '/learning',
-                      query: {
-                        material: source.materialId,
-                        page: source.page,
-                        ...(mockEnabled ? {} : { chunk: source.chunkId }),
-                      },
-                    }"
-                    >{{ source.fileName }} · P.{{ source.page }}</RouterLink
-                  >
-                  <span v-else class="ep-badge"
-                    >来源已失效 · P.{{ source.page }}</span
-                  >
-                </template>
-              </div>
+        <div class="knowledge-panel-top">
+          <header class="ep-card-head">
+            <div class="ep-row">
+              <h2 class="ep-row">
+                <Collection class="ep-icon" aria-hidden="true" />知识结构
+              </h2>
+              <span v-if="points.length" class="ep-badge">
+                {{ points.filter((p) => p.included).length }} /
+                {{ points.length }} 已纳入
+              </span>
             </div>
-          </li>
-        </ul>
-        <form
-          v-if="!mockEnabled"
-          v-show="knowledgeFormOpen"
-          id="knowledge-editor"
-          class="ep-fields materials-editor"
-          @submit.prevent="saveKnowledgePoint"
-        >
-          <h3>{{ editingPoint ? "编辑知识点" : "新增手动知识点" }}</h3>
-          <label
-            >知识点标题<input v-model="newKpTitle" maxlength="120" required
-          /></label>
-          <label>章节<input v-model="newKpChapter" maxlength="120" /></label>
-          <label
-            >说明（可留空）<textarea
-              v-model="newKpDesc"
-              rows="2"
-              maxlength="2000"
-            />
-          </label>
-          <label
-            ><input v-model="knowledgeIncluded" type="checkbox" />
-            纳入复习范围</label
-          >
-          <ul v-if="draftSources.length" class="ep-list">
-            <li v-for="source in draftSources" :key="source.chunkId">
-              {{ source.fileName }} · P.{{ source.page
-              }}<span v-if="!source.valid"> · 已失效</span>
+            <div v-if="!mockEnabled" class="ep-actions">
+              <button
+                v-if="points.length && !scopeEditMode"
+                type="button"
+                class="ep-btn-sm tone-indigo"
+                :disabled="opBusy"
+                @click="startScopeEdit"
+              >
+                批量调整范围
+              </button>
               <button
                 type="button"
+                class="ep-btn-sm tone-teal"
+                aria-haspopup="dialog"
+                :aria-expanded="knowledgeFormOpen"
+                aria-controls="knowledge-editor"
+                @click="openNewKnowledgeEditor"
+              >
+                添加知识点
+              </button>
+            </div>
+          </header>
+          <div
+            v-if="!mockEnabled && scopeEditMode"
+            class="ep-banner materials-scope-bar"
+            role="region"
+            aria-label="批量调整学习范围"
+          >
+            <span>
+              已勾选 {{ scopeDraftIds.length }} / {{ points.length }} 个知识点
+              <small v-if="!scopeDraftIds.length" class="ep-muted"
+                >（清空后暂无法生成新计划）</small
+              >
+            </span>
+            <p v-if="scopeConflict" role="alert">
+              学习范围已有更新。请载入最新范围，核对保留的勾选后再保存。
+            </p>
+            <div class="ep-actions">
+              <button
+                v-if="scopeConflict"
+                class="primary"
+                type="button"
+                @click="reviewScopeConflict"
+              >
+                载入最新范围
+              </button>
+              <button
+                type="button"
+                class="ep-btn-sm"
+                :disabled="opBusy"
+                @click="scopeDraftIds = points.map((item) => item.id)"
+              >
+                全选
+              </button>
+              <button
+                type="button"
+                class="ep-btn-sm"
+                :disabled="opBusy"
+                @click="scopeDraftIds = []"
+              >
+                清空
+              </button>
+              <button
+                type="button"
+                class="primary ep-btn-sm"
+                :disabled="opBusy || !!scopeConflict"
+                @click="saveBulkScope"
+              >
+                {{ opBusy ? "正在保存…" : "保存范围" }}
+              </button>
+              <button
+                type="button"
+                class="ep-btn-sm"
+                :disabled="opBusy"
+                @click="scopeEditMode = false"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+          <div v-if="points.length" class="materials-kp-filter">
+            <input
+              v-model="kpSearch"
+              type="search"
+              class="ep-control"
+              aria-label="筛选知识点或章节"
+              placeholder="筛选知识点或章节…"
+            />
+            <div
+              class="ep-tabs kp-filter-tabs"
+              role="group"
+              aria-label="按复习范围筛选"
+            >
+              <button
+                type="button"
+                :aria-pressed="kpFilter === 'all'"
+                @click="kpFilter = 'all'"
+              >
+                全部 {{ points.length }}
+              </button>
+              <button
+                type="button"
+                :aria-pressed="kpFilter === 'included'"
+                @click="kpFilter = 'included'"
+              >
+                已纳入 {{ points.filter((p) => p.included).length }}
+              </button>
+              <button
+                type="button"
+                :aria-pressed="kpFilter === 'excluded'"
+                @click="kpFilter = 'excluded'"
+              >
+                未纳入 {{ points.filter((p) => !p.included).length }}
+              </button>
+            </div>
+            <button
+              v-if="groupedPoints.length > 1 && !kpSearch.trim()"
+              type="button"
+              class="ep-btn-sm kp-collapse-all"
+              @click="toggleAllChapters"
+            >
+              {{ allChaptersCollapsed ? "展开全部章节" : "折叠全部章节" }}
+            </button>
+          </div>
+        </div>
+        <div class="knowledge-scroll-body">
+          <p v-if="!points.length && !loading" class="ep-empty">暂无知识点</p>
+          <p v-else-if="!filteredPoints.length" class="ep-empty">
+            没有匹配的知识点
+          </p>
+          <div v-else class="kp-chapters">
+            <section
+              v-for="group in groupedPoints"
+              :key="group.chapter"
+              class="kp-chapter-group"
+            >
+              <button
+                type="button"
+                class="kp-chapter-header"
+                :aria-expanded="!isChapterCollapsed(group.chapter)"
+                @click="toggleChapter(group.chapter)"
+              >
+                <ArrowDown
+                  class="ep-icon kp-chapter-chevron"
+                  :class="{ 'is-collapsed': isChapterCollapsed(group.chapter) }"
+                  aria-hidden="true"
+                />
+                <span class="kp-chapter-title">{{ group.chapter }}</span>
+                <span class="kp-chapter-count">
+                  已纳入 {{ group.includedCount }} / {{ group.items.length }}
+                </span>
+              </button>
+              <ul
+                v-show="!isChapterCollapsed(group.chapter)"
+                class="ep-list kp-chapter-list"
+              >
+                <li
+                  v-for="point in group.items"
+                  :key="point.id"
+                  class="materials-knowledge-row"
+                  :data-included="point.included"
+                >
+                  <input
+                    v-if="!mockEnabled && scopeEditMode"
+                    type="checkbox"
+                    class="scope-checkbox"
+                    :aria-label="'纳入复习范围：' + point.title"
+                    :checked="scopeDraftIds.includes(point.id)"
+                    @change="toggleScopeDraft(point.id)"
+                  />
+                  <span
+                    v-else
+                    class="review-check"
+                    :data-checked="point.included"
+                    ><Check
+                      v-if="point.included"
+                      class="ep-icon"
+                      aria-hidden="true"
+                  /></span>
+                  <div class="kp-row-content">
+                    <div class="kp-row-top">
+                      <div class="kp-row-title-wrap">
+                        <strong class="kp-row-title">{{ point.title }}</strong>
+                        <span
+                          class="kp-row-state"
+                          :data-state="point.included ? 'ready' : 'excluded'"
+                          >{{ point.included ? "已纳入" : "未纳入" }}</span
+                        >
+                      </div>
+                      <div v-if="!mockEnabled" class="kp-row-actions">
+                        <button
+                          type="button"
+                          class="kp-ghost-btn"
+                          :disabled="opBusy"
+                          @click="toggleIncluded(point)"
+                        >
+                          {{ point.included ? "移出范围" : "纳入范围" }}
+                        </button>
+                        <button
+                          type="button"
+                          class="kp-ghost-btn"
+                          :disabled="opBusy"
+                          @click="startKnowledgeEdit(point)"
+                        >
+                          编辑
+                        </button>
+                      </div>
+                    </div>
+                    <p
+                      v-if="point.description"
+                      class="kp-row-desc"
+                      :title="point.description"
+                    >
+                      {{ point.description }}
+                    </p>
+                    <div v-if="point.sources.length" class="kp-row-sources">
+                      <template
+                        v-for="source in point.sources"
+                        :key="source.chunkId"
+                      >
+                        <RouterLink
+                          v-if="source.valid"
+                          class="kp-source-chip"
+                          :to="{
+                            path: '/learning',
+                            query: {
+                              material: source.materialId,
+                              page: source.page,
+                              ...(mockEnabled ? {} : { chunk: source.chunkId }),
+                            },
+                          }"
+                          ><Document class="ep-icon" aria-hidden="true" />{{
+                            source.fileName
+                          }}
+                          · P.{{ source.page }}</RouterLink
+                        >
+                        <span v-else class="kp-source-chip is-invalid"
+                          >来源已失效 · P.{{ source.page }}</span
+                        >
+                      </template>
+                    </div>
+                  </div>
+                </li>
+              </ul>
+            </section>
+          </div>
+        </div>
+      </article>
+    </div>
+
+    <dialog
+      v-if="!mockEnabled"
+      ref="knowledgeDialog"
+      class="ep-dialog knowledge-dialog"
+      aria-labelledby="knowledge-editor-title"
+      @close="knowledgeFormOpen = false"
+      @click.self="!opBusy && closeKnowledgeDialog()"
+    >
+      <form
+        id="knowledge-editor"
+        class="ep-fields knowledge-dialog-form"
+        @submit.prevent="saveKnowledgePoint"
+      >
+        <header class="ep-card-head">
+          <h2 id="knowledge-editor-title">
+            {{ editingPoint ? "编辑知识点" : "新增手动知识点" }}
+          </h2>
+          <button
+            type="button"
+            class="kp-dialog-close"
+            aria-label="关闭窗口"
+            :disabled="opBusy"
+            @click="closeKnowledgeDialog()"
+          >
+            <Close class="ep-icon" aria-hidden="true" />
+          </button>
+        </header>
+        <p v-if="uploadError" class="ep-error" role="alert">
+          {{ uploadError }}
+        </p>
+        <label
+          >知识点标题<input v-model="newKpTitle" maxlength="120" required
+        /></label>
+        <label>章节<input v-model="newKpChapter" maxlength="120" /></label>
+        <label
+          >说明（可留空）<textarea
+            v-model="newKpDesc"
+            rows="3"
+            maxlength="2000"
+          />
+        </label>
+        <label
+          ><input v-model="knowledgeIncluded" type="checkbox" />
+          纳入复习范围</label
+        >
+        <div v-if="draftSources.length" class="ep-fields">
+          <span class="ep-muted">已关联来源（{{ draftSources.length }}）</span>
+          <ul class="ep-list">
+            <li
+              v-for="source in draftSources"
+              :key="source.chunkId"
+              class="ep-row-card ep-card-head"
+            >
+              <span>
+                {{ source.fileName }} · P.{{ source.page
+                }}<span v-if="!source.valid"> · 已失效</span>
+              </span>
+              <button
+                type="button"
+                class="ep-btn-sm tone-danger"
                 :disabled="opBusy"
                 @click="removeDraftSource(source.chunkId)"
               >
@@ -1316,20 +1483,25 @@ const statuses = {
               </button>
             </li>
           </ul>
-          <button type="submit" :disabled="opBusy || !newKpTitle.trim()">
+        </div>
+        <div class="ep-actions">
+          <button
+            type="submit"
+            class="primary"
+            :disabled="opBusy || !newKpTitle.trim()"
+          >
             {{ editingPoint ? "保存知识点" : "添加手动知识点" }}
           </button>
           <button
-            v-if="editingPoint"
             type="button"
             :disabled="opBusy"
-            @click="resetKnowledgeForm"
+            @click="closeKnowledgeDialog(true)"
           >
-            取消编辑
+            取消
           </button>
-        </form>
-      </article>
-    </div>
+        </div>
+      </form>
+    </dialog>
 
     <article v-else-if="!coursesLoading && !coursesError" class="ep-card">
       <h2>先选择一门课程</h2>
@@ -1415,26 +1587,37 @@ const statuses = {
 <style scoped>
 .materials-grid {
   display: grid;
-  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
-  gap: 18px;
+  grid-template-columns: clamp(320px, 32%, 400px) minmax(0, 1fr);
+  gap: 20px;
   margin-top: 16px;
-  align-items: start;
+  align-items: stretch;
 }
 .materials-column {
-  display: grid;
-  gap: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   min-width: 0;
+  min-height: 0;
 }
 .materials-column > .ep-card {
+  margin-top: 0;
+}
+.materials-docs-card {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.materials-docs-card .materials-doc-list {
   margin-top: 0;
 }
 .materials-drop {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   border: 1px dashed color-mix(in srgb, var(--accent) 46%, var(--line));
-  padding: var(--space-6);
+  padding: var(--space-4);
   transition:
     background var(--ease),
     border-color var(--ease);
@@ -1450,31 +1633,34 @@ const statuses = {
 .materials-drop .ep-muted {
   display: block;
 }
+.materials-drop .ep-muted {
+  font-size: var(--text-caption);
+}
 .materials-drop .ep-metric-icon {
-  width: 48px;
-  height: 48px;
+  width: 42px;
+  height: 42px;
   border-radius: var(--radius-panel);
 }
 .materials-doc-list {
   gap: 0;
-  margin-top: 14px;
+  margin-top: 12px;
   border-top: 1px solid var(--line-soft);
 }
 .materials-doc-row {
   display: grid;
-  grid-template-columns: 38px minmax(0, 1fr);
+  grid-template-columns: 36px minmax(0, 1fr);
   align-items: start;
   gap: var(--space-3);
-  padding: 16px 0;
+  padding: 14px 0;
   border-bottom: 1px solid var(--line-soft);
 }
 .materials-doc-row:last-child {
   border-bottom: 0;
 }
 .pdf-badge {
-  width: 38px;
-  height: 38px;
-  border-radius: var(--radius-panel);
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
   background: var(--danger-soft);
@@ -1494,8 +1680,8 @@ const statuses = {
   grid-template-columns: auto minmax(0, 1fr);
   gap: var(--space-3);
   align-items: start;
-  padding: 15px;
-  margin-top: 14px;
+  padding: 14px;
+  margin-top: auto;
 }
 .materials-choice p {
   margin: 5px 0;
@@ -1505,36 +1691,217 @@ const statuses = {
 .materials-choice .ep-actions {
   margin-top: 10px;
 }
-.materials-knowledge > .ep-list {
+.materials-knowledge {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.knowledge-panel-top {
+  flex: none;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.knowledge-scroll-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-top: 10px;
+  padding-right: 4px;
+}
+.kp-chapters {
+  display: grid;
+  gap: 10px;
+}
+.kp-chapter-group {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  overflow: hidden;
+}
+.kp-chapter-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-alt);
+  color: var(--ink);
+  text-align: left;
+  justify-content: flex-start;
+  font-size: var(--text-ui);
+  font-weight: 620;
+}
+.kp-chapter-header:hover {
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface-alt));
+}
+.kp-chapter-chevron {
+  color: var(--muted);
+  transition: transform var(--ease);
+}
+.kp-chapter-chevron.is-collapsed {
+  transform: rotate(-90deg);
+}
+.kp-chapter-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kp-chapter-count {
+  flex: none;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--muted);
+}
+.kp-chapter-list {
   gap: 0;
-  margin-top: 14px;
+  margin-top: 0;
 }
 .materials-knowledge-row {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
+  grid-template-columns: 20px minmax(0, 1fr);
   align-items: start;
-  gap: 11px;
-  padding: 13px 0;
+  gap: 10px;
+  padding: 10px 14px;
   border-block-start: 1px solid var(--line-soft);
   overflow-wrap: anywhere;
+  transition: background var(--ease);
+}
+.materials-knowledge-row:hover {
+  background: color-mix(in srgb, var(--surface-alt) 70%, transparent);
+}
+.materials-knowledge-row[data-included="false"] .kp-row-title {
+  color: var(--muted);
 }
 .review-check {
   display: grid;
   place-items: center;
-  width: 23px;
-  height: 23px;
+  width: 20px;
+  height: 20px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  margin-top: 3px;
+  border-radius: var(--radius-sm);
+  margin-top: 2px;
   background: var(--surface-alt);
 }
+.review-check .ep-icon {
+  width: 13px;
+  height: 13px;
+}
 .review-check[data-checked="true"] {
-  background: #4dac8f;
+  background: var(--positive);
   color: #ffffff;
   border-color: transparent;
 }
+.kp-row-content {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.kp-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.kp-row-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.kp-row-title {
+  font-size: var(--text-body);
+  line-height: 1.4;
+}
+.kp-row-state {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.kp-row-state[data-state="ready"] {
+  color: var(--positive);
+  background: var(--positive-soft);
+}
+.kp-row-state[data-state="excluded"] {
+  color: var(--muted);
+  background: var(--surface-alt);
+}
+.kp-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.kp-ghost-btn {
+  min-height: 26px !important;
+  padding: 2px 8px !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  color: var(--muted) !important;
+  font-size: var(--text-caption) !important;
+  font-weight: 500 !important;
+}
+.kp-ghost-btn:not(:disabled):hover {
+  color: var(--accent) !important;
+  background: var(--soft) !important;
+}
+.kp-row-desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.kp-row-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.kp-source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  border: 1px solid var(--line-soft);
+  color: var(--accent);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  text-decoration: none;
+  line-height: 1.4;
+  transition:
+    background var(--ease),
+    border-color var(--ease);
+}
+.kp-source-chip:hover {
+  background: var(--soft);
+  border-color: var(--soft-line);
+}
+.kp-source-chip .ep-icon {
+  width: 13px;
+  height: 13px;
+}
+.kp-source-chip.is-invalid {
+  color: var(--muted);
+  cursor: default;
+}
 .materials-scope-bar {
-  margin-top: 14px;
+  margin-top: 12px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1542,38 +1909,50 @@ const statuses = {
   gap: 10px;
 }
 .scope-checkbox {
-  width: 18px;
-  height: 18px;
-  margin-top: 4px;
+  width: 17px;
+  height: 17px;
+  margin-top: 3px;
   accent-color: var(--accent-fill);
   cursor: pointer;
-}
-.materials-source-links {
-  margin-top: 4px;
 }
 .materials-kp-filter {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-top: 14px;
+  gap: 8px;
+  margin-top: 12px;
 }
 .materials-kp-filter input {
   flex: 1 1 180px;
+  min-height: 34px;
+  padding: 5px 10px;
 }
 .kp-filter-tabs {
   flex: none;
 }
-.materials-knowledge-row .ep-actions {
-  margin: 6px 0;
+.kp-collapse-all {
+  color: var(--muted);
 }
-.materials-editor,
+.knowledge-dialog {
+  width: min(560px, calc(100vw - 32px));
+}
+.knowledge-dialog-form {
+  padding: var(--space-6);
+}
+.kp-dialog-close {
+  min-height: 32px !important;
+  width: 32px;
+  padding: 0 !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  color: var(--muted) !important;
+}
+.kp-dialog-close:hover {
+  color: var(--ink) !important;
+  background: var(--surface-alt) !important;
+}
 .materials-search {
   margin-top: 20px;
-}
-.materials-editor {
-  padding-top: 13px;
-  border-top: 1px solid var(--line);
 }
 .ep-row-card .ep-actions {
   margin-top: 7px;
@@ -1581,9 +1960,28 @@ const statuses = {
 .ep-row-card .ep-icon {
   color: var(--accent);
 }
+@media (min-width: 971px) and (min-height: 620px) {
+  .materials-grid {
+    height: clamp(560px, calc(100dvh - 188px), 840px);
+  }
+  .materials-column {
+    overflow-y: auto;
+    scrollbar-width: thin;
+    padding-right: 2px;
+  }
+  .materials-knowledge {
+    height: 100%;
+    overflow: hidden;
+  }
+}
 @media (max-width: 970px) {
   .materials-grid {
     grid-template-columns: 1fr;
+    height: auto;
+  }
+  .knowledge-scroll-body {
+    overflow: visible;
+    padding-right: 0;
   }
 }
 </style>
