@@ -219,3 +219,14 @@ async def require_same_origin_json(request: Request) -> None:
             "请求必须使用 application/json。",
             details={"field": "Content-Type"},
         )
+
+
+def get_resource_revision(
+    request: Request, if_match: Annotated[str, Header(alias="If-Match", pattern=r'^"[1-9][0-9]*"$')]
+) -> int:
+    if request.headers.getlist("if-match") != [if_match]:
+        raise ContractError("BAD_REQUEST", "If-Match 请求头只能提供一次。")
+    try:
+        return int(if_match[1:-1])
+    except ValueError:
+        raise ContractError("INVALID_INPUT", "If-Match 版本号超出支持范围。") from None

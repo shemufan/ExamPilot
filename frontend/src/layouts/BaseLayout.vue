@@ -26,6 +26,7 @@ import LinkedJobStatus from "../components/LinkedJobStatus.vue";
 import { navigationGroups, settingsSections } from "../workspace/navigation";
 import type { components } from "../types/api.generated";
 import { updateExamClock, useCourses } from "../workspace/courses";
+import { findDraft } from "../features/assessment/answerDrafts";
 import { activeMode, usePreferences } from "../workspace/preferences";
 import {
   describeJob,
@@ -61,7 +62,7 @@ const navGroups = navigationGroups.map((group) => ({
 }));
 const { preferences, syncPreferences } = usePreferences();
 const { user, loadSession } = useSession();
-const { courses, refresh, select } = useCourses();
+const { courses, selected, refresh, select } = useCourses();
 const route = useRoute();
 const showWorkspace = computed(
   () =>
@@ -112,20 +113,61 @@ function jobCourseNames(ids: string[]) {
     .filter(Boolean)
     .join("、");
 }
+const jobActive = (job: Schema["Job"]) =>
+  job.status === "running" || job.status === "pending";
+const running = computed(() => jobs.value.filter(jobActive));
+const unread = ref(0);
+let lastJobRead = 0;
+let loadedJobs = false;
+// Job reads refresh session expiry on the server. Only refresh while the student is active.
+let lastInteraction = 0;
+function activity() {
+  lastInteraction = Date.now();
+  backgroundJobs();
+}
+function jobSubmitted() {
+  lastJobRead = 0;
+  activity();
+}
+function backgroundJobs() {
+  if (
+    !document.hidden &&
+    user.value &&
+    !mockEnabled &&
+    Date.now() - lastInteraction < 30000 &&
+    Date.now() - lastJobRead >
+      (running.value.length || notifications.value?.open ? 4500 : 24000)
+  )
+    void loadJobs();
+}
 async function loadJobs() {
   if (!user.value) {
     jobs.value = [];
     jobsError.value = "";
     return;
   }
-  if (!notifications.value?.open || mockEnabled || jobsLoading.value) return;
+  if (mockEnabled || jobsLoading.value || document.hidden) return;
+  lastJobRead = Date.now();
+  if (notifications.value?.open) unread.value = 0;
   const userId = user.value.id;
   jobsLoading.value = true;
   jobsError.value = "";
   try {
-    const result = await apiClient.get<Schema["JobList"]>("/jobs?limit=5");
+    const result = await apiClient.get<Schema["JobList"]>("/jobs?limit=20");
     if (user.value?.id !== userId) return;
-    jobs.value = result.items;
+    const old = jobs.value;
+    if (!notifications.value?.open && loadedJobs) {
+      const completed = new Set(
+        old.filter((j) => !jobActive(j)).map((j) => j.jobId),
+      );
+      unread.value += result.items.filter(
+        (j) => !jobActive(j) && !completed.has(j.jobId),
+      ).length;
+    }
+    loadedJobs = true;
+    jobs.value = [...result.items].sort(
+      (a, b) => Number(jobActive(b)) - Number(jobActive(a)),
+    );
   } catch (cause) {
     if (user.value?.id !== userId) return;
     jobsError.value =
@@ -137,6 +179,39 @@ async function loadJobs() {
 const accountName = computed(
   () => user.value?.nickname ?? (mockEnabled ? "Xxx" : "登录 / 注册"),
 );
+const actions = computed(() => {
+  const id = selected.value?.id,
+    quiz = findDraft(id);
+  const target = (
+    label: string,
+    path: string,
+    terms: string,
+    params: Record<string, string> = {},
+    hash = "",
+  ) => ({
+    label,
+    terms,
+    kind: "操作",
+    path: router.resolve({ path, query: { course: id, ...params }, hash })
+      .fullPath,
+  });
+  return [
+    target("上传课程资料", "/materials", "上传 PDF", {}, "#upload-material"),
+    target(
+      quiz ? "继续未完成测验" : "按需诊断测验",
+      "/assessment",
+      "诊断 测验 测评 试题",
+      quiz ? { assessment: quiz.assessment } : {},
+    ),
+    target("继续阅读", "/learning", "继续 阅读 讲义"),
+    target("配置学习时间", "/availability", "时间 时段 排程"),
+    target("查看复习计划", "/plan", "计划 日历"),
+    target("回顾重点笔记", "/learning", "笔记 标注", {
+      mode: "fragment",
+      view: "notes",
+    }),
+  ];
+});
 const matches = computed(() => {
   const term = search.value.trim().toLocaleLowerCase();
   const pages = destinations
@@ -144,6 +219,11 @@ const matches = computed(() => {
     .map((item) => ({ ...item, kind: "页面" as const }));
   if (!term) return pages.slice(0, 6);
   return [
+    ...(mockEnabled || user.value
+      ? actions.value.filter((a) =>
+          (a.terms + a.label).toLowerCase().includes(term),
+        )
+      : []),
     ...(mockEnabled || user.value ? courses.value : [])
       .filter((course) => course.name.toLocaleLowerCase().includes(term))
       .map((course) => ({
@@ -222,9 +302,13 @@ watch(
   () => user.value?.id,
   (userId) => {
     jobs.value = [];
+    unread.value = 0;
+    lastJobRead = 0;
+    loadedJobs = false;
     jobsError.value = "";
     if (notifications.value) notifications.value.open = false;
     if (userId && !mockEnabled) {
+      void loadJobs();
       void refresh();
       void syncPreferences().catch(() => {
         /* 偏好页展示同步错误。 */
@@ -240,6 +324,7 @@ watch(
     if (notifications.value) notifications.value.open = false;
   },
 );
+let jobsTimer: ReturnType<typeof setInterval> | undefined;
 let clockTimer: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
   try {
@@ -248,6 +333,12 @@ onMounted(() => {
   } catch {
     sidebarHidden.value = false;
   }
+  activity();
+  window.addEventListener("ep-job-submitted", jobSubmitted);
+  window.addEventListener("pointerdown", activity);
+  window.addEventListener("keydown", activity);
+  jobsTimer = setInterval(backgroundJobs, 5000);
+  document.addEventListener("visibilitychange", activity);
   clockTimer = setInterval(updateExamClock, 30000);
   window.addEventListener("keydown", keyboardSearch);
   document.addEventListener("click", closeNotificationsOnOutsideClick);
@@ -257,6 +348,11 @@ onMounted(() => {
 });
 onUnmounted(() => {
   clearInterval(clockTimer);
+  clearInterval(jobsTimer);
+  window.removeEventListener("ep-job-submitted", jobSubmitted);
+  window.removeEventListener("pointerdown", activity);
+  window.removeEventListener("keydown", activity);
+  document.removeEventListener("visibilitychange", activity);
   window.removeEventListener("keydown", keyboardSearch);
   document.removeEventListener("click", closeNotificationsOnOutsideClick);
 });
@@ -381,8 +477,8 @@ onUnmounted(() => {
               ref="searchInput"
               v-model="search"
               type="search"
-              aria-label="搜索课程或页面"
-              placeholder="搜索课程或页面…"
+              aria-label="搜索课程、页面或操作"
+              placeholder="搜索课程、页面或操作…"
               aria-controls="workspace-search-results"
               @focus="
                 searchOpen = true;
@@ -399,7 +495,9 @@ onUnmounted(() => {
             id="workspace-search-results"
             class="ep-search-results"
           >
-            <p v-if="!matches.length" role="status">没有匹配的页面或课程</p>
+            <p v-if="!matches.length" role="status">
+              没有匹配的课程、页面或操作
+            </p>
             <button
               v-for="(item, index) in matches"
               :key="('courseId' in item ? item.courseId : '') + item.path"
@@ -429,15 +527,35 @@ onUnmounted(() => {
         <details
           ref="notifications"
           class="ep-notifications"
-          @toggle="loadJobs"
+          @toggle="notifications?.open && loadJobs()"
           @keydown.esc.stop="notifications && (notifications.open = false)"
         >
-          <summary aria-label="任务动态">
-            <Bell class="ep-icon" aria-hidden="true" />
+          <summary
+            aria-label="任务动态"
+            :title="
+              running.length
+                ? '处理中 ' + running.length + ' 项'
+                : unread
+                  ? '有新的任务结果'
+                  : '任务动态'
+            "
+          >
+            <Bell class="ep-icon" aria-hidden="true" /><span
+              v-if="running.length || unread"
+              class="job-count"
+              aria-live="polite"
+              >{{ running.length || unread }}</span
+            >
           </summary>
           <section class="ep-card ep-notification-panel" aria-label="最近任务">
             <h2>任务动态</h2>
-            <p v-if="jobsLoading" role="status">正在加载任务…</p>
+            <p v-if="running.length" role="status">
+              {{ running.length }} 项处理中，可离开当前页面
+            </p>
+            <button v-if="jobsError" @click="loadJobs">重新读取</button>
+            <p v-if="jobsLoading && !jobs.length" role="status">
+              正在加载任务…
+            </p>
             <p v-else-if="jobsError" role="alert">{{ jobsError }}</p>
             <p v-else-if="!jobs.length" class="ep-muted">
               {{ mockEnabled || user ? "暂无后台任务" : "登录后查看任务动态" }}
@@ -484,6 +602,24 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.job-count {
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  background: var(--primary, #2456c3);
+  color: white;
+  font-size: 11px;
+  min-width: 17px;
+  padding: 0 4px;
+  line-height: 17px;
+  border-radius: 9px;
+  text-align: center;
+}
+.ep-notification-panel {
+  max-height: min(65vh, 540px);
+  overflow: auto;
+}
+
 .ep-shell.ep-standalone {
   display: block;
 }

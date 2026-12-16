@@ -6,6 +6,7 @@ from json import dumps
 from statistics import mean
 from uuid import uuid4
 
+from pydantic.experimental.missing_sentinel import MISSING
 from sqlalchemy import func, select
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -14,6 +15,7 @@ from app.application.errors import ContractError
 from app.application.ports.plans import PlanWrite
 from app.application.schemas.api.base import ApiRequest
 from app.application.schemas.api.generated import (
+    CompletionUndo,
     CourseProgress,
     CurrentPlanResponse,
     DraftDecisionRequest,
@@ -331,7 +333,18 @@ async def current_plan_tasks(
     scope: Scope,
     now: datetime,
 ) -> list[StudyTask]:
-    tasks = [_progress_view(task, progress.get(task.task_key)) for task in stored_tasks(row)]
+    tasks = []
+    for snapshot in stored_tasks(row):
+        record = progress.get(snapshot.task_key)
+        task = _progress_view(snapshot, record)
+        # Completed at publication means the completion belongs to an older plan.
+        if record and record.status == "completed" and snapshot.status != "completed":
+            previous = record.prior_in_progress_minutes
+            task.undo_completion = CompletionUndo(
+                status="in_progress" if previous is not None else "not_started",
+                remaining_minutes=previous if previous is not None else task.estimated_minutes,
+            )
+        tasks.append(task)
     pending = [task for task in tasks if task.status != "completed"]
     completed = completion_history(tasks, progress)
     completed_keys = {task.task_key for task in completed}
@@ -1017,7 +1030,14 @@ class PostgresPlans:
                     },
                 )
             if record.status == "completed" and payload.status != "completed":
-                raise ContractError("INVALID_STATE", "已完成的任务不能重新打开。")
+                undo = task.undo_completion
+                if undo is MISSING:
+                    raise ContractError("INVALID_STATE", "历史计划结转的完成记录只读。")
+                if (payload.status, payload.remaining_minutes) != (
+                    undo.status,
+                    undo.remaining_minutes,
+                ):
+                    raise ContractError("INVALID_INPUT", "撤销完成时请恢复勾选前的任务进度。")
             if (
                 record.status != "completed"
                 and task.execution_state != "valid"
@@ -1034,14 +1054,21 @@ class PostgresPlans:
                 payload.remaining_minutes,
             )
             if changed:
+                record.prior_in_progress_minutes = (
+                    record.remaining_minutes
+                    if payload.status == "completed" and record.status == "in_progress"
+                    else None
+                )
                 record.status = payload.status
                 record.remaining_minutes = payload.remaining_minutes
                 record.revision += 1
                 user.input_revision += 1
-                if payload.status == "completed":
-                    record.completed_at = timestamp(now)
+                record.completed_at = timestamp(now) if payload.status == "completed" else None
+                # Restoring a task may expose new schedule or source conflicts.
+                refreshed = await current_plan_tasks(database, current, progress, scope, now)
+                task = next(item for item in refreshed if item.task_key == task_key)
             response = TaskProgressResponse(
-                task=_progress_view(task, record),
+                task=task,
                 input_revision=user.input_revision,
                 plan_impact=PlanImpact(
                     review_suggested=changed,

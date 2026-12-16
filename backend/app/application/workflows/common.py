@@ -82,6 +82,12 @@ def failed_result(stage: JobStage, error: Exception) -> WorkflowFailed | Workflo
         message = error.message if isinstance(error, WorkflowIssue) else _ERROR_MESSAGES[code]
         retryable = error.retryable is True and code != "JOB_CANCELLED"
         if isinstance(error, ContractError) and isinstance(error.details, dict):
+            if (
+                stage == "extract_knowledge"
+                and code == "MODEL_OUTPUT_INVALID"
+                and error.details.get("reason") == "knowledge_truncated"
+            ):
+                message = "知识点提取结果超出长度限制，请重试或拆分资料。"
             details = {
                 key: value
                 for key in ("expected", "actual", "retry_after_seconds")

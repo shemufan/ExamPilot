@@ -1566,18 +1566,12 @@ def test_material_worker_reprocess_and_confirmed_deletion(database_url, tmp_path
                 assert (await other.get(source_path)).status_code == 404
                 historical_points = await client.get(knowledge_path, params={"included": "true"})
                 assert historical_points.status_code == 200, historical_points.text
-                assert historical_points.json() == {
-                    "items": [
-                        {
-                            **generated_point,
-                            "eligibleForAssessment": False,
-                            "sources": [
-                                {**source, "valid": False} for source in generated_point["sources"]
-                            ],
-                        }
-                    ],
-                    "total": 1,
-                }
+                # Historical source metadata is retained, but a generated point
+                # with no other current source must leave the course.
+                assert historical_points.json() == {"items": [], "total": 0}
+                assert (
+                    await client.patch(edit_path, headers=headers, json=edit)
+                ).status_code == 404
                 after_delete = await client.post(
                     search_path, headers=headers, json={"query": "lesson"}
                 )

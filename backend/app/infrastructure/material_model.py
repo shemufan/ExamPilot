@@ -106,6 +106,13 @@ class MaterialModel:
             "response_format": {"type": "json_object"},
             "stream": False,
         }
+        if (
+            schema_type is KnowledgeOutput
+            and urlsplit(endpoint).hostname == "api.deepseek.com"
+            and model_id in {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4.1-flash"}
+        ):
+            # Reserve the finite completion budget for the actual knowledge JSON.
+            body["thinking"] = {"type": "disabled"}
         encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         # Count all request bytes and an allowance for server-side message framing.
         input_bound = len(encoded) + 1024
@@ -175,6 +182,14 @@ class MaterialModel:
             raise ContractError("BUDGET_EXCEEDED", "模型返回的用量超过预留上限。")
         try:
             (choice,) = envelope["choices"]
+            if choice["finish_reason"] == "length" and schema_type is KnowledgeOutput:
+                logger.warning("knowledge_output_truncated output_tokens=%d", usage.output_tokens)
+                raise ContractError(
+                    "MODEL_OUTPUT_INVALID",
+                    "知识点提取结果过长。",
+                    True,
+                    details={"reason": "knowledge_truncated"},
+                )
             message = choice["message"]
             if (
                 choice["finish_reason"] != "stop"

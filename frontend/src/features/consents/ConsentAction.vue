@@ -19,10 +19,12 @@ const expiresOptions = [
 type Schema = components["schemas"];
 defineOptions({ inheritAttrs: false });
 const props = defineProps<{
+  action?: string;
+  requestKey?: string;
   purpose: Schema["ConsentPurpose"];
   courses: ReadonlyArray<Pick<Schema["Course"], "id" | "name">>;
 }>();
-const emit = defineEmits<{ granted: [] }>();
+const emit = defineEmits<{ granted: []; proceed: [] }>();
 const title = useId();
 const dialog = ref<HTMLDialogElement | null>(null);
 const trigger = ref<HTMLButtonElement | null>(null);
@@ -35,6 +37,18 @@ const expires = ref(86400);
 const scopeName = computed(() =>
   requested.value.map((course) => course.name).join("、"),
 );
+const snapshot = ref("");
+const actionLabel = ref("");
+const signature = computed(() =>
+  JSON.stringify([
+    props.purpose,
+    props.courses.map((c) => [c.id, c.name]),
+    props.requestKey,
+    props.action,
+  ]),
+);
+let continuing = false;
+defineExpose({ open });
 let idempotencyKey = "";
 
 function resetAgreement() {
@@ -43,6 +57,10 @@ function resetAgreement() {
 }
 
 function open() {
+  if (busy.value || dialog.value?.open || !props.courses.length) return;
+  snapshot.value = signature.value;
+  actionLabel.value = props.action ?? "";
+  continuing = false;
   requested.value = [...props.courses];
   resetAgreement();
   granted.value = false;
@@ -53,10 +71,16 @@ function open() {
 
 function close() {
   trigger.value?.focus();
-  if (granted.value) emit("granted");
+  if (!granted.value || snapshot.value !== signature.value) return;
+  if (continuing) emit("proceed");
+  else emit("granted");
 }
 
-async function grant() {
+async function grant(proceed = false) {
+  if (snapshot.value !== signature.value) {
+    error.value = "请求内容已变化，请取消并重新核对。";
+    return;
+  }
   if (!agreed.value || busy.value) return;
   busy.value = true;
   error.value = "";
@@ -68,6 +92,9 @@ async function grant() {
       idempotencyKey,
     );
     granted.value = true;
+    continuing =
+      proceed && !!actionLabel.value && snapshot.value === signature.value;
+    if (continuing || actionLabel.value) dialog.value?.close();
   } catch (cause) {
     error.value = formatUserError(cause, "创建授权失败。");
   } finally {
@@ -98,7 +125,7 @@ async function grant() {
     @close="close"
     @cancel="busy && $event.preventDefault()"
   >
-    <form class="ep-fields" @submit.prevent="grant">
+    <form class="ep-fields" @submit.prevent="grant()">
       <h2 :id="title">确认模型授权</h2>
       <p>
         <strong>{{ CONSENT_PURPOSE_LABELS[purpose] }}</strong>
@@ -127,10 +154,26 @@ async function grant() {
           <input v-model="agreed" type="checkbox" :disabled="busy" />
           我确认允许外部模型在所选有效期内为此用途处理上述数据。
         </label>
+        <p v-if="signature !== snapshot" role="alert">
+          操作内容已变化，请取消后重新核对。
+        </p>
         <p v-if="error" class="ep-error" role="alert">{{ error }}</p>
         <div class="ep-actions">
-          <button type="submit" class="primary" :disabled="!agreed || busy">
-            确认授权
+          <button
+            v-if="actionLabel"
+            type="button"
+            class="primary"
+            :disabled="!agreed || busy || signature !== snapshot"
+            @click="grant(true)"
+          >
+            授权并{{ actionLabel }}
+          </button>
+          <button
+            type="submit"
+            :class="{ primary: !actionLabel }"
+            :disabled="!agreed || busy || signature !== snapshot"
+          >
+            {{ actionLabel ? "仅授权" : "确认授权" }}
           </button>
           <button type="button" :disabled="busy" @click="dialog?.close()">
             取消

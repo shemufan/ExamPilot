@@ -12,6 +12,7 @@ import {
   cancelJob,
   confirmDeleteMaterial,
   createKnowledgePoint,
+  deleteKnowledgePoint,
   retryJob,
   updateKnowledgePoint,
 } from "../../src/features/materials/data";
@@ -25,6 +26,21 @@ afterEach(() => {
 });
 
 describe("consents and material/knowledge P0 operations", () => {
+  it("deletes on the server with the exact revision and CSRF header", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(loginResponse("csrf_ops"))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await loginAccount(loginRequest);
+    await deleteKnowledgePoint("kp_1", 3);
+    const [url, options] = fetchMock.mock.calls[1];
+    expect(String(url)).toContain("/api/knowledge-points/kp_1");
+    expect(options.method).toBe("DELETE");
+    const headers = new Headers(options.headers);
+    expect(headers.get("If-Match")).toBe('"3"');
+    expect(headers.get("X-CSRF-Token")).toBe("csrf_ops");
+  });
   it("enforces fixed dataCategories per purpose and single-course rule for non-plan consents", async () => {
     expect(CONSENT_DATA_CATEGORIES.material_processing).toEqual([
       "course_text",

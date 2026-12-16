@@ -1,3 +1,7 @@
+/* Keep the page width stable when a tall canvas adds a viewport scrollbar. */
+html:has(.reader-paper) {
+  scrollbar-gutter: stable;
+}
 .pdf-stage {
   min-width: 0;
   background: var(--canvas);

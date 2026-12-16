@@ -155,6 +155,9 @@ export async function listKnowledge(courseId: string) {
   );
 }
 
+export function notifyJobSubmitted() {
+  window.dispatchEvent(new Event("ep-job-submitted"));
+}
 export function getJob(id: string) {
   return apiClient.get<Schema["Job"]>("/jobs/" + encodeURIComponent(id));
 }
@@ -202,6 +205,15 @@ export async function updateMaterialNote(
     `/notes/${encodeURIComponent(noteId)}`,
     payload,
     csrfToken,
+  );
+}
+
+export async function deleteKnowledgePoint(id: string, revision: number) {
+  const csrfToken = await ensureCsrfToken();
+  return apiClient.delete<void>(
+    "/knowledge-points/" + encodeURIComponent(id),
+    csrfToken,
+    { "If-Match": '"' + revision + '"' },
   );
 }
 

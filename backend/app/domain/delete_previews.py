@@ -24,12 +24,18 @@ class DeleteImpact:
     submission_ids: tuple[str, ...] = ()
     affected_task_keys: tuple[str, ...] = ()
     note_ids: tuple[str, ...] = ()
+    removed_point_ids: tuple[str, ...] = ()
+    point_revisions: tuple[str, ...] = ()
 
     def fingerprint(self) -> str:
         ids = {field: sorted(values) for field, values in asdict(self).items()}
         if not self.note_ids:
             # Keep existing preview signatures usable when there are no affected notes.
             ids.pop("note_ids")
+        if not self.removed_point_ids:
+            ids.pop("removed_point_ids")
+        if not self.point_revisions:
+            ids.pop("point_revisions")
         encoded = json.dumps(ids, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return sha256(encoded).hexdigest()
 

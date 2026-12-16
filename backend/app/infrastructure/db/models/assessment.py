@@ -82,9 +82,8 @@ class AssessmentQuestionRow(Base):
     assessment_id: Mapped[str] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("assessments.id", ondelete="CASCADE")
     )
-    knowledge_point_id: Mapped[str] = mapped_column(
-        Uuid(as_uuid=False), ForeignKey("knowledge_points.id", ondelete="CASCADE"), index=True
-    )
+    # A published question retains the original point ID even after the point is deleted.
+    knowledge_point_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), index=True)
     position: Mapped[int]
     stem: Mapped[str] = mapped_column(Text)
     options: Mapped[list[JsonDetails]] = mapped_column(JSONB)

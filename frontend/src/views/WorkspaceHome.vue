@@ -20,17 +20,42 @@ import { reviewSummary, weakThreshold } from "../features/assessment/review";
 import { listMastery } from "../features/assessment/api";
 import { demoAttempts, questionsByCourse } from "../features/assessment/demo";
 import { listKnowledge, listMaterials } from "../features/materials/data";
+import { formatTaskReasons } from "../workspace/jobPresentation";
 import { updateTaskProgress } from "../features/plan/api";
 import { currentTasks, draft, taskStats, version } from "../features/plan/demo";
 import type { components } from "../types/api.generated";
 import { daysToExam, useCourses } from "../workspace/courses";
-import { activeMode } from "../workspace/preferences";
+import { useRoute, useRouter } from "vue-router";
+import AppSelect from "../components/AppSelect.vue";
+import { fragmentChoice, taskReading } from "../workspace/studyLinks";
+import { listMaterialNotes } from "../features/materials/data";
+import { activeMode, autoSprintActive } from "../workspace/preferences";
 import { recentReading } from "../workspace/readingPosition";
 import { useSession } from "../workspace/session";
 
 type Schema = components["schemas"];
-const { courses, selected, select, refresh, loading, error } = useCourses();
+const { courses, selected, select, refresh, loading, error, nearest, now } =
+  useCourses();
 const { user } = useSession();
+const route = useRoute(),
+  router = useRouter();
+
+watch(
+  [autoSprintActive, () => nearest.value?.id, () => route.query.course],
+  ([automatic, id, explicit]) => {
+    if (automatic && id && !explicit) select(id);
+  },
+  { immediate: true },
+);
+const countdown = computed(() =>
+  selected.value?.examAt &&
+  Date.parse(selected.value.examAt) > now.value.getTime()
+    ? daysToExam(selected.value.examAt, now.value)
+    : null,
+);
+function switchCourse(id: string) {
+  void router.replace({ path: route.path, query: { course: id } });
+}
 const overview = ref<Schema["Overview"] | null>(null);
 const overviewLoading = ref(false);
 let overviewRequest = 0;
@@ -104,16 +129,13 @@ const examFormat = new Intl.DateTimeFormat("zh-CN", {
 const today = computed(
   () => overview.value?.today ?? dayFormat.format(new Date()),
 );
-const nextExam = computed(
-  () =>
-    courses.value
-      .flatMap((course) =>
-        course.examAt
-          ? [{ name: course.name, days: daysToExam(course.examAt) }]
-          : [],
-      )
-      .filter((item) => item.days >= 0)
-      .sort((a, b) => a.days - b.days)[0],
+const nextExam = computed(() =>
+  nearest.value?.examAt
+    ? {
+        name: nearest.value.name,
+        days: daysToExam(nearest.value.examAt, now.value),
+      }
+    : undefined,
 );
 const statusLabels: Record<Schema["TaskStatus"], string> = {
   not_started: "待开始",
@@ -148,6 +170,7 @@ const todayTasks = computed(() => {
           (task) => dayFormat.format(new Date(task.start)) === today.value,
         )
         .map((task) => ({
+          reading: undefined,
           key: task.key,
           courseId: task.courseId,
           title: task.title,
@@ -162,8 +185,14 @@ const todayTasks = computed(() => {
               ?.priority ?? 0,
           status: task.done ? ("completed" as const) : ("not_started" as const),
           canComplete: !previewDraft.value && !task.done,
+          canUndo: !previewDraft.value && task.done,
+          issue: "",
         }))
     : (overview.value?.todayTasks ?? []).map((task) => ({
+        reading:
+          task.status !== "completed" && overview.value?.currentPlan
+            ? taskReading(task, overview.value.currentPlan.id)
+            : undefined,
         key: task.taskKey,
         courseId: task.courseId,
         title: task.title,
@@ -173,6 +202,15 @@ const todayTasks = computed(() => {
         assessment: task.kind === "optional_diagnostic",
         priority: task.priority,
         status: task.status,
+        canUndo: task.status === "completed" && !!task.undoCompletion,
+        issue:
+          task.executionState === "valid"
+            ? ""
+            : (task.executionState === "needs_adjustment"
+                ? "需调整"
+                : "不可用") +
+              " · " +
+              formatTaskReasons(task.executionReasons),
         canComplete:
           task.executionState === "valid" && task.status !== "completed",
       }));
@@ -335,7 +373,9 @@ const pendingQuiz = computed(
   () => !mockEnabled && findDraft(selected.value?.id),
 );
 const nextTask = computed(() =>
-  todayTasks.value.find((t) => !t.assessment && t.canComplete),
+  todayTasks.value.find(
+    (t) => t.courseId === selected.value?.id && !t.assessment && t.canComplete,
+  ),
 );
 const taskLink = (key: string) => ({ path: "/plan", query: { task: key } });
 const assessmentLink = computed(() =>
@@ -347,9 +387,65 @@ const assessmentLink = computed(() =>
           assessment: pendingQuiz.value.assessment,
         },
       }
-    : "/assessment",
+    : { path: "/assessment", query: { course: selected.value?.id } },
 );
 
+const firstNote = ref<{ page: number; material: string }>();
+watch(
+  [reading, activeMode, courseMaterials],
+  async ([recent, mode, materials], _, onCleanup) => {
+    let live = true;
+    onCleanup(() => {
+      live = false;
+    });
+    firstNote.value = undefined;
+    if (!recent || mode !== "fragment" || pendingQuiz.value) return;
+    const candidates = [
+      recent,
+      ...materials.filter((m) => m.id !== recent.id && m.status === "ready"),
+    ];
+    for (const { id: material } of candidates) {
+      if (!live) return;
+      try {
+        let page: number | undefined;
+        if (mockEnabled) {
+          const keys: string[] = JSON.parse(
+            sessionStorage.getItem("ep-study-marks") ?? "[]",
+          );
+          const key = keys.find((k) => k.startsWith(material + ":"));
+          if (key) page = Number(key.split(":").at(-1));
+        } else
+          page = (await listMaterialNotes(material, undefined, 1)).items[0]
+            ?.page;
+        if (live && page) {
+          firstNote.value = { material, page };
+          return;
+        }
+      } catch {
+        return;
+      }
+    }
+  },
+  { immediate: true },
+);
+const cards = computed(() =>
+  coursePoints.value.filter((p) => p.included && p.description.trim()),
+);
+const fragment = computed(() =>
+  fragmentChoice(
+    !!pendingQuiz.value,
+    !!firstNote.value,
+    !!cards.value.length,
+    coursePoints.value.some((p) => p.included && p.eligibleForAssessment),
+  ),
+);
+const fragmentCopy = {
+  quiz: ["接着上次的测验", "继续测验"],
+  notes: ["快速回顾重点笔记", "查看重点笔记"],
+  cards: ["回顾知识卡片", "查看知识卡片"],
+  test: ["短时练习", "快速测验"],
+  prepare: ["准备复习内容", "查看课程资料"],
+};
 const modeCopy = computed(
   () =>
     ({
@@ -365,8 +461,8 @@ const modeCopy = computed(
       fragment: {
         icon: Lightning,
         label: "碎片学习 · 短时回顾",
-        title: "快速回顾重点笔记",
-        action: "查看重点笔记",
+        title: fragmentCopy[fragment.value][0],
+        action: fragmentCopy[fragment.value][1],
       },
       sprint: {
         icon: Timer,
@@ -381,7 +477,9 @@ const modeCopy = computed(
             ? "打开来源页"
             : "查看测评"
           : nextTask.value
-            ? "查看任务"
+            ? nextTask.value.reading
+              ? "开始复习"
+              : "查看任务"
             : "查看复习计划",
       },
     })[activeMode.value],
@@ -391,6 +489,7 @@ const reviewLink = (point: { source?: Schema["SourceRef"] }) =>
     ? {
         path: "/learning",
         query: {
+          course: selected.value?.id,
           material: point.source.materialId,
           page: point.source.page,
           mode: "sprint",
@@ -399,13 +498,15 @@ const reviewLink = (point: { source?: Schema["SourceRef"] }) =>
             : {}),
         },
       }
-    : "/assessment";
+    : assessmentLink.value;
 const modeLink = computed(() => {
   const course = selected.value;
   if (!mockEnabled && !user.value) return { label: "登录后开始", to: "/auth" };
   if (!course) return { label: "添加首门课程", to: "/courses?create=1" };
   const material = reading.value;
   const materialsPath = { path: "/materials", query: { course: course.id } };
+  if (activeMode.value === "fragment" && pendingQuiz.value)
+    return { label: "继续测验", to: assessmentLink.value };
   if (!material) {
     if (materialsLoading.value || materialsError.value)
       return { label: "查看课程资料", to: materialsPath };
@@ -430,13 +531,31 @@ const modeLink = computed(() => {
       label: "选择是否诊断",
       to: { path: "/assessment", query: { course: course.id } },
     };
+  if (activeMode.value === "fragment") {
+    const label = modeCopy.value.action;
+    if (fragment.value === "test") return { label, to: assessmentLink.value };
+    if (fragment.value === "prepare") return { label, to: materialsPath };
+    return {
+      label,
+      to: {
+        path: "/learning",
+        query: {
+          course: course.id,
+          material: firstNote.value?.material ?? material.id,
+          mode: "fragment",
+          view: fragment.value,
+          page: firstNote.value?.page,
+        },
+      },
+    };
+  }
   if (activeMode.value === "sprint") {
     return {
       label: modeCopy.value.action,
       to: activeReview.value[0]
         ? reviewLink(activeReview.value[0])
         : nextTask.value
-          ? taskLink(nextTask.value.key)
+          ? (nextTask.value.reading ?? taskLink(nextTask.value.key))
           : "/plan",
     };
   }
@@ -469,7 +588,7 @@ const steps = computed(() => [
     icon: Check,
     path: "/materials#knowledge-review",
     note: coursePoints.value.length
-      ? `已纳入 ${coursePoints.value.filter((point) => point.included).length} 项知识点`
+      ? `共 ${coursePoints.value.filter((point) => point.included).length} 项知识点`
       : "核对知识范围与来源",
   },
   {
@@ -511,31 +630,44 @@ async function loadOverview() {
     if (request === overviewRequest) overviewLoading.value = false;
   }
 }
-async function completeTask(key: string) {
-  if (savingTask.value) return;
+async function toggleTask(key: string) {
+  if (savingTask.value || overviewLoading.value) return;
   taskError.value = "";
   taskNotice.value = "";
   if (mockEnabled) {
     const task = currentTasks.value.find((item) => item.key === key);
-    if (task?.required) task.done = true;
+    if (task && !previewDraft.value) task.done = !task.done;
     return;
   }
   const task = overview.value?.todayTasks.find((item) => item.taskKey === key);
   const plan = overview.value?.currentPlan;
   if (!task || !plan) return;
+  const undo = task.status === "completed";
+  const target = undo ? task.undoCompletion?.status : "completed";
+  if (!target) return;
   savingTask.value = key;
   try {
     const result = await updateTaskProgress(
       plan.id,
       task,
-      "completed",
+      target,
       crypto.randomUUID(),
     );
-    taskNotice.value = result.planImpact.reviewSuggested
-      ? "已记录完成，计划可重新评估。"
-      : "已记录任务完成。";
+    if (overview.value?.currentPlan?.id !== plan.id) return;
+    overview.value.todayTasks = overview.value.todayTasks.map((row) =>
+      row.taskKey === key ? result.task : row,
+    );
+    taskNotice.value = undo
+      ? result.task.status === "in_progress"
+        ? "已撤销完成，恢复为进行中，剩余 " +
+          result.task.remainingMinutes +
+          " 分钟。"
+        : "已撤销完成，任务已恢复为待开始。"
+      : "已记录完成，再次点击勾选框可撤销。";
     await loadOverview();
   } catch (cause) {
+    if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT")
+      await loadOverview();
     taskError.value =
       cause instanceof Error ? cause.message : "无法更新任务进度。";
   } finally {
@@ -574,6 +706,13 @@ onMounted(reloadAll);
         <small v-if="mockEnabled">{{ today }} · 演示日期</small>
       </div>
       <div class="ep-actions">
+        <label v-if="selected" class="ep-course-select"
+          >当前课程<AppSelect
+            aria-label="当前课程"
+            :model-value="selected.id"
+            :options="courses.map((c) => ({ value: c.id, label: c.name }))"
+            @change="switchCourse(String($event))"
+        /></label>
         <RouterLink
           v-if="!selected"
           class="ep-button primary home-primary"
@@ -608,7 +747,7 @@ onMounted(reloadAll);
         ><component :is="modeCopy.icon" aria-hidden="true"
       /></span>
       <div>
-        <div class="eyebrow">{{ modeCopy.label }}</div>
+        <div class="eyebrow">{{ selected.name }} · {{ modeCopy.label }}</div>
         <h2>
           {{
             reading && modeLink.label !== "选择是否诊断"
@@ -616,8 +755,8 @@ onMounted(reloadAll);
               : selected.name
           }}
         </h2>
-        <p v-if="activeMode === 'sprint' && nextExam">
-          距{{ nextExam.name }}考试 {{ nextExam.days }} 天
+        <p v-if="activeMode === 'sprint' && countdown !== null">
+          {{ countdown === 0 ? "今天考试" : `距考试 ${countdown} 天` }}
         </p>
       </div>
       <div class="home-mode-links">
@@ -628,11 +767,15 @@ onMounted(reloadAll);
         >
         <RouterLink
           v-if="
-            pendingQuiz ||
-            (activeMode !== 'focus' &&
-              reading &&
-              modeLink.label !== '选择是否诊断' &&
-              modeLink.to !== '/assessment')
+            modeLink.to !== assessmentLink &&
+            (pendingQuiz ||
+              (activeMode !== 'focus' &&
+                reading &&
+                modeLink.label !== '选择是否诊断' &&
+                (mockEnabled ||
+                  coursePoints.some(
+                    (p) => p.included && p.eligibleForAssessment,
+                  ))))
           "
           class="ep-button"
           :to="assessmentLink"
@@ -688,22 +831,33 @@ onMounted(reloadAll);
             <RouterLink
               v-if="task.assessment"
               class="ep-button home-check"
-              to="/assessment"
+              :to="{ path: '/assessment', query: { course: task.courseId } }"
               aria-label="按需参加诊断"
-              @click="select(task.courseId)"
               ><Aim class="ep-icon" aria-hidden="true"
             /></RouterLink>
             <button
               v-else
               class="home-check"
               type="button"
-              :aria-label="
-                task.status === 'completed'
-                  ? '已完成 ' + task.title
-                  : '完成 ' + task.title
+              role="checkbox"
+              :aria-checked="task.status === 'completed'"
+              :aria-label="task.title"
+              :title="
+                task.issue ||
+                (task.canUndo
+                  ? '取消勾选，恢复之前的进度'
+                  : task.status === 'completed'
+                    ? '历史完成记录，只读'
+                    : previewDraft
+                      ? '草案待确认'
+                      : '标为已完成')
               "
-              :disabled="!task.canComplete || Boolean(savingTask)"
-              @click="completeTask(task.key)"
+              :disabled="
+                (!task.canComplete && !task.canUndo) ||
+                Boolean(savingTask) ||
+                overviewLoading
+              "
+              @click="toggleTask(task.key)"
             >
               <Check
                 v-if="task.status === 'completed'"
@@ -727,6 +881,7 @@ onMounted(reloadAll);
                 }}
                 · {{ task.minutes }} 分钟</small
               >
+              <small v-if="task.issue">{{ task.issue }}</small>
             </div>
             <time :datetime="task.start"
               ><Timer class="ep-icon" aria-hidden="true" />{{
@@ -735,11 +890,22 @@ onMounted(reloadAll);
             >
             <RouterLink
               class="ep-button ep-btn-sm"
-              :to="task.assessment ? '/assessment' : taskLink(task.key)"
+              :to="
+                task.assessment
+                  ? { path: '/assessment', query: { course: task.courseId } }
+                  : (task.reading ?? taskLink(task.key))
+              "
               :aria-label="'查看 ' + task.title"
-              @click="task.assessment && select(task.courseId)"
-              ><ArrowRight class="ep-icon" aria-hidden="true"
-            /></RouterLink>
+              >{{
+                task.assessment
+                  ? "按需测验"
+                  : task.reading
+                    ? task.status === "in_progress"
+                      ? "继续复习"
+                      : "开始复习"
+                    : "查看任务"
+              }}</RouterLink
+            >
           </li>
         </ul>
       </article>
@@ -776,8 +942,14 @@ onMounted(reloadAll);
     <div class="home-grid home-lower">
       <article class="ep-card home-panel">
         <header class="ep-card-head">
-          <h2>需要加强</h2>
-          <RouterLink class="ep-button ep-btn-sm tone-amber" to="/assessment"
+          <h2>
+            需要加强<span v-if="selected" class="ep-muted">
+              · {{ selected.name }}</span
+            >
+          </h2>
+          <RouterLink
+            class="ep-button ep-btn-sm tone-amber"
+            :to="assessmentLink"
             >查看测评 <ArrowRight class="ep-icon" aria-hidden="true"
           /></RouterLink>
         </header>
@@ -1071,6 +1243,11 @@ onMounted(reloadAll);
   color: #ffffff;
   border-color: transparent;
   opacity: 1;
+}
+.home-task[data-done="true"] .home-check:enabled:hover {
+  background: var(--surface);
+  color: var(--accent);
+  border-color: var(--accent);
 }
 .home-task[data-optional="true"] .home-check {
   background: var(--soft);

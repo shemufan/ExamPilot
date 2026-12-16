@@ -3,6 +3,8 @@ import { Aim, CircleCheck, DataAnalysis, Timer } from "@element-plus/icons-vue";
 import { computed, onMounted, ref } from "vue";
 import { apiClient, mockEnabled } from "../../api";
 import { demoAttempts } from "../assessment/demo";
+import { getCurrentPlan } from "../plan/api";
+import { taskReading } from "../../workspace/studyLinks";
 import { currentTasks, taskStats } from "../plan/demo";
 import { useCourses } from "../../workspace/courses";
 import type { components } from "../../types/api.generated";
@@ -10,6 +12,33 @@ import type { components } from "../../types/api.generated";
 type Schema = components["schemas"];
 const { courses, refresh } = useCourses();
 const items = ref<Schema["CourseProgress"][]>([]);
+const plan = ref<Schema["PlanVersion"] | null>(null);
+function nextTask(id: string) {
+  const tasks =
+    plan.value?.tasks
+      .filter(
+        (t) =>
+          t.courseId === id &&
+          t.kind !== "optional_diagnostic" &&
+          t.status !== "completed" &&
+          t.required,
+      )
+      .sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt)) ?? [];
+  const blocked = tasks.find((t) => t.executionState !== "valid");
+  const task = blocked ?? tasks[0];
+  if (!task) return;
+  return {
+    label: blocked
+      ? "查看计划变更"
+      : task.status === "in_progress"
+        ? "继续复习"
+        : "查看下一项",
+    to: taskReading(task, plan.value?.id) ?? {
+      path: "/plan",
+      query: { task: task.taskKey },
+    },
+  };
+}
 const loading = ref(false);
 const error = ref("");
 const ready = ref(mockEnabled);
@@ -90,6 +119,11 @@ async function load() {
       await apiClient.get<Schema["ProgressResponse"]>("/progress")
     ).items;
     ready.value = true;
+    void getCurrentPlan()
+      .then((res) => (plan.value = res.plan))
+      .catch(() => {
+        plan.value = null;
+      });
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "学习进度暂不可用。";
   } finally {
@@ -248,6 +282,49 @@ onMounted(() => {
             </dd>
           </template>
         </dl>
+        <div class="ep-actions">
+          <RouterLink
+            v-if="nextTask(item.courseId)"
+            class="ep-button ep-btn-sm tone-teal"
+            :to="nextTask(item.courseId)!.to"
+            >{{ nextTask(item.courseId)!.label }}</RouterLink
+          >
+          <RouterLink
+            v-if="
+              item.requiredTaskCount &&
+              item.requiredTaskCount === item.completedRequiredTaskCount
+            "
+            class="ep-button ep-btn-sm"
+            :to="{
+              path: '/learning',
+              query: { course: item.courseId, mode: 'fragment', view: 'notes' },
+            }"
+            >回顾笔记</RouterLink
+          >
+          <RouterLink
+            v-if="!mockEnabled && item.meanMeasuredScore !== null"
+            class="ep-button ep-btn-sm"
+            :to="{
+              path: '/assessment',
+              query: { course: item.courseId, filter: 'weak' },
+              hash: '#mastery',
+            }"
+            >查看薄弱项</RouterLink
+          >
+          <RouterLink
+            class="ep-button ep-btn-sm"
+            :to="{
+              path: '/assessment',
+              query: {
+                course: item.courseId,
+                kind: item.meanMeasuredScore === null ? undefined : 'retest',
+              },
+            }"
+            >{{
+              item.meanMeasuredScore === null ? "按需诊断" : "去复测"
+            }}</RouterLink
+          >
+        </div>
       </article>
     </div>
   </section>

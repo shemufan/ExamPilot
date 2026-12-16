@@ -978,6 +978,11 @@ class SearchHit(ApiResponse):
     source: SourceRef = Field(default=..., alias="source")
 
 
+class CompletionUndo(ApiResponse):
+    status: Literal["not_started", "in_progress"] = Field(default=..., alias="status")
+    remaining_minutes: Minutes = Field(default=..., alias="remainingMinutes")
+
+
 class StudyTask(ApiResponse):
     task_key: Identifier = Field(default=..., alias="taskKey")
     course_id: Identifier = Field(default=..., alias="courseId")
@@ -1008,6 +1013,7 @@ class StudyTask(ApiResponse):
     )
     progress_revision: Revision = Field(default=..., alias="progressRevision")
     overdue: bool = Field(default=..., alias="overdue")
+    undo_completion: CompletionUndo | MISSING = Field(default=MISSING, alias="undoCompletion")
     execution_state: ExecutionState = Field(default=..., alias="executionState")
     execution_reasons: Annotated[list[ReasonText], Field(min_length=0)] = Field(
         default=..., alias="executionReasons"

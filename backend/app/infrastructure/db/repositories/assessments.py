@@ -222,7 +222,16 @@ async def _valid_sources(
     return set(await database.scalars(select(published.c.id).where(published.c.id.in_(ids))))
 
 
+async def _live_points(database: AsyncSession, point_ids: list[str]) -> list[str]:
+    ids = await database.scalars(
+        select(KnowledgePointRow.id).where(KnowledgePointRow.id.in_(point_ids))
+    )
+    live = set(ids)
+    return [point_id for point_id in point_ids if point_id in live]
+
+
 async def _masteries(database: AsyncSession, point_ids: list[str]) -> list[Mastery]:
+    point_ids = await _live_points(database, point_ids)
     rows = await database.scalars(
         select(MasteryRow).where(MasteryRow.knowledge_point_id.in_(point_ids))
     )
@@ -232,6 +241,9 @@ async def _masteries(database: AsyncSession, point_ids: list[str]) -> list[Maste
 
 async def _recompute_mastery(database: AsyncSession, point_ids: list[str]) -> bool:
     await database.flush()
+    point_ids = await _live_points(database, point_ids)
+    if not point_ids:
+        return False
     point = AssessmentQuestionRow.knowledge_point_id
     option = SubmissionRow.answers.op("->>", return_type=String())(
         cast(AssessmentQuestionRow.id, String)

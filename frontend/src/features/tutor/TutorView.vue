@@ -16,9 +16,12 @@ import type { components } from "../../types/api.generated";
 import { useCourses } from "../../workspace/courses";
 import { formatUserError } from "../../workspace/jobPresentation";
 import { findActiveConsent } from "../consents/data";
+import { useRouter } from "vue-router";
+import { useDraftGuard } from "../../workspace/useDraftGuard";
 import ConsentAction from "../consents/ConsentAction.vue";
 import {
   cancelJob,
+  notifyJobSubmitted,
   getJob,
   listMaterials,
   listPages,
@@ -26,45 +29,32 @@ import {
   searchCourseSources,
 } from "../materials/data";
 import { createCourseQuestion, getCourseQuestion } from "./api";
+import { useSession } from "../../workspace/session";
+import {
+  useSavedTurns,
+  type AnswerSection,
+  type HistoryTurn,
+  type Evidence,
+} from "./savedTurns";
 import { findEvidenceMatch } from "./search";
 
 type Schema = components["schemas"];
 
-type Evidence = {
-  score?: number;
-  key: string;
-  text: string;
-  materialId: string;
-  fileName: string;
-  page: number;
-  valid: boolean;
-};
-
-type AnswerSection = {
-  type: Schema["AnswerPart"]["type"];
-  text: string;
-  highlights: string[];
-  sources: Evidence[];
-};
-
-type HistoryTurn = {
-  mode: "search" | "qa";
-  question: string;
-  evidence: Evidence[];
-  answerParts: AnswerSection[];
-  limitations: string[];
-};
-
 const {
   courses,
   selected,
-  select,
   refresh,
   error: courseError,
   loading,
 } = useCourses();
 const tutorMode = ref<"search" | "qa">("search");
 const query = ref("");
+const tutorRouter = useRouter();
+const qaConsent = ref<InstanceType<typeof ConsentAction>>();
+useDraftGuard(
+  () => !!query.value.trim(),
+  "当前问题还未发送，确定放弃并离开吗？",
+);
 const promptExample = computed(() => {
   const course = selected.value?.name ?? "";
   const ask = tutorMode.value === "qa";
@@ -94,6 +84,77 @@ const evidence = ref<Evidence[]>([]);
 const answerParts = ref<AnswerSection[]>([]);
 const limitations = ref<string[]>([]);
 const total = ref(0);
+const turnId = ref(crypto.randomUUID() as string);
+const currentTurn = computed<HistoryTurn>(() => ({
+  id: turnId.value,
+  mode: submittedMode.value,
+  question: submitted.value,
+  evidence: evidence.value,
+  answerParts: answerParts.value,
+  limitations: limitations.value,
+}));
+const { user } = useSession();
+const {
+  saved,
+  warning,
+  refresh: refreshSaved,
+  change,
+  savedLabel,
+  autoSave,
+  toggleAutoSave,
+  saveResult,
+} = useSavedTurns(
+  () => (mockEnabled ? "demo" : user.value?.id),
+  () => selected.value?.id,
+);
+const library = ref<HTMLDialogElement>();
+const libraryMode = ref<"search" | "qa">("search");
+const stored = computed(() =>
+  saved.value.filter((t) => t.mode === libraryMode.value),
+);
+function showLibrary() {
+  refreshSaved();
+  libraryMode.value = tutorMode.value;
+  library.value?.showModal();
+}
+function viewTurn(turn: HistoryTurn) {
+  if (busy.value) return;
+  if (turn.id !== turnId.value) {
+    archiveCurrentTurn(turn.question, turn.mode);
+    history.value = history.value.filter((t) => t.id !== turn.id);
+    clearPollTimer();
+    generation++;
+    activeJob.value = null;
+    activeQuestionId.value = "";
+    pendingQuestionKey = null;
+    error.value = "";
+    consentHint.value = false;
+    turnId.value = turn.id;
+    submitted.value = turn.question;
+    tutorMode.value = submittedMode.value = turn.mode;
+    evidence.value = turn.evidence;
+    total.value = turn.evidence.length;
+    answerParts.value = turn.answerParts;
+    limitations.value = turn.limitations;
+  }
+  library.value?.close();
+  void nextTick(() =>
+    messages.value
+      ?.querySelector<HTMLElement>(".current-question")
+      ?.scrollIntoView({ block: "nearest" }),
+  );
+}
+function removeTurn(id: string) {
+  if (saved.value.some((t) => t.id === id)) {
+    if (!window.confirm("同时删除本机保存的这条记录？") || !change(id)) return;
+  }
+  history.value = history.value.filter((t) => t.id !== id);
+  if (turnId.value === id) {
+    const previous = history.value;
+    clearConversation();
+    history.value = previous;
+  }
+}
 const busy = ref(false);
 const starting = computed(
   () =>
@@ -197,6 +258,7 @@ watch(
 );
 
 function clearConversation() {
+  turnId.value = crypto.randomUUID();
   generation++;
   clearPollTimer();
   pendingQuestionKey = null;
@@ -255,6 +317,7 @@ async function pollCourseQuestionJob(
       evidence.value = collectSourcesFromAnswer(mappedParts);
       pendingQuestionKey = null;
       activeJob.value = null;
+      saveResult(currentTurn.value);
       busy.value = false;
       void keepLatestVisible();
       return;
@@ -298,10 +361,15 @@ watch(
   { immediate: true, flush: "post" },
 );
 
+function sendGranted() {
+  qaConsentReady.value = true;
+  consentHint.value = false;
+  void ask();
+}
 function consentGranted() {
   qaConsentReady.value = true;
   consentHint.value = false;
-  if (submittedMode.value === "qa" && error.value) {
+  if (!query.value && submittedMode.value === "qa" && error.value) {
     query.value = submitted.value;
     error.value = "";
   }
@@ -334,6 +402,7 @@ async function handleRetryQaJob() {
   try {
     const receipt = await retryJob(job.jobId, crypto.randomUUID());
     if (token !== generation) return;
+    notifyJobSubmitted();
     activeQuestionId.value = receipt.resourceId ?? activeQuestionId.value;
     void pollCourseQuestionJob(
       receipt.jobId,
@@ -354,16 +423,7 @@ function archiveCurrentTurn(nextText: string, nextMode: "search" | "qa") {
     !error.value &&
     (submitted.value !== nextText || submittedMode.value !== nextMode)
   ) {
-    history.value = [
-      ...history.value,
-      {
-        mode: submittedMode.value,
-        question: submitted.value,
-        evidence: evidence.value,
-        answerParts: answerParts.value,
-        limitations: limitations.value,
-      },
-    ].slice(-12);
+    history.value = [...history.value, currentTurn.value].slice(-12);
   }
 }
 
@@ -372,12 +432,17 @@ async function ask(append = false) {
   const text = append ? submitted.value : query.value.trim();
   const mode = mockEnabled ? "search" : tutorMode.value;
   if (!courseId || !text || busy.value) return;
+  if (mode === "qa" && qaConsentReady.value === false && qaConsent.value) {
+    qaConsent.value.open();
+    return;
+  }
   const token = ++generation;
   clearPollTimer();
   busy.value = true;
   consentHint.value = false;
   if (!append) {
     archiveCurrentTurn(text, mode);
+    turnId.value = crypto.randomUUID();
     query.value = "";
     evidence.value = [];
     answerParts.value = [];
@@ -442,6 +507,7 @@ async function ask(append = false) {
           })),
       ];
       total.value = response.total;
+      saveResult(currentTurn.value);
       busy.value = false;
       void keepLatestVisible();
       return;
@@ -471,6 +537,7 @@ async function ask(append = false) {
       ];
       total.value = 1;
     }
+    saveResult(currentTurn.value);
     busy.value = false;
     void keepLatestVisible();
   } catch (cause) {
@@ -509,7 +576,12 @@ function switchToSourceSearch() {
           :model-value="selected?.id ?? ''"
           :options="courseOptions"
           aria-label="当前资料库"
-          @change="select(String($event))"
+          @change="
+            tutorRouter.replace({
+              path: '/tutor',
+              query: { course: String($event) },
+            })
+          "
         />
       </label>
     </header>
@@ -540,13 +612,32 @@ function switchToSourceSearch() {
           </div>
           <div class="ep-actions">
             <button
+              type="button"
+              class="ep-btn-sm auto-history"
+              role="switch"
+              :aria-checked="autoSave"
+              :disabled="!selected"
+              @click="toggleAutoSave"
+              title="开启后自动保存后续的检索结果和问答"
+            >
+              自动保存记录<span aria-hidden="true"></span>
+            </button>
+            <button
+              type="button"
+              class="ep-btn-sm"
+              :disabled="busy || !selected"
+              @click="showLibrary"
+            >
+              已保存 · {{ saved.length }}
+            </button>
+            <button
               v-if="history.length || submitted"
               type="button"
               class="ep-btn-sm tone-danger"
               :disabled="busy"
               @click="clearConversation"
             >
-              清空记录
+              清空会话
             </button>
             <div
               v-if="!mockEnabled"
@@ -572,6 +663,60 @@ function switchToSourceSearch() {
             <span v-else class="ep-badge">来源可查</span>
           </div>
         </header>
+        <p v-if="warning" role="alert" class="ep-error">{{ warning }}</p>
+        <dialog
+          ref="library"
+          class="ep-dialog turn-library"
+          aria-label="本机已保存记录"
+        >
+          <header class="ep-card-head">
+            <h3>{{ selected?.name }} · 本机已保存</h3>
+            <button type="button" class="ep-btn-sm" @click="library?.close()">
+              关闭
+            </button>
+          </header>
+          <div class="ep-tabs">
+            <button
+              type="button"
+              :aria-pressed="libraryMode === 'search'"
+              @click="libraryMode = 'search'"
+            >
+              原文检索
+            </button>
+            <button
+              v-if="!mockEnabled"
+              type="button"
+              :aria-pressed="libraryMode === 'qa'"
+              @click="libraryMode = 'qa'"
+            >
+              课程问答
+            </button>
+          </div>
+          <p class="ep-muted">
+            只在此浏览器保存当前结果。清空会话会保留已保存的记录。
+          </p>
+          <p v-if="warning" role="alert" class="ep-error">{{ warning }}</p>
+          <p v-else-if="!stored.length" class="ep-empty">
+            暂无已保存的{{ libraryMode === "qa" ? "问答" : "检索" }}记录。
+          </p>
+          <ul class="ep-list">
+            <li v-for="item in stored" :key="item.id" class="turn-item">
+              <button type="button" class="turn-link" @click="viewTurn(item)">
+                {{ item.question
+                }}<small>{{
+                  new Date(item.savedAt).toLocaleString("zh-CN")
+                }}</small>
+              </button>
+              <button
+                type="button"
+                class="ep-btn-sm tone-danger"
+                @click="removeTurn(item.id)"
+              >
+                删除
+              </button>
+            </li>
+          </ul>
+        </dialog>
         <div
           ref="messages"
           class="tutor-messages"
@@ -602,7 +747,7 @@ function switchToSourceSearch() {
               >
             </p>
           </div>
-          <template v-for="(turn, index) in history" :key="index">
+          <template v-for="turn in history" :key="turn.id">
             <div class="tutor-user">
               <p>{{ turn.question }}</p>
               <span class="ep-metric-icon"><User aria-hidden="true" /></span>
@@ -651,6 +796,7 @@ function switchToSourceSearch() {
                           :to="{
                             path: '/learning',
                             query: {
+                              course: selected?.id,
                               material: src.materialId,
                               page: src.page,
                               chunk: src.key,
@@ -691,6 +837,7 @@ function switchToSourceSearch() {
                       :to="{
                         path: '/learning',
                         query: {
+                          course: selected?.id,
                           material: item.materialId,
                           page: item.page,
                           ...(mockEnabled ? {} : { chunk: item.key }),
@@ -703,11 +850,29 @@ function switchToSourceSearch() {
                     ><span v-else class="ep-badge">来源已失效</span>
                   </div>
                 </template>
+                <div class="turn-tools">
+                  <button
+                    type="button"
+                    class="ep-btn-sm"
+                    :disabled="savedLabel(turn) === '已保存'"
+                    title="保存到当前浏览器"
+                    @click="change(turn.id, turn)"
+                  >
+                    {{ savedLabel(turn) }}
+                  </button>
+                  <button
+                    type="button"
+                    class="ep-btn-sm tone-danger"
+                    @click="removeTurn(turn.id)"
+                  >
+                    删除
+                  </button>
+                </div>
               </div>
             </div>
           </template>
           <template v-if="submitted">
-            <div class="tutor-user">
+            <div class="tutor-user current-question">
               <p>{{ submitted }}</p>
               <span class="ep-metric-icon"><User aria-hidden="true" /></span>
             </div>
@@ -743,6 +908,12 @@ function switchToSourceSearch() {
                   <div class="ep-actions">
                     <ConsentAction
                       v-if="consentHint"
+                      :action="!query.trim() ? '发送问题' : undefined"
+                      :request-key="submitted"
+                      @proceed="
+                        query = submitted;
+                        sendGranted();
+                      "
                       class="primary"
                       purpose="course_question"
                       :courses="selected ? [selected] : []"
@@ -814,6 +985,7 @@ function switchToSourceSearch() {
                           :to="{
                             path: '/learning',
                             query: {
+                              course: selected?.id,
                               material: src.materialId,
                               page: src.page,
                               chunk: src.key,
@@ -854,6 +1026,7 @@ function switchToSourceSearch() {
                       :to="{
                         path: '/learning',
                         query: {
+                          course: selected?.id,
                           material: item.materialId,
                           page: item.page,
                           ...(mockEnabled ? {} : { chunk: item.key }),
@@ -874,6 +1047,25 @@ function switchToSourceSearch() {
                     查看更多结果
                   </button>
                 </template>
+                <div class="turn-tools" v-if="!busy">
+                  <button
+                    type="button"
+                    class="ep-btn-sm"
+                    v-if="!error"
+                    :disabled="savedLabel(currentTurn) === '已保存'"
+                    title="保存到当前浏览器"
+                    @click="change(currentTurn.id, currentTurn)"
+                  >
+                    {{ savedLabel(currentTurn) }}
+                  </button>
+                  <button
+                    type="button"
+                    class="ep-btn-sm tone-danger"
+                    @click="removeTurn(currentTurn.id)"
+                  >
+                    删除
+                  </button>
+                </div>
               </div>
             </div>
           </template>
@@ -888,6 +1080,10 @@ function switchToSourceSearch() {
           >
             <span>当前课程尚未开通「课程资料问答」授权</span>
             <ConsentAction
+              ref="qaConsent"
+              :action="query.trim() ? '发送问题' : undefined"
+              :request-key="query"
+              @proceed="sendGranted"
               class="primary"
               purpose="course_question"
               :courses="selected ? [selected] : []"
@@ -947,6 +1143,7 @@ function switchToSourceSearch() {
                 :to="{
                   path: '/learning',
                   query: {
+                    course: selected?.id,
                     material: item.materialId,
                     page: item.page,
                     ...(mockEnabled ? {} : { chunk: item.key }),
@@ -983,6 +1180,80 @@ function switchToSourceSearch() {
 </template>
 
 <style scoped>
+.auto-history {
+  gap: 8px;
+}
+.auto-history span {
+  background: var(--input-line);
+  width: 27px;
+  height: 16px;
+  border-radius: 9px;
+  padding: 3px;
+  box-sizing: border-box;
+}
+.auto-history span::before {
+  content: "";
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: white;
+  transition: transform 140ms ease;
+}
+.auto-history[aria-checked="true"] span {
+  background: var(--accent-fill);
+}
+.auto-history[aria-checked="true"] span::before {
+  transform: translateX(11px);
+}
+.tutor-header {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.turn-tools {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+.turn-library {
+  width: min(560px, 90vw);
+  max-height: 75vh;
+  padding: 22px;
+  overflow: auto;
+}
+.turn-library .ep-tabs {
+  margin-top: 14px;
+}
+.turn-library p {
+  font-size: var(--text-ui);
+}
+.turn-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--line-soft);
+  padding: 8px 0;
+}
+.turn-link {
+  flex: 1;
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  justify-content: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  height: auto;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.turn-link small {
+  color: var(--muted);
+  font-weight: 400;
+}
+
 .tutor-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;

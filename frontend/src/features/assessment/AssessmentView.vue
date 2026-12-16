@@ -6,7 +6,7 @@ import {
   Lock,
   Timer,
 } from "@element-plus/icons-vue";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import {
   onBeforeRouteLeave,
   onBeforeRouteUpdate,
@@ -29,7 +29,7 @@ import ConsentAction from "../consents/ConsentAction.vue";
 import { activeMode } from "../../workspace/preferences";
 import { browserState } from "../../workspace/storage";
 import type { components } from "../../types/api.generated";
-import { getJob, listKnowledge } from "../materials/data";
+import { notifyJobSubmitted, getJob, listKnowledge } from "../materials/data";
 import {
   confirmDeleteSubmission,
   generateAssessment,
@@ -70,10 +70,12 @@ const selfScores = ref<Record<string, string>>({});
 const feedbackReasons = ref<Record<string, string>>({});
 const generateKind = ref<Schema["AssessmentKind"]>("diagnostic");
 const generateCount = ref(5);
+const customCount = ref(false);
+const assessmentConsent = ref<InstanceType<typeof ConsentAction>>();
 watch(
   activeMode,
   (mode) => {
-    generateCount.value = mode === "fragment" ? 2 : 5;
+    if (!customCount.value) generateCount.value = mode === "fragment" ? 2 : 5;
   },
   { immediate: true },
 );
@@ -219,7 +221,6 @@ watch(
       conflicts.value = {};
       knowledgeTitles.value = {};
       masteryError.value = "";
-      masterySearch.value = "";
       knowledgeError.value = "";
       eligiblePointCount.value = null;
     }
@@ -340,8 +341,14 @@ async function saveRemoteDecision(
     );
     await refresh();
     remoteNotice.value = `已保存诊断选择：${decisionLabels[res.diagnosticDecision]}（不阻断学习或计划生成）。`;
-    if (decision === "deferred" || decision === "skipped") {
-      void router.push("/learning");
+    if (
+      selected.value?.id === res.courseId &&
+      (decision === "deferred" || decision === "skipped")
+    ) {
+      void router.push({
+        path: "/learning",
+        query: { course: selected.value?.id },
+      });
     }
   } catch (cause) {
     remoteError.value = formatError(cause, "保存诊断选择失败。");
@@ -373,6 +380,7 @@ async function handleGenerateAssessment() {
       crypto.randomUUID(),
     );
     if (courseId !== selected.value?.id) return;
+    notifyJobSubmitted();
     pendingJobId.value = receipt.jobId;
     remoteNotice.value = "已提交出题任务，正在后台生成…";
   } catch (cause) {
@@ -381,6 +389,10 @@ async function handleGenerateAssessment() {
     assessmentConsentRecovery.value =
       (cause instanceof ApiError && /CONSENT/.test(cause.code)) ||
       remoteError.value.includes("授权");
+    if (assessmentConsentRecovery.value) {
+      remoteError.value = "";
+      void nextTick(() => assessmentConsent.value?.open());
+    }
   } finally {
     remoteBusy.value = false;
   }
@@ -642,43 +654,31 @@ const selfAssessmentPresets = [
 ] as const;
 
 const masteryFilter = ref<"all" | "unrated" | "weak">("all");
-const masterySearch = ref("");
-const unratedMasteryCount = computed(
-  () =>
-    remoteMastery.value.filter((item) => item.selfAssessment === null).length,
+watch(
+  () => route.query.filter,
+  (filter) => {
+    masteryFilter.value = filter === "weak" ? "weak" : "all";
+  },
+  { immediate: true },
 );
-const weakMasteryCount = computed(
-  () =>
-    remoteMastery.value.filter((item) => {
-      const score = item.measuredScore ?? item.selfAssessment;
-      return score !== null && score < weakThreshold;
-    }).length,
+watch(
+  () => route.query.kind,
+  (kind) => {
+    generateKind.value = kind === "retest" ? "retest" : "diagnostic";
+  },
+  { immediate: true },
 );
-const filteredMastery = computed(() => {
-  const term = masterySearch.value.trim().toLowerCase();
-  return remoteMastery.value.filter((item) => {
+const filteredMastery = computed(() =>
+  remoteMastery.value.filter((item) => {
     if (conflicts.value[item.knowledgePointId]) return true;
-    if (masteryFilter.value === "unrated" && item.selfAssessment !== null)
-      return false;
+    if (masteryFilter.value === "unrated") return item.selfAssessment === null;
     if (masteryFilter.value === "weak") {
       const score = item.measuredScore ?? item.selfAssessment;
-      if (score === null || score >= weakThreshold) return false;
+      return score !== null && score < weakThreshold;
     }
-    if (!term) return true;
-    const label = (
-      knowledgeTitles.value[item.knowledgePointId] ?? item.knowledgePointId
-    ).toLowerCase();
-    return label.includes(term);
-  });
-});
-
-function discardMasteryChanges() {
-  for (const item of remoteMastery.value) {
-    selfScores.value[item.knowledgePointId] = String(item.selfAssessment ?? "");
-    delete conflicts.value[item.knowledgePointId];
-  }
-  remoteError.value = "";
-}
+    return true;
+  }),
+);
 
 const unansweredRemoteCount = computed(() => {
   if (!remoteAssessment.value) return 0;
@@ -698,6 +698,15 @@ function isSelfDirty(item: Schema["Mastery"]) {
 
 function pickSelfPreset(pointId: string, score: number) {
   selfScores.value[pointId] = String(score);
+}
+
+function numericSelfScore(pointId: string, fallback: number | null) {
+  const raw = selfScores.value[pointId]?.trim();
+  if (raw !== undefined && raw !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) return Math.min(100, Math.max(0, parsed));
+  }
+  return fallback ?? 0;
 }
 
 const assessmentKinds: Record<Schema["AssessmentKind"], string> = {
@@ -729,7 +738,11 @@ function decide(decision: "deferred" | "skipped" | "participating") {
   if (!selected.value || !mockEnabled) return;
   chooseDemo(selected.value.id, decision);
   if (decision === "participating") status.value = "answering";
-  else void router.push("/learning");
+  else
+    void router.push({
+      path: "/learning",
+      query: { course: selected.value?.id },
+    });
 }
 function submit() {
   if (
@@ -836,6 +849,7 @@ const assessmentKindOptions = [
             <label class="quiz-count"
               >题量<input
                 v-model.number="generateCount"
+                @input="customCount = true"
                 :disabled="remoteBusy || !!pendingJobId"
                 type="number"
                 min="1"
@@ -864,6 +878,22 @@ const assessmentKindOptions = [
               }}
             </button>
             <ConsentAction
+              ref="assessmentConsent"
+              :action="
+                !pendingJobId &&
+                !remoteBusy &&
+                !knowledgeError &&
+                eligiblePointCount &&
+                Number.isInteger(generateCount) &&
+                generateCount >= 1 &&
+                generateCount <= 20
+                  ? '生成 ' + generateCount + ' 道题'
+                  : undefined
+              "
+              :request-key="
+                JSON.stringify([generateKind, generateCount, selected.revision])
+              "
+              @proceed="handleGenerateAssessment"
               purpose="assessment_generation"
               :courses="[selected]"
               @granted="assessmentConsentGranted"
@@ -874,20 +904,28 @@ const assessmentKindOptions = [
             >
           </form>
           <div class="ep-actions decision-options">
-            <button
-              type="button"
-              :disabled="remoteBusy"
-              @click="saveRemoteDecision('deferred')"
+            <RouterLink
+              v-if="selected.diagnosticDecision !== 'undecided'"
+              class="ep-button"
+              :to="{ path: '/learning', query: { course: selected.id } }"
+              >继续复习</RouterLink
             >
-              先阅读资料（暂缓）
-            </button>
-            <button
-              type="button"
-              :disabled="remoteBusy"
-              @click="saveRemoteDecision('skipped')"
+            <template v-if="selected.diagnosticDecision === 'undecided'">
+              <button
+                type="button"
+                :disabled="remoteBusy"
+                @click="saveRemoteDecision('deferred')"
+              >
+                先阅读，稍后决定
+              </button>
+              <button
+                type="button"
+                :disabled="remoteBusy"
+                @click="saveRemoteDecision('skipped')"
+              >
+                跳过本次诊断
+              </button></template
             >
-              暂不参加（跳过）
-            </button>
             <button
               v-if="
                 ['deferred', 'skipped'].includes(selected.diagnosticDecision)
@@ -900,7 +938,7 @@ const assessmentKindOptions = [
             </button>
           </div>
           <p v-if="assessmentConsentRecovery" class="ep-hint" role="status">
-            请先授权当前课程，再重新生成测评。
+            当前课程需要出题授权，可在授权窗口直接生成测评。
           </p>
           <p v-if="knowledgeError" class="ep-error" role="alert">
             {{ knowledgeError }}
@@ -1011,7 +1049,9 @@ const assessmentKindOptions = [
               {{ remoteResult.validQuestionCount }} 道有效题答对
             </p>
             <div class="ep-actions">
-              <RouterLink class="ep-button primary" to="/learning"
+              <RouterLink
+                class="ep-button primary"
+                :to="{ path: '/learning', query: { course: selected?.id } }"
                 >开始复习</RouterLink
               >
               <button
@@ -1024,12 +1064,12 @@ const assessmentKindOptions = [
               </button>
             </div>
           </article>
-          <article class="ep-card result-mastery-card">
+          <article class="ep-card">
             <h2>知识点测量结果</h2>
             <p v-if="!remoteResult.masteryUpdates.length" class="ep-empty">
               本次未产生新的知识点测量记录。
             </p>
-            <ul v-else class="ep-list result-mastery-list">
+            <ul v-else class="ep-list">
               <li
                 v-for="item in remoteResult.masteryUpdates"
                 :key="item.knowledgePointId"
@@ -1122,6 +1162,7 @@ const assessmentKindOptions = [
                   :to="{
                     path: '/learning',
                     query: {
+                      course: selected?.id,
                       material: source.materialId,
                       page: source.page,
                       chunk: source.chunkId,
@@ -1162,27 +1203,23 @@ const assessmentKindOptions = [
           >
         </div>
       </article>
-      <div v-if="selected && !remoteAssessment" class="assessment-lower">
-        <article class="ep-card assessment-history-card">
-          <header class="ep-card-head">
-            <div class="ep-row">
-              <h2>测评历史</h2>
-              <span v-if="remoteList.length" class="ep-badge">
-                {{ remoteList.length }} 条
-              </span>
-            </div>
-          </header>
+      <div
+        v-if="selected && !remoteAssessment"
+        class="ep-grid assessment-history"
+      >
+        <article class="ep-card">
+          <h2>测评历史</h2>
           <p
             v-if="!remoteList.length && !remoteError && !loading"
             class="ep-empty"
           >
             暂无测评记录。
           </p>
-          <ul v-else class="ep-list history-grid">
+          <ul v-else class="ep-list">
             <li
               v-for="item in remoteList"
               :key="item.id"
-              class="ep-row-card ep-card-head history-item"
+              class="ep-row-card ep-card-head"
             >
               <div class="ep-row">
                 <strong>{{ assessmentKinds[item.kind] ?? item.kind }}</strong>
@@ -1202,7 +1239,7 @@ const assessmentKindOptions = [
               <button
                 v-if="item.status === 'ready'"
                 type="button"
-                class="ep-btn-sm tone-indigo"
+                class="tone-indigo"
                 @click="openAssessment(item.id)"
               >
                 {{ findDraft(selected.id, item.id) ? "继续作答" : "开始作答" }}
@@ -1210,7 +1247,7 @@ const assessmentKindOptions = [
               <button
                 v-if="item.status === 'submitted'"
                 type="button"
-                class="ep-btn-sm tone-indigo"
+                class="tone-indigo"
                 @click="openResult(item.id)"
               >
                 查看结果
@@ -1219,32 +1256,34 @@ const assessmentKindOptions = [
           </ul>
         </article>
 
-        <article class="ep-card assessment-mastery-card">
-          <div class="mastery-section-head">
-            <div class="mastery-title-group">
-              <div class="ep-row">
-                <h2>知识点掌握与自评</h2>
-                <span
-                  v-if="dirtyMastery.length"
-                  class="ep-badge"
-                  data-state="pending"
-                  role="status"
-                  >有 {{ dirtyMastery.length }} 项未保存修改</span
-                >
-              </div>
-              <p v-if="remoteMastery.length" class="ep-muted mastery-save-hint">
-                点选档位或微调 0–100 分可连续编辑，统一点击“保存全部”生效。
-              </p>
+        <article class="ep-card">
+          <div id="mastery" class="ep-card-head mastery-section-head">
+            <div class="ep-row">
+              <h2>知识点掌握与自评</h2>
+              <span
+                v-if="dirtyMastery.length"
+                class="ep-badge"
+                data-state="pending"
+                role="status"
+                >有 {{ dirtyMastery.length }} 项未保存修改</span
+              >
             </div>
-            <div v-if="remoteMastery.length" class="mastery-head-actions">
-              <input
-                v-model="masterySearch"
-                type="search"
-                class="ep-control mastery-search"
-                aria-label="筛选知识点"
-                placeholder="筛选知识点…"
-              />
+            <div class="mastery-head-actions">
+              <button
+                v-if="remoteMastery.length"
+                type="button"
+                class="primary"
+                :disabled="!canSaveMastery"
+                @click="handleSaveAllSelfAssessments"
+              >
+                {{
+                  remoteBusy && remoteNotice.startsWith("正在逐项保存")
+                    ? "正在保存…"
+                    : `保存全部${dirtyMastery.length ? `（${dirtyMastery.length}）` : ""}`
+                }}
+              </button>
               <div
+                v-if="remoteMastery.length"
                 class="ep-tabs mastery-filter-tabs"
                 role="group"
                 aria-label="筛选掌握记录"
@@ -1261,30 +1300,21 @@ const assessmentKindOptions = [
                   :aria-pressed="masteryFilter === 'unrated'"
                   @click="masteryFilter = 'unrated'"
                 >
-                  未自评 {{ unratedMasteryCount }}
+                  未自评
                 </button>
                 <button
                   type="button"
                   :aria-pressed="masteryFilter === 'weak'"
                   @click="masteryFilter = 'weak'"
                 >
-                  薄弱项 {{ weakMasteryCount }}
+                  薄弱项
                 </button>
               </div>
-              <button
-                type="button"
-                class="primary"
-                :disabled="!canSaveMastery"
-                @click="handleSaveAllSelfAssessments"
-              >
-                {{
-                  remoteBusy && remoteNotice.startsWith("正在逐项保存")
-                    ? "正在保存…"
-                    : `保存全部${dirtyMastery.length ? `（${dirtyMastery.length}）` : ""}`
-                }}
-              </button>
             </div>
           </div>
+          <p v-if="remoteMastery.length" class="ep-muted mastery-save-hint">
+            自评分可连续调整；清空也会作为一项修改，统一点击“保存全部”后生效。
+          </p>
           <p v-if="masteryError" class="ep-error" role="alert">
             {{ masteryError }}
             <button type="button" @click="reload++">重试读取</button>
@@ -1308,37 +1338,44 @@ const assessmentKindOptions = [
               class="ep-row-card mastery-card"
               :data-dirty="isSelfDirty(item)"
             >
-              <div class="mastery-card-head">
-                <div class="mastery-card-title-wrap">
-                  <strong class="mastery-card-title">{{
+              <div class="ep-card-head">
+                <div class="ep-row">
+                  <strong>{{
                     knowledgeTitles[item.knowledgePointId] ??
                     "知识点 " + item.knowledgePointId
                   }}</strong>
                   <span
                     v-if="isSelfDirty(item)"
-                    class="mastery-dirty-dot"
-                    title="尚未保存"
+                    class="ep-badge"
+                    data-state="pending"
                     >未保存</span
                   >
                 </div>
-                <div class="mastery-meta">
+                <div class="mastery-badges">
                   <span
-                    class="mastery-measured"
-                    :data-measured="item.measuredScore !== null"
+                    class="ep-badge"
+                    :data-state="
+                      item.measuredScore !== null ? 'ready' : undefined
+                    "
                     >测验
                     {{
                       item.measuredScore === null
-                        ? "未测"
+                        ? "未测量"
                         : item.measuredScore + " 分"
                     }}</span
                   >
-                  <span class="mastery-basis"
-                    >·
+                  <span class="ep-badge"
+                    >自评
                     {{
-                      planningBasisLabels[item.planningBasis] ??
-                      item.planningBasis
+                      item.selfAssessment === null
+                        ? "未自评"
+                        : item.selfAssessment + " 分"
                     }}</span
                   >
+                  <span class="ep-badge">{{
+                    planningBasisLabels[item.planningBasis] ??
+                    item.planningBasis
+                  }}</span>
                 </div>
               </div>
               <div
@@ -1360,85 +1397,70 @@ const assessmentKindOptions = [
                   采用已存分数
                 </button>
               </div>
-              <div class="mastery-control-bar">
-                <div class="mastery-presets" role="group" aria-label="快捷自评">
-                  <button
-                    v-for="preset in selfAssessmentPresets"
-                    :key="preset.score"
-                    type="button"
-                    class="mastery-preset-btn"
-                    :aria-pressed="
-                      selfScores[item.knowledgePointId]?.trim() ===
-                      String(preset.score)
-                    "
-                    :disabled="remoteBusy"
-                    @click="pickSelfPreset(item.knowledgePointId, preset.score)"
-                  >
-                    {{ preset.label }} {{ preset.score }}
-                  </button>
-                </div>
-                <div class="mastery-input-group">
-                  <input
-                    :value="selfScores[item.knowledgePointId]"
-                    :disabled="remoteBusy"
-                    @input="
-                      selfScores[item.knowledgePointId] = (
-                        $event.target as HTMLInputElement
-                      ).value
-                    "
-                    type="number"
-                    min="0"
-                    max="100"
-                    class="ep-control mastery-num"
-                    aria-label="自评分数"
-                    placeholder="0-100"
-                  />
-                  <button
-                    v-if="selfScores[item.knowledgePointId]?.trim()"
-                    type="button"
-                    class="mastery-clear-btn"
-                    :disabled="remoteBusy"
-                    @click="selfScores[item.knowledgePointId] = ''"
-                  >
-                    清空
-                  </button>
-                </div>
+              <div class="mastery-presets" role="group" aria-label="快捷自评">
+                <button
+                  v-for="preset in selfAssessmentPresets"
+                  :key="preset.score"
+                  type="button"
+                  class="mastery-preset-btn"
+                  :aria-pressed="
+                    selfScores[item.knowledgePointId]?.trim() ===
+                    String(preset.score)
+                  "
+                  :disabled="remoteBusy"
+                  @click="pickSelfPreset(item.knowledgePointId, preset.score)"
+                >
+                  {{ preset.label }} {{ preset.score }}
+                </button>
+              </div>
+              <div class="mastery-slider-row">
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="5"
+                  class="mastery-range"
+                  :aria-label="
+                    (knowledgeTitles[item.knowledgePointId] ?? '知识点') +
+                    '掌握度滑块'
+                  "
+                  :value="
+                    numericSelfScore(item.knowledgePointId, item.selfAssessment)
+                  "
+                  :disabled="remoteBusy"
+                  @input="
+                    selfScores[item.knowledgePointId] = (
+                      $event.target as HTMLInputElement
+                    ).value
+                  "
+                />
+                <input
+                  :value="selfScores[item.knowledgePointId]"
+                  :disabled="remoteBusy"
+                  @input="
+                    selfScores[item.knowledgePointId] = (
+                      $event.target as HTMLInputElement
+                    ).value
+                  "
+                  type="number"
+                  min="0"
+                  max="100"
+                  class="ep-control mastery-num"
+                  aria-label="自评分数"
+                  placeholder="0-100"
+                />
+                <button
+                  v-if="selfScores[item.knowledgePointId]?.trim()"
+                  type="button"
+                  class="ep-btn-sm"
+                  :disabled="remoteBusy"
+                  @click="selfScores[item.knowledgePointId] = ''"
+                >
+                  清空自评
+                </button>
               </div>
             </li>
           </ul>
-          <div
-            v-if="dirtyMastery.length"
-            class="mastery-sticky-bar"
-            role="region"
-            aria-label="保存自评修改"
-          >
-            <span class="mastery-sticky-status">
-              <i aria-hidden="true"></i>
-              有 {{ dirtyMastery.length }} 项自评修改尚未保存
-            </span>
-            <div class="ep-actions">
-              <button
-                type="button"
-                class="ep-btn-sm"
-                :disabled="remoteBusy"
-                @click="discardMasteryChanges"
-              >
-                撤销修改
-              </button>
-              <button
-                type="button"
-                class="primary ep-btn-sm"
-                :disabled="!canSaveMastery"
-                @click="handleSaveAllSelfAssessments"
-              >
-                {{
-                  remoteBusy && remoteNotice.startsWith("正在逐项保存")
-                    ? "正在保存…"
-                    : `保存全部（${dirtyMastery.length}）`
-                }}
-              </button>
-            </div>
-          </div>
         </article>
       </div>
     </template>
@@ -1469,10 +1491,10 @@ const assessmentKindOptions = [
           </p>
           <div class="ep-actions">
             <button type="button" class="tone-teal" @click="decide('deferred')">
-              <Document class="ep-icon" aria-hidden="true" />先阅读资料
+              <Document class="ep-icon" aria-hidden="true" />先阅读，稍后决定
             </button>
             <button type="button" class="tone-amber" @click="decide('skipped')">
-              暂不参加
+              跳过本次诊断
             </button>
             <button
               class="primary"
@@ -1555,7 +1577,9 @@ const assessmentKindOptions = [
           </div>
           <h2>阶段测评已完成</h2>
           <p>答对 {{ result.correct }} / {{ questions.length }} 题</p>
-          <RouterLink class="ep-button primary" to="/learning"
+          <RouterLink
+            class="ep-button primary"
+            :to="{ path: '/learning', query: { course: selected?.id } }"
             >开始复习</RouterLink
           >
         </article>
@@ -1599,6 +1623,7 @@ const assessmentKindOptions = [
               :to="{
                 path: '/learning',
                 query: {
+                  course: selected?.id,
                   material: selected.id + '-sample',
                   page: question.page,
                 },
@@ -1608,7 +1633,9 @@ const assessmentKindOptions = [
           </li>
         </ul>
         <div class="ep-actions">
-          <RouterLink class="ep-button primary" to="/learning"
+          <RouterLink
+            class="ep-button primary"
+            :to="{ path: '/learning', query: { course: selected?.id } }"
             >开始复习</RouterLink
           >
           <button type="button" @click="retake">重新参加</button>
@@ -1740,33 +1767,8 @@ const assessmentKindOptions = [
   color: var(--muted);
 }
 .review-card,
-.assessment-lower {
+.assessment-history {
   margin-top: 20px;
-}
-.assessment-lower {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-}
-.assessment-lower > .ep-card {
-  margin-top: 0;
-}
-.result-mastery-card {
-  display: flex;
-  flex-direction: column;
-}
-.result-mastery-list {
-  max-height: 320px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  padding-right: 4px;
-}
-.history-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-  gap: 12px;
-}
-.history-item {
-  padding: 12px 16px;
 }
 .review-answer {
   border-inline-start: 3px solid var(--danger);
@@ -1845,170 +1847,73 @@ const assessmentKindOptions = [
   color: #ffffff;
 }
 .mastery-list {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 16px;
+  gap: var(--space-3);
 }
 .mastery-section-head {
-  display: flex;
-  flex-wrap: wrap;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px;
-}
-.mastery-title-group {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
+  gap: var(--space-3);
 }
 .mastery-head-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
+  justify-items: end;
   gap: 10px;
 }
-.mastery-search {
-  width: clamp(160px, 16vw, 220px);
-  min-height: 34px;
-  padding: 5px 10px;
-}
 .mastery-save-hint {
-  margin: 0;
-  font-size: var(--text-caption);
-}
-@media (max-width: 960px) {
-  .mastery-list {
-    grid-template-columns: minmax(0, 1fr);
-  }
+  margin: -4px 0 12px;
 }
 @media (max-width: 760px) {
   .mastery-section-head {
-    flex-direction: column;
     align-items: stretch;
+    flex-direction: column;
   }
   .mastery-head-actions {
-    justify-content: flex-start;
-  }
-  .mastery-search {
-    width: 100%;
+    justify-items: start;
   }
 }
 .mastery-card {
   display: grid;
   gap: 10px;
-  padding: 12px 14px;
-  background: var(--surface);
-  border-color: var(--line);
-  transition:
-    border-color var(--ease),
-    background var(--ease);
 }
 .mastery-card[data-dirty="true"] {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 3%, var(--surface));
-}
-.mastery-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-.mastery-card-title-wrap {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  flex: 1 1 160px;
-}
-.mastery-card-title {
-  font-size: var(--text-body);
-  line-height: 1.4;
-}
-.mastery-dirty-dot {
-  flex: none;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 4px;
-  color: var(--warning);
-  background: var(--warning-soft);
-}
-.mastery-meta {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-caption);
-  color: var(--muted);
-  white-space: nowrap;
-}
-.mastery-measured[data-measured="true"] {
-  color: var(--positive);
-  background: var(--positive-soft);
-  padding: 1px 7px;
-  border-radius: 4px;
-  font-weight: 600;
+  border-color: var(--soft-line);
 }
 .mastery-filter-tabs {
   flex: none;
 }
-.mastery-control-bar {
+.mastery-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mastery-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mastery-preset-btn {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: var(--text-caption);
+  font-weight: 550;
+  color: var(--muted);
+  background: var(--surface);
+}
+.mastery-preset-btn[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--accent);
+  border-color: var(--soft-line);
+}
+.mastery-slider-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
 }
-.mastery-presets {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-control);
-  background: var(--surface-alt);
-  border: 1px solid var(--line-soft);
-}
-.mastery-preset-btn {
-  min-height: 28px !important;
-  padding: 2px 9px !important;
-  border: 0 !important;
-  border-radius: var(--radius-sm) !important;
-  font-size: var(--text-caption) !important;
-  font-weight: 500 !important;
-  color: var(--muted) !important;
-  background: transparent !important;
-}
-.mastery-preset-btn:not(:disabled):hover {
-  color: var(--ink) !important;
-  background: var(--line-soft) !important;
-}
-.mastery-preset-btn[aria-pressed="true"] {
-  background: var(--surface-elevated) !important;
-  color: var(--accent) !important;
-  font-weight: 650 !important;
-  box-shadow:
-    0 0 0 1px var(--soft-line),
-    0 1px 2px rgb(0 0 0 / 6%);
-}
-.mastery-input-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-}
-.mastery-clear-btn {
-  min-height: 28px !important;
-  padding: 2px 7px !important;
-  border-color: transparent !important;
-  background: transparent !important;
-  color: var(--muted) !important;
-  font-size: var(--text-caption) !important;
-}
-.mastery-clear-btn:not(:disabled):hover {
-  color: var(--danger) !important;
-  background: var(--danger-soft) !important;
+.mastery-range {
+  flex: 1 1 130px;
+  min-width: 110px;
+  accent-color: var(--accent-fill);
+  cursor: pointer;
 }
 .assessment-kind-select {
   width: 132px;
@@ -2018,43 +1923,11 @@ const assessmentKindOptions = [
   width: 78px;
 }
 .mastery-num {
-  width: 68px;
+  width: 78px;
   min-height: 32px;
-  padding: 4px 6px;
+  padding: 4px 8px;
   text-align: center;
-  font-size: var(--text-ui);
   font-variant-numeric: tabular-nums;
-}
-.mastery-sticky-bar {
-  position: sticky;
-  bottom: 14px;
-  z-index: 8;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 16px;
-  padding: 12px 16px;
-  border-radius: var(--radius-panel);
-  border: 1px solid var(--soft-line);
-  background: color-mix(in srgb, var(--surface-elevated) 94%, transparent);
-  backdrop-filter: blur(8px);
-  box-shadow: var(--float-shadow);
-}
-.mastery-sticky-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--text-ui);
-  font-weight: 600;
-  color: var(--ink);
-}
-.mastery-sticky-status i {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--warning);
 }
 .ep-fieldset label:has(input:checked) {
   box-shadow: inset 0 0 0 1px var(--accent);

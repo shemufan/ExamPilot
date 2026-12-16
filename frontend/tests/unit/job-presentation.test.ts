@@ -3,6 +3,7 @@ import { ApiError } from "../../src/api/errors";
 import {
   describeJob,
   formatConflictCode,
+  formatTaskReasons,
   formatPlanImpactReasons,
   formatUnscheduledReason,
   formatUserError,
@@ -26,6 +27,9 @@ describe("jobPresentation Chinese formatting", () => {
   });
 
   it("translates conflict and unscheduled reason codes to Chinese", () => {
+    expect(
+      formatTaskReasons(["OVERDUE", "OUTSIDE_AVAILABILITY", "OVERDUE"]),
+    ).toBe("已过原定结束时间、超出可用学习时段");
     expect(formatConflictCode("OUTSIDE_AVAILABILITY")).toBe("超出可用学习时段");
     expect(formatUnscheduledReason("NO_TIME_BEFORE_EXAM")).toBe(
       "考前可用时间不足",

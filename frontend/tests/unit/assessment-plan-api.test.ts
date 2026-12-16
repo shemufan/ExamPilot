@@ -49,6 +49,36 @@ describe("assessment and plan real API write contracts", () => {
       idempotencyKey: "k2",
     });
 
+    const done = { ...validTask, status: "completed" as const };
+    expect(() =>
+      buildTaskProgressPayload("v1", done, "not_started", "k4"),
+    ).toThrow(/不可修改/);
+    expect(
+      buildTaskProgressPayload(
+        "v1",
+        {
+          ...done,
+          undoCompletion: { status: "in_progress", remainingMinutes: 13 },
+        },
+        "in_progress",
+        "k5",
+      ),
+    ).toMatchObject({
+      status: "in_progress",
+      remainingMinutes: 13,
+      progressRevision: 2,
+    });
+    expect(
+      buildTaskProgressPayload(
+        "v1",
+        {
+          ...done,
+          undoCompletion: { status: "not_started", remainingMinutes: 60 },
+        },
+        "not_started",
+        "k6",
+      ),
+    ).toMatchObject({ status: "not_started", remainingMinutes: 60 });
     const blockedTask = {
       ...validTask,
       executionState: "unavailable" as const,

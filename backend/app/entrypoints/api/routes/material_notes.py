@@ -1,8 +1,7 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Response
 
-from app.application.errors import ContractError
 from app.application.ports.material_notes import MaterialNoteQuery
 from app.application.schemas.api.generated import (
     ErrorResponse,
@@ -19,6 +18,7 @@ from app.entrypoints.api.dependencies import (
     get_account_session_request,
     get_csrf_header,
     get_material_note_service,
+    get_resource_revision,
     require_same_origin,
     require_same_origin_json,
 )
@@ -41,17 +41,6 @@ Account = Annotated[AccountSessionRequest, Depends(get_account_session_request)]
 Service = Annotated[MaterialNoteService, Depends(get_material_note_service)]
 ResourceId = Annotated[Identifier, Path(alias="id")]
 Csrf = Annotated[str | None, Depends(get_csrf_header)]
-
-
-def get_note_revision(
-    request: Request, if_match: Annotated[str, Header(alias="If-Match", pattern=r'^"[1-9][0-9]*"$')]
-) -> int:
-    if request.headers.getlist("if-match") != [if_match]:
-        raise ContractError("BAD_REQUEST", "If-Match 请求头只能提供一次。")
-    try:
-        return int(if_match[1:-1])
-    except ValueError:
-        raise ContractError("INVALID_INPUT", "If-Match 版本号超出支持范围。") from None
 
 
 @router.get(
@@ -107,7 +96,7 @@ async def update_material_note(
 )
 async def delete_material_note(
     note_id: ResourceId,
-    revision: Annotated[int, Depends(get_note_revision)],
+    revision: Annotated[int, Depends(get_resource_revision)],
     account: Account,
     csrf: Csrf,
     service: Service,

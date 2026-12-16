@@ -108,6 +108,22 @@ export function formatConflictCode(code: string): string {
   );
 }
 
+const taskConflicts: Record<string, string> = {
+  OVERDUE: "已过原定结束时间",
+  EXAM_DEADLINE: "考试时间未设置或原安排超出考试截止时间",
+  DEPENDENCY_UNMET: "前置任务未按要求完成或排入",
+  COURSE_UNAVAILABLE: "所属课程不可用",
+  SOURCE_UNAVAILABLE: "关联知识点或资料不可用",
+};
+
+export function formatTaskReasons(reasons: readonly string[]): string {
+  return [
+    ...new Set(
+      reasons.map((code) => taskConflicts[code] ?? formatConflictCode(code)),
+    ),
+  ].join("、");
+}
+
 export function formatUnscheduledReason(code: string): string {
   return (
     unscheduledReasonLabels[code] ??
