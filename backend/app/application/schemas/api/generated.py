@@ -277,6 +277,12 @@ class LoginRequest(ApiRequest):
 
 
 class ManualAdjustmentRequest(ApiRequest):
+    adjustment_scope: Literal["overdue", "today", "insert"] | MISSING = Field(
+        default=MISSING, alias="adjustmentScope"
+    )
+    minutes_per_point: Annotated[int, Field(ge=5, le=120)] | MISSING = Field(
+        default=MISSING, alias="minutesPerPoint"
+    )
     mode: Literal["manual_adjustment"] = Field(default=..., alias="mode")
     course_ids: Annotated[
         list[Identifier],
@@ -363,24 +369,35 @@ class ModelConsent(ApiResponse):
     expires_at: Timestamp = Field(default=..., alias="expiresAt")
 
 
+class NoteRegion(ApiRequest):
+    page: Annotated[int, Field(ge=1, le=50)]
+    x: Annotated[float, Field(ge=0, le=1)]
+    y: Annotated[float, Field(ge=0, le=1)]
+    width: Annotated[float, Field(gt=0, le=1)]
+    height: Annotated[float, Field(gt=0, le=1)]
+
+
 class Note(ApiResponse):
+    regions: Annotated[list[NoteRegion], Field(max_length=100)] | MISSING = Field(default=MISSING)
     id: Identifier = Field(default=..., alias="id")
     material_id: Identifier = Field(default=..., alias="materialId")
     page: Annotated[int, Field(ge=1, le=50)] = Field(default=..., alias="page")
-    quote: OptionText = Field(default=..., alias="quote")
+    quote: str = Field(default=..., max_length=500, alias="quote")
     text: ReasonText = Field(default=..., alias="text")
     revision: Revision = Field(default=..., alias="revision")
     created_at: Timestamp = Field(default=..., alias="createdAt")
 
 
 class NoteCreateRequest(ApiRequest):
+    regions: Annotated[list[NoteRegion], Field(max_length=100)] | MISSING = Field(default=MISSING)
     page: Annotated[int, Field(ge=1, le=50)] = Field(default=..., alias="page")
-    quote: OptionText = Field(default=..., alias="quote")
+    quote: str = Field(default=..., max_length=500, alias="quote")
     text: ReasonText = Field(default=..., alias="text")
     idempotency_key: IdempotencyKey = Field(default=..., alias="idempotencyKey")
 
 
 class NotePatchRequest(ApiRequest):
+    regions: Annotated[list[NoteRegion], Field(max_length=100)] | MISSING = Field(default=MISSING)
     revision: Revision = Field(default=..., alias="revision")
     text: ReasonText | MISSING = Field(default=MISSING, alias="text")
 

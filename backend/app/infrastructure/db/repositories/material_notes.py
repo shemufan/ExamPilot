@@ -32,6 +32,27 @@ from app.infrastructure.db.repositories.assessments import _fingerprint, _save_r
 from app.infrastructure.db.repositories.materials import _owned_material
 
 
+def _view(row: MaterialNoteRow) -> Note:
+    return Note.model_validate(
+        {
+            column.name: getattr(row, column.name)
+            for column in row.__table__.columns
+            if getattr(row, column.name) is not None
+        }
+    )
+
+
+def _regions(payload: NoteCreateRequest | NotePatchRequest, page_count: int):
+    if not isinstance(payload.regions, list):
+        return None
+    if any(
+        r.page > page_count or r.x + r.width > 1.0000001 or r.y + r.height > 1.0000001
+        for r in payload.regions
+    ):
+        raise ContractError("INVALID_SOURCE", "标注超出资料页码或页面边界。")
+    return [r.model_dump() for r in payload.regions]
+
+
 async def _owned_note(database: AsyncSession, user_id: str, note_id: str) -> MaterialNoteRow:
     if canonical_uuid(note_id):
         row = await database.scalar(
@@ -99,9 +120,7 @@ class PostgresMaterialNotes:
                 .offset(query.offset)
                 .limit(query.limit)
             )
-            return NoteList(
-                items=[Note.model_validate(row, from_attributes=True) for row in rows], total=total
-            )
+            return NoteList(items=[_view(row) for row in rows], total=total)
 
     async def create_note(
         self, token_hash: bytes, csrf: str | None, material_id: str, payload: NoteCreateRequest
@@ -122,20 +141,30 @@ class PostgresMaterialNotes:
             page = None
             if material.status == "ready" and payload.page <= material.page_count:
                 page = await database.get(MaterialPageRow, (material.id, payload.page))
-            if page is None or payload.quote not in page.text:
+            if (
+                material.status != "ready"
+                or payload.page > material.page_count
+                or (
+                    payload.quote
+                    and (
+                        not payload.quote.strip() or page is None or payload.quote not in page.text
+                    )
+                )
+            ):
                 raise ContractError("INVALID_SOURCE", "引用须来自该资料的可读页面。")
 
             row = MaterialNoteRow(
                 id=str(uuid4()),
                 material_id=material.id,
                 page=payload.page,
+                regions=_regions(payload, material.page_count),
                 quote=payload.quote,
                 text=payload.text,
                 revision=1,
                 created_at=now.astimezone(UTC).replace(microsecond=0),
             )
             database.add(row)
-            note = Note.model_validate(row, from_attributes=True)
+            note = _view(row)
             return await _save_replay(database, user_id, "POST", path, key, fingerprint, note, 201)
 
     async def update_note(
@@ -144,10 +173,15 @@ class PostgresMaterialNotes:
         async with self._transaction(token_hash, write=True, csrf=csrf) as (database, user_id, _):
             row = await _owned_note(database, user_id, note_id)
             _check_revision(row, payload.revision)
-            if isinstance(payload.text, str) and payload.text != row.text:
-                row.text = payload.text
+            material = await database.get(MaterialRow, row.material_id)
+            regions = _regions(payload, material.page_count)
+            text = payload.text if isinstance(payload.text, str) else row.text
+            if text != row.text or (regions is not None and regions != (row.regions or [])):
+                row.text = text
+                if regions is not None:
+                    row.regions = regions
                 row.revision += 1
-            return Note.model_validate(row, from_attributes=True)
+            return _view(row)
 
     async def delete_note(
         self, token_hash: bytes, csrf: str | None, note_id: str, revision: int

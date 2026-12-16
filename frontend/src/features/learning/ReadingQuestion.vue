@@ -1,4 +1,12 @@
 <script setup lang="ts">
+import AnswerText from "../tutor/AnswerText.vue";
+import {
+  useSavedTurns,
+  mapSourceRefs,
+  collectSourcesFromAnswer,
+  type HistoryTurn,
+} from "../tutor/savedTurns";
+import { useSession } from "../../workspace/session";
 import { onBeforeUnmount, ref } from "vue";
 import type { components } from "../../types/api.generated";
 import { formatUserError } from "../../workspace/jobPresentation";
@@ -8,6 +16,13 @@ import { notifyJobSubmitted, getJob } from "../materials/data";
 import { createCourseQuestion, getCourseQuestion } from "../tutor/api";
 type Schema = components["schemas"];
 const props = defineProps<{ course: Schema["Course"] }>();
+defineEmits<{ note: [text: string] }>();
+const { user } = useSession();
+const { change, savedLabel, saveResult, warning } = useSavedTurns(
+  () => user.value?.id,
+  () => props.course.id,
+);
+const turn = ref<HistoryTurn>();
 const text = defineModel<string>({ required: true });
 const busy = ref(false),
   error = ref(""),
@@ -36,7 +51,24 @@ async function poll() {
       current.result.type === "course_question"
     ) {
       const result = await getCourseQuestion(current.result.questionId);
-      if (live && result.courseId === props.course.id) answer.value = result;
+      if (live && result.courseId === props.course.id) {
+        answer.value = result;
+        const parts = result.answerParts.map((p) => ({
+          type: p.type,
+          text: p.text,
+          highlights: p.highlights ?? [],
+          sources: mapSourceRefs(p.sources),
+        }));
+        turn.value = {
+          id: "answer-" + result.id,
+          mode: "qa",
+          question: result.question,
+          answerParts: parts,
+          evidence: collectSourcesFromAnswer(parts),
+          limitations: result.limitations,
+        };
+        saveResult(turn.value);
+      }
     } else
       error.value =
         current.error?.message || "本次问答未完成，可在任务动态中查看。";
@@ -115,13 +147,25 @@ async function send() {
     <p v-if="error" role="alert" class="ep-error">
       {{ error }}<button v-if="job && !busy" @click="poll">重试读取</button>
     </p>
-    <template v-if="answer">
+    <p v-if="warning" role="alert">{{ warning }}</p>
+    <template v-if="answer && turn"
+      ><button
+        class="ep-btn-sm"
+        :disabled="savedLabel(turn) === '已保存'"
+        @click="change(turn.id, turn)"
+      >
+        {{ savedLabel(turn) }}到 AI 答疑
+      </button>
       <strong>{{ answer.question }}</strong>
       <section v-for="(part, i) in answer.answerParts" :key="i">
         <small>{{
           part.type === "course_evidence" ? "课程依据" : "一般性解释"
         }}</small>
-        <p>{{ part.text }}</p>
+        <AnswerText :part="turn.answerParts[i]"
+          ><button class="ep-btn-sm" @click="$emit('note', part.text)">
+            摘录到本页笔记
+          </button></AnswerText
+        >
         <template v-for="s in part.sources" :key="s.chunkId">
           <RouterLink
             v-if="s.valid"

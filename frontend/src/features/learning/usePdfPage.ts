@@ -180,7 +180,14 @@ export function usePdfPage(
         sheet = await doc.getPage(number);
         if (!active) return;
         const viewport = sheet.getViewport({
-          scale: (size * factor) / sheet.getViewport({ scale: 1 }).width,
+          scale:
+            factor < 0
+              ? Math.min(
+                  size / sheet.getViewport({ scale: 1 }).width,
+                  Math.max(260, window.innerHeight - 300) /
+                    sheet.getViewport({ scale: 1 }).height,
+                )
+              : (size * factor) / sheet.getViewport({ scale: 1 }).width,
         });
         const ratio = Math.min(
           Math.max(1.5, window.devicePixelRatio),

@@ -2743,7 +2743,7 @@
     "patch":
       "operationId": "api49"
       "summary": "UC-17"
-      "description": "UC-17。planVersionId 为所见当前版本，progressRevision 为该任务修订。not_started 时 remainingMinutes=estimatedMinutes；in_progress 为正整数（允许用户修正剩余工作，不限于原预计时长，最大1440）；completed 时必须0。当前版本内完成的任务可显式撤销，须按 undoCompletion 返回的状态和剩余时长恢复，历史版本结转的完成记录只读；非 valid 且未完成任务不能标为进行中或完成，需先处理来源/排程冲突。更新后仅提示重规划。\nVERSION_CONFLICT、INVALID_STATE、INVALID_INPUT。"
+      "description": "UC-17。planVersionId 为所见当前版本，progressRevision 为该任务修订。not_started 时 remainingMinutes=estimatedMinutes；in_progress 为正整数（允许用户修正剩余工作，不限于原预计时长，最大1440）；completed 时必须0。当前版本内完成的任务可显式撤销，须按 undoCompletion 返回的状态和剩余时长恢复，历史版本结转的完成记录只读；仅逾期或时段冲突的任务可继续学习与补记，来源、考试和依赖等冲突需先处理。更新后仅提示重规划。\nVERSION_CONFLICT、INVALID_STATE、INVALID_INPUT。"
       "x-api-id": "API-49"
       "x-requirements": "UC-17"
       "x-priority": "P0"
@@ -3378,7 +3378,7 @@
     "post":
       "operationId": "api62"
       "summary": "Design §7.3.5 · 扩展"
-      "description": "Design §7.3.5 · 扩展。page 必须是可读真实页，quote 1–500 字符且在页文本中存在，text 1–2000。\nINVALID_SOURCE。"
+      "description": "Design §7.3.5 · 扩展。page 为真实页，quote 可为空，非空时须匹配页文本，标注为页面归一化坐标，text 1–2000。\nINVALID_SOURCE。"
       "x-api-id": "API-62"
       "x-requirements": "Design §7.3.5 · 扩展"
       "x-priority": "UI-extension"
@@ -6259,6 +6259,13 @@
     "ManualAdjustmentRequest":
       "type": "object"
       "properties":
+        "adjustmentScope":
+          "type": "string"
+          "enum": ["overdue", "today", "insert"]
+        "minutesPerPoint":
+          "type": "integer"
+          "minimum": 5
+          "maximum": 120
         "mode":
           "const": "manual_adjustment"
           "type": "string"
@@ -7285,9 +7292,24 @@
         - "fontSize"
       "additionalProperties": false
       "x-dto-kind": "request"
+    "NoteRegion":
+      "type": "object"
+      "additionalProperties": false
+      "properties":
+        "page": { "type": "integer", "minimum": 1, "maximum": 50 }
+        "x": { "type": "number", "minimum": 0, "maximum": 1 }
+        "y": { "type": "number", "minimum": 0, "maximum": 1 }
+        "width": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+        "height": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+      "required": ["page", "x", "y", "width", "height"]
     "Note":
       "type": "object"
       "properties":
+        "regions":
+          "type": "array"
+          "maxItems": 100
+          "items":
+            "$ref": "#/components/schemas/NoteRegion"
         "id":
           "$ref": "#/components/schemas/Identifier"
         "materialId":
@@ -7297,7 +7319,8 @@
           "minimum": 1
           "maximum": 50
         "quote":
-          "$ref": "#/components/schemas/OptionText"
+          "type": "string"
+          "maxLength": 500
         "text":
           "$ref": "#/components/schemas/ReasonText"
         "revision":
@@ -7333,12 +7356,18 @@
     "NoteCreateRequest":
       "type": "object"
       "properties":
+        "regions":
+          "type": "array"
+          "maxItems": 100
+          "items":
+            "$ref": "#/components/schemas/NoteRegion"
         "page":
           "type": "integer"
           "minimum": 1
           "maximum": 50
         "quote":
-          "$ref": "#/components/schemas/OptionText"
+          "type": "string"
+          "maxLength": 500
         "text":
           "$ref": "#/components/schemas/ReasonText"
         "idempotencyKey":
@@ -7353,6 +7382,11 @@
     "NotePatchRequest":
       "type": "object"
       "properties":
+        "regions":
+          "type": "array"
+          "maxItems": 100
+          "items":
+            "$ref": "#/components/schemas/NoteRegion"
         "revision":
           "$ref": "#/components/schemas/Revision"
         "text":

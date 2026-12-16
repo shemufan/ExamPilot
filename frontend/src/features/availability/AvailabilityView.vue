@@ -1058,7 +1058,7 @@ h2,
   border-right: none;
 }
 .steps button[aria-pressed="true"] {
-  background: #eff5ff;
+  background: var(--soft);
   color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
   border-radius: 7px;
@@ -1086,7 +1086,7 @@ h2 .ep-icon {
   white-space: nowrap;
 }
 .summary {
-  background: #edf4ff;
+  background: var(--soft);
   color: var(--accent);
   margin-left: 6px;
 }
@@ -1162,8 +1162,8 @@ h2 .ep-icon {
   color: var(--muted);
 }
 .availability-form .remove:hover {
-  background: #fff0f0;
-  color: #b52d34;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 .availability-form .text-action:hover {
   background: var(--surface-alt);
