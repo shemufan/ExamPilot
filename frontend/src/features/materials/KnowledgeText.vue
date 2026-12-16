@@ -28,6 +28,17 @@ const content = computed(() => renderDescription(props.text));
 .knowledge-text :deep(:is(ul, ol)) {
   padding-left: 1.4em;
 }
+.knowledge-text :deep(strong) {
+  color: var(--ink);
+  font-weight: 650;
+}
+.knowledge-text :deep(li) {
+  display: list-item;
+  margin-block: 0.22em;
+}
+.knowledge-text :deep(li::marker) {
+  color: var(--accent);
+}
 .knowledge-text :deep(ul) {
   list-style: disc;
 }

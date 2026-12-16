@@ -197,7 +197,12 @@ class MaterialService:
             impact_hash=snapshot.impact.fingerprint(),
             expires_at=expires,
         )
-        warnings = ["关联知识点的部分来源可能失效。"] if snapshot.impact.knowledge_point_ids else []
+        warnings = []
+        removed = len(snapshot.impact.removed_point_ids)
+        if removed:
+            warnings.append(f"将永久删除仅来自这份资料的 {removed} 个自动知识点及其掌握记录。")
+        if len(snapshot.impact.knowledge_point_ids) > removed:
+            warnings.append("共享知识点和手动创建的知识点将保留，仅解除对本资料的引用。")
         if snapshot.impact.note_ids:
             warnings.append(f"将同时删除 {len(snapshot.impact.note_ids)} 条个人笔记。")
         return DeletePreview(

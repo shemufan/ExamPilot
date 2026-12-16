@@ -151,19 +151,26 @@ const kpSearch = ref("");
 const legacyPoints = computed(() => points.value.filter((p) => !p.included));
 const shownPoints = computed(() => points.value.filter((p) => p.included));
 const sourceFilter = ref("");
+const readyFiles = computed(
+  () =>
+    new Map(
+      materials.value
+        .filter((m) => m.status === "ready")
+        .map((m) => [m.id, m.fileName]),
+    ),
+);
+function sourceIds(point: Schema["KnowledgePoint"]) {
+  return new Set(
+    point.sources
+      .filter((s) => s.valid && readyFiles.value.has(s.materialId))
+      .map((s) => s.materialId),
+  );
+}
 const sources = computed(() => {
   const counts = new Map<string, number>();
-  const files = new Map(
-    materials.value
-      .filter((m) => m.status === "ready")
-      .map((m) => [m.id, m.fileName]),
-  );
+  const files = new Map(readyFiles.value);
   for (const p of shownPoints.value) {
-    const ids = new Set<string>();
-    for (const s of p.sources) {
-      ids.add(s.materialId);
-      if (!files.has(s.materialId)) files.set(s.materialId, s.fileName);
-    }
+    const ids = sourceIds(p);
     if (!ids.size) ids.add("unlinked");
     for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
   }
@@ -183,12 +190,9 @@ watch(sources, (items) => {
 });
 function matchesSource(point: Schema["KnowledgePoint"]) {
   const id = sourceFilter.value;
-  return (
-    !id ||
-    (id === "unlinked"
-      ? !point.sources.length
-      : point.sources.some((s) => s.materialId === id))
-  );
+  if (!id) return true;
+  const ids = sourceIds(point);
+  return id === "unlinked" ? ids.size === 0 : ids.has(id);
 }
 const filteredPoints = computed(() => {
   const term = kpSearch.value.trim().toLowerCase();
@@ -466,11 +470,30 @@ async function handleConfirmDelete() {
   opBusy.value = true;
   uploadError.value = "";
   try {
+    const materialId = deletePreview.value.resourceId;
+    const editingAffected = editingPoint.value?.sources.some(
+      (s) => s.materialId === materialId,
+    );
+    if (
+      editingAffected &&
+      knowledgeDirty() &&
+      !window.confirm(
+        "这份资料关联了正在编辑的知识点。继续删除将放弃未保存的修改，确定继续吗？",
+      )
+    )
+      return;
     const res = await confirmDeleteMaterial(
-      deletePreview.value.resourceId,
+      materialId,
       deletePreview.value.deleteToken,
       deleteKey.value,
     );
+    if (sourceFilter.value === materialId) sourceFilter.value = "";
+    if (editingAffected) closeEditor();
+    else
+      draftSources.value = draftSources.value.filter(
+        (s) => s.materialId !== materialId,
+      );
+    clearSourceSearch();
     deletePreview.value = null;
     planImpact.value = res.planImpact.reviewSuggested ? res.planImpact : null;
     opNotice.value = `资料已删除（受影响任务 ${res.counts.affectedTasks} 项）。`;
@@ -834,7 +857,7 @@ const statuses = {
     <article v-if="deletePreview" class="ep-card ep-fields" role="alert">
       <h2>确认删除资料影响预览</h2>
       <p>
-        将清理关联知识点来源、影响计划任务
+        将影响 {{ deletePreview.counts.knowledgePoints }} 个知识点及计划任务
         {{ deletePreview.counts.affectedTasks }}
         项（已发布计划不会被自动重写）。
       </p>
@@ -1144,8 +1167,8 @@ const statuses = {
             {{ editorError }}
           </p>
           <div v-if="editConflict" class="ep-fields">
-            最新内容 · {{ editConflict.chapter }} / {{ editConflict.title }} ·
-            {{ editConflict.description }}
+            最新内容 · {{ editConflict.chapter }} / {{ editConflict.title }}
+            <KnowledgeText :text="editConflict.description" />
             <button
               type="button"
               @click="
@@ -1166,12 +1189,16 @@ const statuses = {
           /></label>
           <label>章节<input v-model="newKpChapter" maxlength="120" /></label>
           <label
-            >说明（可留空）<textarea
+            >说明（支持 Markdown 和 LaTeX）<textarea
               v-model="newKpDesc"
               rows="2"
               maxlength="2000"
             />
           </label>
+          <div v-if="newKpDesc.trim()" class="kp-preview">
+            <small class="ep-muted">说明预览</small
+            ><KnowledgeText :text="newKpDesc" />
+          </div>
           <small v-if="sourcesChanged && draftSources.some((s) => !s.valid)"
             >来源变更后，保存时会一并移除失效引用。</small
           >
@@ -1553,6 +1580,13 @@ const statuses = {
 }
 a.source-pill:hover {
   text-decoration: underline;
+}
+.kp-preview {
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-control);
 }
 .kp-sources {
   display: flex;

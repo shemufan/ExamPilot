@@ -72,6 +72,70 @@ def _timing(version):
     return {task["taskKey"]: (task["startAt"], task["endAt"]) for task in version["tasks"]}
 
 
+@pytest.mark.parametrize("started", [False, True])
+def test_undo_completion_restores_progress(database_url, tmp_path, started):
+    async def exercise():
+        async with _setup(database_url, tmp_path) as setup:
+            runtime, owner, other, headers, _, course, _ = setup
+            courses, _, consent = await _world(runtime, owner, headers, course)
+            plan = await _publish_plan(runtime, owner, other, headers, courses, consent)
+            task = plan["tasks"][0]
+            path = f"/api/plans/current/tasks/{task['taskKey']}/progress"
+
+            async def change(target, key, expected=200):
+                result = await owner.patch(
+                    path,
+                    headers=headers,
+                    json={"planVersionId": plan["id"], "idempotencyKey": key, **target},
+                )
+                return _assert_status(result, expected)
+
+            if started:
+                task = (
+                    await change(
+                        {
+                            "progressRevision": task["progressRevision"],
+                            "status": "in_progress",
+                            "remainingMinutes": 13,
+                        },
+                        "start_task",
+                    )
+                )["task"]
+            done = (await _complete_task(owner, headers, plan, task))["task"]
+            prior = {"status": task["status"], "remainingMinutes": task["remainingMinutes"]}
+            assert done["undoCompletion"] == prior
+            loaded = _assert_status(await owner.get("/api/plans/current"), 200)["plan"]
+            assert loaded["tasks"][0]["undoCompletion"] == prior
+            undo = {"progressRevision": done["progressRevision"], **prior}
+            await change(dict(undo, progressRevision=task["progressRevision"]), "old_progress", 409)
+            await change(dict(undo, remainingMinutes=1), "bad_minutes", 422)
+            result = await change(undo, "restore_task")
+            assert result == await change(undo, "restore_task")
+            restored = result["task"]
+            assert restored["progressRevision"] == done["progressRevision"] + 1
+            assert "undoCompletion" not in restored
+            assert all(restored[key] == value for key, value in prior.items())
+            assert (
+                _assert_status(await owner.get("/api/plans/current"), 200)["plan"]["tasks"][0]
+                == restored
+            )
+            progress = _assert_status(
+                await owner.get("/api/progress", params={"courseId": task["courseId"]}), 200
+            )
+            assert progress["items"][0]["completionPercent"] == 0
+            again = await change(
+                {
+                    "progressRevision": restored["progressRevision"],
+                    "status": "completed",
+                    "remainingMinutes": 0,
+                },
+                "finish_again",
+            )
+            assert again["task"]["undoCompletion"] == prior
+
+    asyncio.run(exercise())
+
+
 def test_availability_reports_only_conflicts_added_by_the_write(database_url, tmp_path):
     async def exercise():
         async with _setup(database_url, tmp_path) as (

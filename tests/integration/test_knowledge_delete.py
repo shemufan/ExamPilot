@@ -1,11 +1,18 @@
 import asyncio
+from datetime import UTC, datetime
+from uuid import uuid4
 
 import pytest
 from test_assessments import _consent, _paper, _seed_sources
 from test_job_lifecycle import _setup
 from test_job_lifecycle import database_url as isolated_database_url
 
-from app.infrastructure.db.models.material_result import KnowledgePointRow, MaterialChunkRow
+from app.infrastructure.db.models.material import MaterialRow
+from app.infrastructure.db.models.material_result import (
+    KnowledgePointRow,
+    KnowledgeSourceRow,
+    MaterialChunkRow,
+)
 
 pytestmark = pytest.mark.integration
 database_url = isolated_database_url
@@ -51,5 +58,89 @@ def test_delete_knowledge_preserves_questions_and_other_points(database_url, tmp
             assert (await owner.delete(path, headers=headers | match)).status_code == 204
             results = (await owner.get(f"{paper}/results")).json()
             assert results["correctCount"] == 2 and results["masteryUpdates"] == []
+
+    asyncio.run(exercise())
+
+
+def test_delete_material_keeps_manual_and_shared_points(database_url, tmp_path, monkeypatch):
+    monkeypatch.setenv("DELETE_PREVIEW_SIGNING_KEY", "x" * 64)
+
+    async def exercise():
+        async with _setup(database_url, tmp_path) as setup:
+            runtime, owner, _, headers, _, course_id, _ = setup
+            points, chunks = await _seed_sources(runtime, course_id)
+            manual, other, other_chunk = (str(uuid4()) for _ in range(3))
+            async with runtime.sessions.begin() as db:
+                original = await db.get(
+                    MaterialRow, (await db.get(MaterialChunkRow, chunks[0])).material_id
+                )
+                path = f"/api/materials/{original.id}"
+                db.add(
+                    MaterialRow(
+                        id=other,
+                        user_id=original.user_id,
+                        course_id=course_id,
+                        file_name="other.pdf",
+                        sha256=bytes([1]) * 32,
+                        size_bytes=100,
+                        page_count=1,
+                        status="ready",
+                        revision=1,
+                        unparsed_pages=[],
+                        created_at=datetime.now(UTC),
+                    )
+                )
+                db.add(
+                    KnowledgePointRow(
+                        id=manual,
+                        course_id=course_id,
+                        normalized_key="manual",
+                        title="Manual",
+                        chapter="Unit",
+                        description="Keep",
+                        revision=1,
+                        included=True,
+                        origin="manual",
+                    )
+                )
+                await db.flush()
+                db.add(
+                    MaterialChunkRow(
+                        id=other_chunk,
+                        material_id=other,
+                        page=1,
+                        ordinal=1,
+                        text="Evidence",
+                        valid=True,
+                    )
+                )
+                db.add(
+                    KnowledgeSourceRow(knowledge_point_id=manual, chunk_id=chunks[0], current=True)
+                )
+
+            async def preview():
+                result = await owner.get(f"{path}/delete-preview")
+                assert result.status_code == 200, result.text
+                return headers | {
+                    "X-Delete-Token": result.json()["deleteToken"],
+                    "Idempotency-Key": str(uuid4()),
+                }
+
+            stale = await preview()
+            async with runtime.sessions.begin() as db:
+                db.add(
+                    KnowledgeSourceRow(
+                        knowledge_point_id=points[1], chunk_id=other_chunk, current=True
+                    )
+                )
+            assert (await owner.delete(path, headers=stale)).status_code == 409
+            deleted = await owner.delete(path, headers=await preview())
+            assert deleted.status_code == 200, deleted.text
+            response = await owner.get(f"/api/courses/{course_id}/knowledge-points")
+            items = {p["id"]: p for p in response.json()["items"]}
+            assert set(items) == {manual, points[1]}
+            assert items[manual]["sources"] == []
+            assert items[points[1]]["revision"] == 2
+            assert [s["materialId"] for s in items[points[1]]["sources"]] == [other]
 
     asyncio.run(exercise())

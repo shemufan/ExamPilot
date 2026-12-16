@@ -427,6 +427,20 @@ def test_two_course_plan_drafts_replan_and_progress(database_url, tmp_path):
                 ]
                 == "completed"
             )
+            carried = next(t for t in second["tasks"] if t["taskKey"] == done["taskKey"])
+            assert "undoCompletion" not in carried
+            denied = await owner.patch(
+                f"/api/plans/current/tasks/{done['taskKey']}/progress",
+                headers=headers,
+                json={
+                    "planVersionId": second["id"],
+                    "progressRevision": carried["progressRevision"],
+                    "status": "not_started",
+                    "remainingMinutes": carried["estimatedMinutes"],
+                    "idempotencyKey": "undo_prior_version",
+                },
+            )
+            assert _assert_status(denied, 409)["error"]["code"] == "INVALID_STATE"
             versions = _assert_status(await owner.get("/api/plans/versions?limit=2"), 200)
             assert [item["status"] for item in versions["items"]] == ["active", "superseded"]
             historical = _assert_status(await owner.get(f"/api/plans/versions/{first['id']}"), 200)

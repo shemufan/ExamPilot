@@ -1774,13 +1774,17 @@ const pageOptions = computed(() =>
                       :disabled="savingPoint"
                   /></label>
                   <label
-                    >说明<textarea
+                    >说明（Markdown）<textarea
                       v-model="edit.description"
                       rows="4"
                       maxlength="2000"
                       :disabled="savingPoint"
                     />
                   </label>
+                  <div v-if="edit.description.trim()">
+                    <small class="ep-muted">说明预览</small
+                    ><KnowledgeText :text="edit.description" />
+                  </div>
                   <p v-if="editError" role="alert" class="ep-error">
                     {{ editError }}
                   </p>

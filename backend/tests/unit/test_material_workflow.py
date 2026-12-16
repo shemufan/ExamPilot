@@ -27,6 +27,7 @@ from app.application.schemas.internal import (
     WorkflowSucceeded,
 )
 from app.application.workflows.dispatcher import run_workflow
+from app.application.workflows.material_processing import _batches
 
 
 def material_setup(count=18):
@@ -204,3 +205,17 @@ def test_metadata_only_checkpoint_can_restore_existing_material_pages():
     ports.data.load_material_pages.assert_awaited_once_with(ctx, request.material_id)
     assert ports.data.embed_pages.await_count == 2
     legacy.save_checkpoint.assert_not_awaited()
+
+
+def test_dense_ocr_chunks_are_split_without_losing_evidence():
+    sizes = [477, 573, 584, 368, 560, 455, 576, 555, 157]
+    _, _, ports, chunks = material_setup(len(sizes))
+    dense = [
+        chunk.model_copy(update={"text": "图" * size})
+        for chunk, size in zip(chunks, sizes, strict=True)
+    ]
+    embedded = ports.data.embed_pages.return_value.model_copy(update={"chunks": dense})
+    batches = _batches("course", embedded)
+    assert [len(b.page_chunks) for b in batches] == [3, 3, 3]
+    assert [c for b in batches for c in b.page_chunks] == dense
+    assert [(b.batch_index, b.batch_count) for b in batches] == [(0, 3), (1, 3), (2, 3)]

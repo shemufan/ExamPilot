@@ -117,3 +117,4 @@ class PlanTaskProgressRow(Base):
     revision: Mapped[int]
     remaining_minutes: Mapped[int]
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    prior_in_progress_minutes: Mapped[int | None]

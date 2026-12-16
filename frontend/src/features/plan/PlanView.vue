@@ -31,6 +31,7 @@ import { useCourses } from "../../workspace/courses";
 import {
   describeJob,
   formatConflictCode,
+  formatTaskReasons,
   formatPlanImpactReasons,
   formatUnscheduledReason,
   formatUserError,
@@ -984,11 +985,20 @@ async function handleRemoteTaskProgress(
       crypto.randomUUID(),
     );
     const reasons = formatPlanImpactReasons(res.planImpact.reasons);
-    notice.value = res.planImpact.reviewSuggested
-      ? `进度已更新；建议评估重规划${reasons.length ? `：${reasons.join("；")}` : "。"}`
-      : `任务「${task.title}」进度已更新。`;
+    notice.value =
+      task.status === "completed"
+        ? "已撤销完成，恢复为" +
+          taskStatusLabels[res.task.status] +
+          "，剩余 " +
+          res.task.remainingMinutes +
+          " 分钟。"
+        : res.planImpact.reviewSuggested
+          ? `进度已更新；建议评估重规划${reasons.length ? `：${reasons.join("；")}` : "。"}`
+          : `任务「${task.title}」进度已更新。`;
     await refresh();
   } catch (cause) {
+    if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT")
+      await refresh();
     error.value = formatError(cause, "更新任务进度失败。");
   } finally {
     busy.value = false;
@@ -1671,6 +1681,16 @@ const draftSummary = computed(() => {
           @toggle="expandedTasks = ($event.target as HTMLDetailsElement).open"
         >
           <summary>任务详情与完成记录 · {{ visible.length }} 项</summary>
+          <p
+            v-if="
+              !showDraft &&
+              !viewingHistory &&
+              remote?.tasks.some((t) => t.executionState === 'needs_adjustment')
+            "
+            class="ep-muted"
+          >
+            “需调整”表示原排期已不符合当前条件。请先手动改期或重新规划，确认发布后再更新进度。
+          </p>
           <div
             v-if="!mockEnabled && !showDraft && !viewingHistory && remote"
             class="ep-tabs plan-task-filter"
@@ -1719,9 +1739,26 @@ const draftSummary = computed(() => {
                 {{ taskStatusLabels[task.status] ?? task.status }}（剩余
                 {{ task.remainingMinutes }} 分钟）
               </span>
-              <span v-if="task.executionState !== 'valid'" class="ep-badge">
-                {{ executionStateLabels[task.executionState] }}
+              <span v-if="task.executionState !== 'valid'" class="task-issue">
+                <span class="ep-badge">{{
+                  executionStateLabels[task.executionState]
+                }}</span>
+                {{ formatTaskReasons(task.executionReasons) }}
               </span>
+              <button
+                v-if="task.status === 'completed' && task.undoCompletion"
+                class="ep-btn-sm"
+                type="button"
+                :disabled="busy"
+                @click="
+                  handleRemoteTaskProgress(task, task.undoCompletion.status)
+                "
+              >
+                撤销完成
+              </button>
+              <small v-else-if="task.status === 'completed'" class="ep-muted"
+                >历史完成记录 · 只读</small
+              >
               <RouterLink
                 v-if="taskReading(task)"
                 class="ep-button ep-btn-sm"
@@ -2564,6 +2601,13 @@ const draftSummary = computed(() => {
     var(--accent, #3868cf) 6%,
     var(--surface-elevated)
   );
+}
+.task-issue {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-caption);
 }
 .task-record[data-completed="true"] {
   background: var(--surface-alt);

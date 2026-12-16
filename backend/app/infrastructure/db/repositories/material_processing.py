@@ -179,7 +179,7 @@ class PostgresMaterialProcessing:
                 key = knowledge_key(title, chapter)
                 if key not in points:
                     points[key] = NormalizedPoint(
-                        knowledge_point_id=str(uuid5(UUID(batch.course_id), key)),
+                        knowledge_point_id=str(uuid5(UUID(batch.material_id), key)),
                         title=title,
                         chapter=chapter,
                         description=description,

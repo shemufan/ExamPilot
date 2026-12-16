@@ -20,6 +20,7 @@ import { reviewSummary, weakThreshold } from "../features/assessment/review";
 import { listMastery } from "../features/assessment/api";
 import { demoAttempts, questionsByCourse } from "../features/assessment/demo";
 import { listKnowledge, listMaterials } from "../features/materials/data";
+import { formatTaskReasons } from "../workspace/jobPresentation";
 import { updateTaskProgress } from "../features/plan/api";
 import { currentTasks, draft, taskStats, version } from "../features/plan/demo";
 import type { components } from "../types/api.generated";
@@ -184,6 +185,8 @@ const todayTasks = computed(() => {
               ?.priority ?? 0,
           status: task.done ? ("completed" as const) : ("not_started" as const),
           canComplete: !previewDraft.value && !task.done,
+          canUndo: !previewDraft.value && task.done,
+          issue: "",
         }))
     : (overview.value?.todayTasks ?? []).map((task) => ({
         reading:
@@ -199,6 +202,15 @@ const todayTasks = computed(() => {
         assessment: task.kind === "optional_diagnostic",
         priority: task.priority,
         status: task.status,
+        canUndo: task.status === "completed" && !!task.undoCompletion,
+        issue:
+          task.executionState === "valid"
+            ? ""
+            : (task.executionState === "needs_adjustment"
+                ? "需调整"
+                : "不可用") +
+              " · " +
+              formatTaskReasons(task.executionReasons),
         canComplete:
           task.executionState === "valid" && task.status !== "completed",
       }));
@@ -618,31 +630,44 @@ async function loadOverview() {
     if (request === overviewRequest) overviewLoading.value = false;
   }
 }
-async function completeTask(key: string) {
-  if (savingTask.value) return;
+async function toggleTask(key: string) {
+  if (savingTask.value || overviewLoading.value) return;
   taskError.value = "";
   taskNotice.value = "";
   if (mockEnabled) {
     const task = currentTasks.value.find((item) => item.key === key);
-    if (task?.required) task.done = true;
+    if (task && !previewDraft.value) task.done = !task.done;
     return;
   }
   const task = overview.value?.todayTasks.find((item) => item.taskKey === key);
   const plan = overview.value?.currentPlan;
   if (!task || !plan) return;
+  const undo = task.status === "completed";
+  const target = undo ? task.undoCompletion?.status : "completed";
+  if (!target) return;
   savingTask.value = key;
   try {
     const result = await updateTaskProgress(
       plan.id,
       task,
-      "completed",
+      target,
       crypto.randomUUID(),
     );
-    taskNotice.value = result.planImpact.reviewSuggested
-      ? "已记录完成，计划可重新评估。"
-      : "已记录任务完成。";
+    if (overview.value?.currentPlan?.id !== plan.id) return;
+    overview.value.todayTasks = overview.value.todayTasks.map((row) =>
+      row.taskKey === key ? result.task : row,
+    );
+    taskNotice.value = undo
+      ? result.task.status === "in_progress"
+        ? "已撤销完成，恢复为进行中，剩余 " +
+          result.task.remainingMinutes +
+          " 分钟。"
+        : "已撤销完成，任务已恢复为待开始。"
+      : "已记录完成，再次点击勾选框可撤销。";
     await loadOverview();
   } catch (cause) {
+    if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT")
+      await loadOverview();
     taskError.value =
       cause instanceof Error ? cause.message : "无法更新任务进度。";
   } finally {
@@ -814,13 +839,25 @@ onMounted(reloadAll);
               v-else
               class="home-check"
               type="button"
-              :aria-label="
-                task.status === 'completed'
-                  ? '已完成 ' + task.title
-                  : '完成 ' + task.title
+              role="checkbox"
+              :aria-checked="task.status === 'completed'"
+              :aria-label="task.title"
+              :title="
+                task.issue ||
+                (task.canUndo
+                  ? '取消勾选，恢复之前的进度'
+                  : task.status === 'completed'
+                    ? '历史完成记录，只读'
+                    : previewDraft
+                      ? '草案待确认'
+                      : '标为已完成')
               "
-              :disabled="!task.canComplete || Boolean(savingTask)"
-              @click="completeTask(task.key)"
+              :disabled="
+                (!task.canComplete && !task.canUndo) ||
+                Boolean(savingTask) ||
+                overviewLoading
+              "
+              @click="toggleTask(task.key)"
             >
               <Check
                 v-if="task.status === 'completed'"
@@ -844,6 +881,7 @@ onMounted(reloadAll);
                 }}
                 · {{ task.minutes }} 分钟</small
               >
+              <small v-if="task.issue">{{ task.issue }}</small>
             </div>
             <time :datetime="task.start"
               ><Timer class="ep-icon" aria-hidden="true" />{{
@@ -1205,6 +1243,11 @@ onMounted(reloadAll);
   color: #ffffff;
   border-color: transparent;
   opacity: 1;
+}
+.home-task[data-done="true"] .home-check:enabled:hover {
+  background: var(--surface);
+  color: var(--accent);
+  border-color: var(--accent);
 }
 .home-task[data-optional="true"] .home-check {
   background: var(--soft);

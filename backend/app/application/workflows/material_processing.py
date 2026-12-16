@@ -105,8 +105,20 @@ async def chunk_embed(state: MaterialState, runtime: Runtime[WorkflowContext]):
 
 def _batches(course_id: str, embedded: EmbeddedMaterial) -> list[KnowledgeInput]:
     chunks = embedded.chunks
-    batch_size = 8
-    batch_count = (len(chunks) + batch_size - 1) // batch_size
+    # The schema limits chunk count, but a dense scanned page can require
+    # far more output than a slide. Keep the original order and every chunk.
+    groups = []
+    current = []
+    characters = 0
+    for chunk in chunks:
+        if current and (len(current) == 8 or characters + len(chunk.text) > 1800):
+            groups.append(current)
+            current = []
+            characters = 0
+        current.append(chunk)
+        characters += len(chunk.text)
+    if current:
+        groups.append(current)
     return [
         KnowledgeInput(
             schema_version="1.0",
@@ -114,10 +126,10 @@ def _batches(course_id: str, embedded: EmbeddedMaterial) -> list[KnowledgeInput]
             material_id=embedded.material_id,
             material_revision=embedded.material_revision,
             batch_index=index,
-            batch_count=batch_count,
-            page_chunks=chunks[start : start + batch_size],
+            batch_count=len(groups),
+            page_chunks=group,
         )
-        for index, start in enumerate(range(0, len(chunks), batch_size))
+        for index, group in enumerate(groups)
     ]
 
 

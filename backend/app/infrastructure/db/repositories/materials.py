@@ -189,6 +189,41 @@ async def _material_delete_snapshot(
     database: AsyncSession, material: MaterialRow, now: datetime
 ) -> MaterialDeleteSnapshot:
     impact = await material_delete_impact(database, [material.id])
+    if impact.knowledge_point_ids:
+        # Only delete generated points that will lose their last live source.
+        remaining = (
+            select(KnowledgeSourceRow.knowledge_point_id)
+            .join(MaterialChunkRow, MaterialChunkRow.id == KnowledgeSourceRow.chunk_id)
+            .join(MaterialRow, MaterialRow.id == MaterialChunkRow.material_id)
+            .where(
+                KnowledgeSourceRow.current.is_(True),
+                MaterialChunkRow.valid.is_(True),
+                MaterialRow.id != material.id,
+                MaterialRow.course_id == material.course_id,
+                MaterialRow.status == "ready",
+                MaterialRow.deleted_at.is_(None),
+            )
+        )
+        points = (
+            await database.execute(
+                select(
+                    KnowledgePointRow.id,
+                    KnowledgePointRow.revision,
+                    and_(
+                        KnowledgePointRow.origin == "generated",
+                        KnowledgePointRow.id.not_in(remaining),
+                    ),
+                ).where(
+                    KnowledgePointRow.course_id == material.course_id,
+                    KnowledgePointRow.id.in_(impact.knowledge_point_ids),
+                )
+            )
+        ).all()
+        impact = replace(
+            impact,
+            removed_point_ids=tuple(sorted(pid for pid, _, remove in points if remove)),
+            point_revisions=tuple(sorted(f"{pid}:{rev}" for pid, rev, _ in points)),
+        )
     tasks = await unfinished_course_tasks(database, material.user_id, material.course_id)
     if tasks and material.status == "ready":
         source_ids = set(
@@ -1069,6 +1104,33 @@ class PostgresMaterials:
                             "expectedRevision": claims.revision,
                             "currentRevision": material.revision,
                         },
+                    )
+                if impact.knowledge_point_ids:
+                    await database.execute(
+                        update(KnowledgeSourceRow)
+                        .where(
+                            KnowledgeSourceRow.current.is_(True),
+                            KnowledgeSourceRow.chunk_id.in_(
+                                select(MaterialChunkRow.id).where(
+                                    MaterialChunkRow.material_id == material.id
+                                )
+                            ),
+                        )
+                        .values(current=False)
+                    )
+                    await database.execute(
+                        delete(KnowledgePointRow).where(
+                            KnowledgePointRow.course_id == material.course_id,
+                            KnowledgePointRow.id.in_(impact.removed_point_ids),
+                        )
+                    )
+                    await database.execute(
+                        update(KnowledgePointRow)
+                        .where(
+                            KnowledgePointRow.course_id == material.course_id,
+                            KnowledgePointRow.id.in_(impact.knowledge_point_ids),
+                        )
+                        .values(revision=KnowledgePointRow.revision + 1)
                     )
                 await invalidate_materials(database, [material.id], now)
                 user.input_revision += 1

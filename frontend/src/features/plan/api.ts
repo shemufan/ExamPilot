@@ -148,7 +148,11 @@ export function buildTaskProgressPayload(
   planVersionId: string,
   task: Pick<
     Schema["StudyTask"],
-    "estimatedMinutes" | "progressRevision" | "executionState" | "status"
+    | "estimatedMinutes"
+    | "progressRevision"
+    | "executionState"
+    | "status"
+    | "undoCompletion"
   >,
   nextStatus: Schema["TaskStatus"],
   idempotencyKey: string,
@@ -164,7 +168,11 @@ export function buildTaskProgressPayload(
     );
   }
   let remainingMinutes: number;
-  if (nextStatus === "completed") {
+  if (task.status === "completed" && nextStatus !== "completed") {
+    if (!task.undoCompletion || nextStatus !== task.undoCompletion.status)
+      throw new Error("该完成记录不可修改，请刷新当前计划。");
+    remainingMinutes = task.undoCompletion.remainingMinutes;
+  } else if (nextStatus === "completed") {
     remainingMinutes = 0;
   } else if (nextStatus === "not_started") {
     remainingMinutes = task.estimatedMinutes;

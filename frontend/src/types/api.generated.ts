@@ -870,7 +870,7 @@ export interface paths {
     head?: never;
     /**
      * UC-17
-     * @description UC-17。planVersionId 为所见当前版本，progressRevision 为该任务修订。not_started 时 remainingMinutes=estimatedMinutes；in_progress 为正整数（允许用户修正剩余工作，不限于原预计时长，最大1440）；completed 时必须0。已完成任务不自动重开；非 valid 且未完成任务不能标为进行中或完成，需先处理来源/排程冲突。更新后仅提示重规划。
+     * @description UC-17。planVersionId 为所见当前版本，progressRevision 为该任务修订。not_started 时 remainingMinutes=estimatedMinutes；in_progress 为正整数（允许用户修正剩余工作，不限于原预计时长，最大1440）；completed 时必须0。当前版本内完成的任务可显式撤销，须按 undoCompletion 返回的状态和剩余时长恢复，历史版本结转的完成记录只读；非 valid 且未完成任务不能标为进行中或完成，需先处理来源/排程冲突。更新后仅提示重规划。
      *     VERSION_CONFLICT、INVALID_STATE、INVALID_INPUT。
      */
     patch: operations["api49"];
@@ -993,7 +993,7 @@ export interface paths {
     post?: never;
     /**
      * UC-11/21
-     * @description UC-11/21。仅删除资料及其可检索正文，知识点保留其他有效来源；全部失效的点不得新出题，依赖全部失效的任务 unavailable；已提交测验保留当时答卷与失效引用。
+     * @description UC-11/21。删除资料、可检索正文及失去全部有效来源的关联自动知识点；共享和手动知识点保留并解除本资料引用，无有效来源的点不得新出题，依赖全部失效的任务 unavailable；已提交测验保留当时答卷与失效引用。
      *     DELETE_PREVIEW_STALE、VERSION_CONFLICT、INVALID_STATE。
      */
     delete: operations["api56"];
@@ -2025,6 +2025,11 @@ export interface components {
       | components["schemas"]["InitialPlanRequest"]
       | components["schemas"]["ReplanRequest"]
       | components["schemas"]["ManualAdjustmentRequest"];
+    CompletionUndo: {
+      /** @enum {string} */
+      status: "not_started" | "in_progress";
+      remainingMinutes: components["schemas"]["Minutes"];
+    };
     StudyTask: {
       taskKey: components["schemas"]["Identifier"];
       courseId: components["schemas"]["Identifier"];
@@ -2043,6 +2048,7 @@ export interface components {
       remainingMinutes: number;
       progressRevision: components["schemas"]["Revision"];
       overdue: boolean;
+      undoCompletion?: components["schemas"]["CompletionUndo"];
       executionState: components["schemas"]["ExecutionState"];
       executionReasons: components["schemas"]["ReasonText"][];
       fixedStartAt: components["schemas"]["MinuteTimestamp"] | null;
