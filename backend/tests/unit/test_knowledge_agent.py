@@ -76,8 +76,8 @@ def test_generate_single_chunk(ctx, batch, point, tools, bind):
     assert request.schema_version == "1.0"
     assert (request.temperature, request.timeout_seconds, request.max_output_tokens) == (
         0.2,
-        30,
-        4096,
+        60,
+        16384,
     )
     assert request.allowed_tools == []
     tools.search_course_chunks.assert_not_called()

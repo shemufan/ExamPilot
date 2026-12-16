@@ -40,7 +40,8 @@ async def generate_knowledge(
         schema_version=batch.schema_version,
         messages=build_knowledge_messages(batch),
         allowed_tools=[],
-        max_output_tokens=4096,
+        max_output_tokens=16384,
+        timeout_seconds=60,
     )
     return await generate_typed(
         model=model,
