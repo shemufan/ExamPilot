@@ -1,3 +1,4 @@
+import { canStudy } from "../../workspace/studyLinks";
 import { apiClient } from "../../api";
 import type { components } from "../../types/api.generated";
 import { ensureCsrfToken } from "../../workspace/session";
@@ -81,9 +82,14 @@ export async function createManualAdjustmentDraft(
   courseIds: string[],
   basePlanVersionId: string,
   idempotencyKey: string,
+  options: Pick<
+    Schema["ManualAdjustmentRequest"],
+    "adjustmentScope" | "minutesPerPoint"
+  > = {},
 ) {
   const csrfToken = await ensureCsrfToken();
   const payload: Schema["ManualAdjustmentRequest"] = {
+    ...options,
     mode: "manual_adjustment",
     courseIds,
     basePlanVersionId,
@@ -153,13 +159,14 @@ export function buildTaskProgressPayload(
     | "executionState"
     | "status"
     | "undoCompletion"
-  >,
+  > &
+    Partial<Pick<Schema["StudyTask"], "executionReasons">>,
   nextStatus: Schema["TaskStatus"],
   idempotencyKey: string,
   inProgressRemainingMinutes?: number,
 ): Schema["TaskProgressRequest"] {
   if (
-    task.executionState !== "valid" &&
+    !canStudy(task) &&
     task.status !== "completed" &&
     nextStatus !== "not_started"
   ) {

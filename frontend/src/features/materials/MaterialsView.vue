@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { Aim, Collection, UploadFilled } from "@element-plus/icons-vue";
+import {
+  Aim,
+  ArrowDown,
+  Close,
+  Collection,
+  Document,
+  UploadFilled,
+} from "@element-plus/icons-vue";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import KnowledgeText from "./KnowledgeText.vue";
 import KnowledgeDelete from "./KnowledgeDelete.vue";
@@ -62,14 +69,17 @@ function updatedPoint(p: Schema["KnowledgePoint"], message: string) {
   points.value = points.value.map((item) => (item.id === p.id ? p : item));
   pointNotice.value = message;
 }
+const knowledgeDialog = ref<HTMLDialogElement>();
 function focusEditor() {
   nextTick(() => {
+    if (!knowledgeDialog.value?.open) knowledgeDialog.value?.showModal();
     const form = document.getElementById("knowledge-editor");
     form?.scrollIntoView({ block: "center" });
     form?.querySelector("input")?.focus({ preventScroll: true });
   });
 }
 function closeEditor() {
+  knowledgeDialog.value?.close();
   resetKnowledgeForm();
   knowledgeFormOpen.value = false;
   editorError.value = "";
@@ -151,6 +161,45 @@ const kpSearch = ref("");
 const legacyPoints = computed(() => points.value.filter((p) => !p.included));
 const shownPoints = computed(() => points.value.filter((p) => p.included));
 const sourceFilter = ref("");
+const collapsedChapters = ref<Record<string, boolean>>({});
+const groupedPoints = computed(() => {
+  const groups = new Map<string, Schema["KnowledgePoint"][]>();
+  for (const point of filteredPoints.value) {
+    const chapter = point.chapter?.trim() || "未分类";
+    const list = groups.get(chapter);
+    if (list) list.push(point);
+    else groups.set(chapter, [point]);
+  }
+  return Array.from(groups.entries()).map(([chapter, items]) => ({
+    chapter,
+    items,
+    includedCount: items.filter((item) => item.included).length,
+  }));
+});
+const allChaptersCollapsed = computed(
+  () =>
+    groupedPoints.value.length > 0 &&
+    groupedPoints.value.every((group) => isChapterCollapsed(group.chapter)),
+);
+function isChapterCollapsed(chapter: string) {
+  if (kpSearch.value.trim()) return false;
+  return collapsedChapters.value[chapter] === true;
+}
+function toggleChapter(chapter: string) {
+  collapsedChapters.value = {
+    ...collapsedChapters.value,
+    [chapter]: !collapsedChapters.value[chapter],
+  };
+}
+function toggleAllChapters() {
+  const nextCollapsed = !allChaptersCollapsed.value;
+  const next: Record<string, boolean> = {};
+  for (const group of groupedPoints.value) {
+    next[group.chapter] = nextCollapsed;
+  }
+  collapsedChapters.value = next;
+}
+
 const readyFiles = computed(
   () =>
     new Map(
@@ -214,6 +263,7 @@ function formatFileSize(bytes: number) {
 
 function removeSelectedFile(index: number) {
   files.value = files.value.filter((_, idx) => idx !== index);
+  refreshQueue();
   uploadKey.value = files.value.length ? crypto.randomUUID() : "";
   if (!files.value.length && fileInput.value) fileInput.value.value = "";
 }
@@ -258,8 +308,11 @@ function formatError(cause: unknown, fallback: string) {
 watch(
   () => selected.value?.id,
   () => {
+    collapsedChapters.value = {};
     kpSearch.value = "";
     sourceFilter.value = "";
+    jobDetails.value = {};
+    fileErrors.value.clear();
     files.value = [];
     rowRecovery.value = null;
     uploadConsentRecovery.value = false;
@@ -293,13 +346,82 @@ useDraftGuard(
   () => !!files.value.length || knowledgeDirty(),
   "已选文件或知识点修改尚未提交，确定放弃并离开吗？",
 );
-function setFiles(selection: FileList | null) {
-  files.value = Array.from(selection ?? []);
-  uploadKey.value = crypto.randomUUID();
-  uploadError.value = "";
+const checkingFiles = ref(false);
+const fileErrors = ref(new Map<File, string>());
+const validFiles = computed(() =>
+  files.value.filter((file) => !fileErrors.value.has(file)).slice(0, 5),
+);
+const jobDetails = ref<Record<string, Schema["Job"]>>({});
+const hashes = new WeakMap<File, string>();
+async function setFiles(selection: FileList | null) {
+  if (!selection?.length || uploading.value || checkingFiles.value) return;
+  const course = selected.value?.id;
+  const queue = [...files.value, ...Array.from(selection)];
+  if (fileInput.value) fileInput.value.value = "";
+  const problems = new Map<File, string>();
+  const seen = new Set<string>();
+  checkingFiles.value = true;
+  try {
+    for (const file of queue) {
+      if (course !== selected.value?.id) return;
+      if (!file.size || file.size > 20 * 1024 * 1024) {
+        problems.set(file, "文件为空或超过 20 MiB");
+        continue;
+      }
+      try {
+        let digest = hashes.get(file);
+        if (!digest) {
+          const bytes = await file.arrayBuffer();
+          if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-")
+            throw Error();
+          digest = Array.from(
+            new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+          ).join(".");
+          const pdf = await import("pdfjs-dist");
+          pdf.GlobalWorkerOptions.workerSrc = (
+            await import("pdfjs-dist/build/pdf.worker.min.mjs?url")
+          ).default;
+          const loading = pdf.getDocument({
+            data: bytes,
+          });
+          try {
+            const doc = await loading.promise;
+            if (doc.numPages > 50) {
+              problems.set(file, "超过 50 页");
+              continue;
+            }
+          } finally {
+            await loading.destroy();
+          }
+          hashes.set(file, digest);
+        }
+        if (seen.has(digest)) problems.set(file, "队列内重复");
+        seen.add(digest);
+      } catch {
+        problems.set(file, "无效或受密码保护的 PDF");
+      }
+    }
+    if (course !== selected.value?.id) return;
+    files.value = queue;
+    fileErrors.value = problems;
+    uploadKey.value = crypto.randomUUID();
+    uploadError.value = "";
+  } finally {
+    checkingFiles.value = false;
+  }
 }
 function selectFiles(event: Event) {
-  setFiles((event.target as HTMLInputElement).files);
+  void setFiles((event.target as HTMLInputElement).files);
+}
+function refreshQueue() {
+  const seen = new Set<string>();
+  for (const file of files.value) {
+    const hash = hashes.get(file);
+    if (!hash) continue;
+    if (seen.has(hash)) fileErrors.value.set(file, "队列内重复");
+    else fileErrors.value.delete(file);
+    seen.add(hash);
+  }
 }
 function dropFiles(event: DragEvent) {
   dragging.value = false;
@@ -309,19 +431,21 @@ function dropFiles(event: DragEvent) {
 }
 async function upload() {
   const id = selected.value?.id;
-  if (!id || !files.value.length || uploading.value) return;
+  if (!id || !validFiles.value.length || uploading.value || checkingFiles.value)
+    return;
   uploading.value = true;
   uploadError.value = "";
   jobNotice.value = "";
   failedJob.value = null;
   uploadConsentRecovery.value = false;
   try {
-    const receipt = await uploadDocuments(id, files.value, uploadKey.value);
+    const batch = validFiles.value;
+    const receipt = await uploadDocuments(id, batch, uploadKey.value);
     notifyJobSubmitted();
     if (id !== selected.value?.id) return;
     if (fileInput.value) fileInput.value.value = "";
-    files.value = [];
-    uploadKey.value = "";
+    files.value = files.value.filter((f) => !batch.includes(f));
+    uploadKey.value = crypto.randomUUID();
     activeJobIds.value = Array.from(
       new Set([
         ...activeJobIds.value,
@@ -665,6 +789,17 @@ watch(
       ]);
       if (!active) return;
       materials.value = nextMaterials;
+      for (const item of nextMaterials.filter(
+        (m) => m.status === "failed" && m.jobId && !jobDetails.value[m.jobId],
+      )) {
+        const id = item.jobId;
+        if (id)
+          void getJob(id)
+            .then((job) => {
+              if (active) jobDetails.value[id] = job;
+            })
+            .catch(() => {});
+      }
       if (
         failedJob.value &&
         !nextMaterials.some(
@@ -718,7 +853,13 @@ watch(
     if (!ids.length || mockEnabled) return;
     async function tick() {
       try {
-        const results = await Promise.all(ids.map((id) => getJob(id)));
+        const calls = await Promise.allSettled(ids.map((id) => getJob(id)));
+        const results = calls.flatMap((r) =>
+          r.status === "fulfilled" ? [r.value] : [],
+        );
+        if (active)
+          for (const item of results) jobDetails.value[item.jobId] = item;
+        if (!results.length) throw Error("无法读取处理进度，正在重试。");
         if (!active) return;
         activeJobs.value = results.filter(
           (item) => item.status === "pending" || item.status === "running",
@@ -738,11 +879,14 @@ watch(
         if (activeJobs.value.length < results.length) {
           reload.value++;
         }
-        if (activeJobs.value.length > 0) {
+        if (activeJobs.value.length > 0 || results.length < ids.length) {
           timer = setTimeout(tick, 2000);
         }
       } catch (cause) {
-        if (active) error.value = formatError(cause, "暂时无法恢复任务状态。");
+        if (active) {
+          jobNotice.value = formatError(cause, "读取进度失败，正在重试。");
+          timer = setTimeout(tick, 5000);
+        }
       }
     }
     void tick();
@@ -902,12 +1046,14 @@ const statuses = {
             /></span>
             <div>
               <strong>上传新资料</strong
-              ><span class="ep-muted">PDF · ≤ 20 MiB · ≤ 50 页</span>
+              ><span class="ep-muted"
+                >每批最多 5 份 PDF · 每份 ≤ 20 MiB · ≤ 50 页</span
+              >
             </div>
             <button
               type="button"
               class="tone-teal"
-              :disabled="uploading"
+              :disabled="uploading || checkingFiles"
               @click="fileInput?.click()"
             >
               选择 PDF
@@ -917,10 +1063,21 @@ const statuses = {
               type="file"
               accept=".pdf,application/pdf"
               multiple
-              :disabled="uploading"
+              :disabled="uploading || checkingFiles"
               @change="selectFiles"
               hidden
             />
+          </div>
+          <div v-if="files.length" class="ep-card-head">
+            <small class="ep-muted">待上传资料 {{ files.length }} / 5</small>
+            <button
+              type="button"
+              class="ep-btn-sm tone-danger"
+              :disabled="uploading || checkingFiles"
+              @click="clearSelectedFiles"
+            >
+              清空已选
+            </button>
           </div>
           <ul v-if="files.length" class="ep-list" aria-label="待上传文件">
             <li
@@ -931,35 +1088,41 @@ const statuses = {
               <span>
                 <strong>{{ file.name }}</strong>
                 <small class="ep-muted">
-                  · {{ formatFileSize(file.size) }}</small
+                  · {{ formatFileSize(file.size) }} ·
+                  {{
+                    fileErrors.get(file) ||
+                    (!validFiles.includes(file)
+                      ? "等待下一批"
+                      : materials.some((m) => m.fileName === file.name)
+                        ? "有同名资料，请核对"
+                        : "待上传")
+                  }}</small
                 >
               </span>
               <button
                 type="button"
                 class="ep-btn-sm tone-danger"
-                :disabled="uploading"
+                :disabled="uploading || checkingFiles"
                 @click="removeSelectedFile(index)"
               >
                 移除
               </button>
             </li>
           </ul>
-          <div v-if="files.length" class="ep-actions">
-            <button
-              type="button"
-              class="ep-btn-sm tone-danger"
-              :disabled="uploading"
-              @click="clearSelectedFiles"
-            >
-              清空已选（{{ files.length }} 份）
-            </button>
-          </div>
           <button
             class="primary"
             type="submit"
-            :disabled="uploading || !files.length"
+            :disabled="uploading || checkingFiles || !validFiles.length"
           >
-            {{ uploading ? "正在提交…" : "上传资料" }}
+            {{
+              checkingFiles
+                ? "正在检查文件…"
+                : uploading
+                  ? "正在提交…"
+                  : files.length
+                    ? "上传有效资料（" + validFiles.length + " 份）"
+                    : "上传资料"
+            }}
           </button>
           <p v-if="uploadError" class="ep-error" role="alert">
             {{ uploadError }}
@@ -975,7 +1138,7 @@ const statuses = {
           </div>
         </form>
 
-        <article class="ep-card">
+        <article class="ep-card materials-docs-card">
           <header class="ep-card-head">
             <h2>已上传资料</h2>
             <span class="ep-badge">{{ materials.length }} 份</span>
@@ -996,6 +1159,37 @@ const statuses = {
                     statuses[item.status]
                   }}</span>
                 </div>
+                <p
+                  v-if="
+                    item.jobId &&
+                    jobDetails[item.jobId] &&
+                    item.status !== 'ready'
+                  "
+                  class="ep-muted"
+                >
+                  {{ describeJob(jobDetails[item.jobId]) }}
+                  {{ jobDetails[item.jobId].error?.message }}
+                  <button
+                    v-if="jobDetails[item.jobId].canRetry"
+                    :disabled="opBusy"
+                    @click="handleRetryJob(item.jobId)"
+                  >
+                    仅重试这份
+                  </button>
+                </p>
+                <div v-if="item.status === 'ready'" class="ep-actions">
+                  <small
+                    >关联
+                    {{ sources.find((s) => s.id === item.id)?.count ?? 0 }}
+                    个知识点</small
+                  ><RouterLink
+                    :to="{
+                      path: '/learning',
+                      query: { course: selected.id, material: item.id },
+                    }"
+                    >继续阅读</RouterLink
+                  >
+                </div>
                 <small v-if="item.pageCount" class="ep-muted"
                   >{{ item.pageCount }} 页</small
                 >
@@ -1005,7 +1199,22 @@ const statuses = {
                   role="status"
                 >
                   第
-                  {{ item.unparsedPages.join("、") }}
+                  <template
+                    v-for="(number, idx) in item.unparsedPages"
+                    :key="number"
+                    ><template v-if="idx > 0">、</template
+                    ><RouterLink
+                      :to="{
+                        path: '/learning',
+                        query: {
+                          course: selected.id,
+                          material: item.id,
+                          page: number,
+                        },
+                      }"
+                      >{{ number }}</RouterLink
+                    ></template
+                  >
                   页未识别到可用正文；其他已解析页面仍可阅读。
                 </p>
                 <div
@@ -1135,210 +1344,186 @@ const statuses = {
         </article>
       </div>
       <article id="knowledge-review" class="ep-card materials-knowledge">
-        <header class="ep-card-head">
-          <h2 class="ep-row">
-            <Collection class="ep-icon" aria-hidden="true" />知识结构
-          </h2>
-          <div v-if="!mockEnabled" class="ep-actions">
-            <button
-              type="button"
-              class="tone-teal"
-              :aria-expanded="knowledgeFormOpen"
-              aria-controls="knowledge-editor"
-              :disabled="opBusy"
-              @click="toggleEditor"
-            >
-              {{ knowledgeFormOpen ? "收起编辑器" : "添加知识点" }}
-            </button>
-          </div>
-        </header>
-        <p v-if="pointNotice" role="status" class="ep-banner">
-          {{ pointNotice }}
-        </p>
-        <form
-          v-if="!mockEnabled"
-          v-show="knowledgeFormOpen"
-          id="knowledge-editor"
-          class="ep-fields materials-editor"
-          @submit.prevent="saveKnowledgePoint"
-        >
-          <h3>{{ editingPoint ? "编辑知识点" : "新增手动知识点" }}</h3>
-          <p v-if="editorError" role="alert" class="ep-error">
-            {{ editorError }}
-          </p>
-          <div v-if="editConflict" class="ep-fields">
-            最新内容 · {{ editConflict.chapter }} / {{ editConflict.title }}
-            <KnowledgeText :text="editConflict.description" />
-            <button
-              type="button"
-              @click="
-                editingPoint = editConflict;
-                if (!sourcesChanged) draftSources = [...editConflict.sources];
-                editConflict = undefined;
-                editorError = '';
-              "
-            >
-              保留我的输入，核对后重新保存
-            </button>
-            <button type="button" @click="startKnowledgeEdit(editConflict)">
-              载入最新内容
-            </button>
-          </div>
-          <label
-            >知识点标题<input v-model="newKpTitle" maxlength="120" required
-          /></label>
-          <label>章节<input v-model="newKpChapter" maxlength="120" /></label>
-          <label
-            >说明（支持 Markdown 和 LaTeX）<textarea
-              v-model="newKpDesc"
-              rows="2"
-              maxlength="2000"
-            />
-          </label>
-          <div v-if="newKpDesc.trim()" class="kp-preview">
-            <small class="ep-muted">说明预览</small
-            ><KnowledgeText :text="newKpDesc" />
-          </div>
-          <small v-if="sourcesChanged && draftSources.some((s) => !s.valid)"
-            >来源变更后，保存时会一并移除失效引用。</small
-          >
-          <div class="kp-footer">
-            <div class="kp-citations">
-              <span
-                v-for="source in draftSources"
-                :key="source.chunkId"
-                class="kp-citation"
-              >
-                <span class="source-pill" :title="source.fileName"
-                  >{{ sourceLabel(source)
-                  }}{{ source.valid ? "" : " · 已失效" }}</span
-                >
-                <button
-                  type="button"
-                  class="ep-btn-sm"
-                  :disabled="opBusy"
-                  @click="removeDraftSource(source.chunkId)"
-                >
-                  移出引用
-                </button>
+        <div class="knowledge-panel-top">
+          <header class="ep-card-head">
+            <div class="ep-row">
+              <h2 class="ep-row">
+                <Collection class="ep-icon" aria-hidden="true" />知识结构
+              </h2>
+              <span v-if="shownPoints.length" class="ep-badge">
+                {{ shownPoints.length }} 项
               </span>
             </div>
-            <div class="kp-buttons">
+            <div v-if="!mockEnabled" class="ep-actions">
               <button
-                type="submit"
-                class="primary"
-                :disabled="opBusy || !!editConflict || !newKpTitle.trim()"
+                type="button"
+                class="ep-btn-sm tone-teal"
+                aria-haspopup="dialog"
+                :aria-expanded="knowledgeFormOpen"
+                aria-controls="knowledge-editor"
+                :disabled="opBusy"
+                @click="toggleEditor"
               >
-                {{ opBusy ? "保存中…" : "保存" }}
-              </button>
-              <button type="button" :disabled="opBusy" @click="closeEditor">
-                取消
+                {{ knowledgeFormOpen ? "收起编辑器" : "添加知识点" }}
               </button>
             </div>
-          </div>
-        </form>
-        <div v-if="shownPoints.length" class="materials-kp-filter">
-          <input
-            v-model="kpSearch"
-            type="search"
-            class="ep-control"
-            aria-label="筛选知识点或章节"
-            placeholder="筛选知识点或章节…"
-          />
-          <small class="ep-muted">{{ filteredPoints.length }} 个知识点</small>
-        </div>
-        <div
-          v-if="shownPoints.length"
-          class="kp-sources"
-          role="group"
-          aria-label="按资料来源筛选知识点"
-        >
-          <button
-            v-for="item in sources"
-            :key="item.id"
-            type="button"
-            :aria-pressed="sourceFilter === item.id"
-            :title="item.name"
-            @click="sourceFilter = item.id"
-          >
-            <span>{{ item.name }}</span
-            ><small>{{ item.count }}</small>
-          </button>
-        </div>
-        <p v-if="!shownPoints.length && !loading" class="ep-empty">
-          暂无知识点
-        </p>
-        <p v-else-if="!filteredPoints.length" class="ep-empty">
-          没有匹配的知识点
-        </p>
-        <ul v-else class="ep-list">
-          <li
-            v-for="point in filteredPoints"
-            :key="point.id"
-            class="materials-knowledge-row"
-          >
-            <small class="ep-muted">{{ point.chapter }}</small>
-            <strong>{{ point.title }}</strong>
-            <KnowledgeText
-              v-if="point.description"
-              class="ep-muted"
-              :text="point.description"
-            />
-            <div class="kp-footer">
-              <div v-if="!mockEnabled" class="kp-buttons">
-                <button
-                  type="button"
-                  class="ep-btn-sm"
-                  :disabled="opBusy || editingPoint?.id === point.id"
-                  @click="startKnowledgeEdit(point)"
-                >
-                  编辑
-                </button>
-                <KnowledgeDelete
-                  :point="point"
-                  :disabled="opBusy || editingPoint?.id === point.id"
-                  @deleted="deletedPoint"
-                />
-              </div>
-              <div class="materials-source-links">
-                <template v-for="source in point.sources" :key="source.chunkId">
-                  <RouterLink
-                    v-if="source.valid"
-                    class="source-pill"
-                    :title="source.fileName"
-                    :to="{
-                      path: '/learning',
-                      query: {
-                        course: selected?.id,
-                        material: source.materialId,
-                        page: source.page,
-                        ...(mockEnabled ? {} : { chunk: source.chunkId }),
-                      },
-                    }"
-                    >{{ sourceLabel(source) }}</RouterLink
-                  >
-                  <span v-else class="ep-badge"
-                    >{{ sourceLabel(source) }} · 已失效</span
-                  >
-                </template>
-              </div>
-            </div>
-          </li>
-        </ul>
-        <details v-if="legacyPoints.length && !mockEnabled" class="kp-legacy">
-          <summary>旧版已移除的记录 · {{ legacyPoints.length }}</summary>
-          <p class="ep-muted">
-            这些记录已不参与复习。可逐条确认，从服务器永久删除。
+          </header>
+          <p v-if="pointNotice" role="status" class="ep-banner">
+            {{ pointNotice }}
           </p>
-          <div class="kp-footer" v-for="point in legacyPoints" :key="point.id">
-            <span>{{ point.title }}</span
-            ><KnowledgeDelete
-              :point="point"
-              :disabled="opBusy"
-              @deleted="deletedPoint"
+          <div v-if="shownPoints.length" class="materials-kp-filter">
+            <input
+              v-model="kpSearch"
+              type="search"
+              class="ep-control"
+              aria-label="筛选知识点或章节"
+              placeholder="筛选知识点或章节…"
             />
+            <small class="ep-muted">{{ filteredPoints.length }} 个知识点</small>
+            <button
+              v-if="groupedPoints.length > 1 && !kpSearch.trim()"
+              type="button"
+              class="ep-btn-sm kp-collapse-all"
+              @click="toggleAllChapters"
+            >
+              {{ allChaptersCollapsed ? "展开全部章节" : "折叠全部章节" }}
+            </button>
           </div>
-        </details>
+          <div
+            v-if="shownPoints.length"
+            class="kp-sources"
+            role="group"
+            aria-label="按资料来源筛选知识点"
+          >
+            <button
+              v-for="item in sources"
+              :key="item.id"
+              type="button"
+              :aria-pressed="sourceFilter === item.id"
+              :title="item.name"
+              @click="sourceFilter = item.id"
+            >
+              <span>{{ item.name }}</span
+              ><small>{{ item.count }}</small>
+            </button>
+          </div>
+        </div>
+        <div class="knowledge-scroll-body">
+          <p v-if="!shownPoints.length && !loading" class="ep-empty">
+            暂无知识点
+          </p>
+          <p v-else-if="!filteredPoints.length" class="ep-empty">
+            没有匹配的知识点
+          </p>
+          <div v-else class="kp-chapters">
+            <section
+              v-for="group in groupedPoints"
+              :key="group.chapter"
+              class="kp-chapter-group"
+            >
+              <button
+                type="button"
+                class="kp-chapter-header"
+                :aria-expanded="!isChapterCollapsed(group.chapter)"
+                :disabled="!!kpSearch.trim()"
+                @click="toggleChapter(group.chapter)"
+              >
+                <ArrowDown
+                  class="ep-icon kp-chapter-chevron"
+                  :class="{ 'is-collapsed': isChapterCollapsed(group.chapter) }"
+                  aria-hidden="true"
+                />
+                <span class="kp-chapter-title">{{ group.chapter }}</span>
+                <span class="kp-chapter-count">
+                  {{ group.items.length }} 项
+                </span>
+              </button>
+              <ul
+                v-show="!isChapterCollapsed(group.chapter)"
+                class="ep-list kp-chapter-list"
+              >
+                <li
+                  v-for="point in group.items"
+                  :key="point.id"
+                  class="materials-knowledge-row"
+                >
+                  <div class="kp-row-content">
+                    <div class="kp-row-top">
+                      <div class="kp-row-title-wrap">
+                        <strong class="kp-row-title">{{ point.title }}</strong>
+                      </div>
+                      <div v-if="!mockEnabled" class="kp-row-actions">
+                        <button
+                          type="button"
+                          class="kp-ghost-btn"
+                          :disabled="opBusy || editingPoint?.id === point.id"
+                          @click="startKnowledgeEdit(point)"
+                        >
+                          编辑
+                        </button>
+                        <KnowledgeDelete
+                          :point="point"
+                          :disabled="opBusy || editingPoint?.id === point.id"
+                          @deleted="deletedPoint"
+                        />
+                      </div>
+                    </div>
+                    <KnowledgeText
+                      v-if="point.description"
+                      class="kp-row-desc"
+                      :text="point.description"
+                    />
+                    <div v-if="point.sources.length" class="kp-row-sources">
+                      <template
+                        v-for="source in point.sources"
+                        :key="source.chunkId"
+                      >
+                        <RouterLink
+                          v-if="source.valid"
+                          class="kp-source-chip"
+                          :title="source.fileName"
+                          :to="{
+                            path: '/learning',
+                            query: {
+                              course: selected?.id,
+                              material: source.materialId,
+                              page: source.page,
+                              ...(mockEnabled ? {} : { chunk: source.chunkId }),
+                            },
+                          }"
+                          ><Document class="ep-icon" aria-hidden="true" />{{
+                            sourceLabel(source)
+                          }}</RouterLink
+                        >
+                        <span v-else class="kp-source-chip is-invalid"
+                          >{{ sourceLabel(source) }} · 已失效</span
+                        >
+                      </template>
+                    </div>
+                  </div>
+                </li>
+              </ul>
+            </section>
+          </div>
+          <details v-if="legacyPoints.length && !mockEnabled" class="kp-legacy">
+            <summary>旧版已移除的记录 · {{ legacyPoints.length }}</summary>
+            <p class="ep-muted">
+              这些记录已不参与复习。可逐条确认，从服务器永久删除。
+            </p>
+            <div
+              class="kp-footer"
+              v-for="point in legacyPoints"
+              :key="point.id"
+            >
+              <span>{{ point.title }}</span
+              ><KnowledgeDelete
+                :point="point"
+                :disabled="opBusy"
+                @deleted="deletedPoint"
+              />
+            </div>
+          </details>
+        </div>
       </article>
     </div>
 
@@ -1350,103 +1535,220 @@ const statuses = {
         >
       </div>
     </article>
-    <article
-      v-if="!mockEnabled && selected"
-      class="ep-card ep-fields materials-search"
+    <dialog
+      class="knowledge-dialog ep-card"
+      ref="knowledgeDialog"
+      aria-labelledby="kp-title"
+      @cancel.prevent="!opBusy && toggleEditor()"
+      @click.self="!opBusy && toggleEditor()"
     >
-      <h2>检索课程资料原文</h2>
-      <form class="ep-actions" @submit.prevent="runSourceSearch()">
-        <input
-          v-model="searchQuery"
-          class="ep-control"
-          placeholder="输入关键词定位课程讲义页码"
-        />
-        <button
-          type="submit"
-          class="primary"
-          :disabled="searching || !searchQuery.trim()"
+      <form
+        v-if="!mockEnabled"
+        v-show="knowledgeFormOpen"
+        id="knowledge-editor"
+        class="ep-fields knowledge-dialog-form"
+        @submit.prevent="saveKnowledgePoint"
+      >
+        <header class="ep-card-head">
+          <h3 id="kp-title">
+            {{ editingPoint ? "编辑知识点" : "新增手动知识点" }}
+          </h3>
+          <button
+            type="button"
+            class="kp-dialog-close"
+            aria-label="关闭窗口"
+            :disabled="opBusy"
+            @click="toggleEditor()"
+          >
+            <Close class="ep-icon" aria-hidden="true" />
+          </button>
+        </header>
+        <p v-if="editorError" role="alert" class="ep-error">
+          {{ editorError }}
+        </p>
+        <div v-if="editConflict" class="ep-fields">
+          最新内容 · {{ editConflict.chapter }} / {{ editConflict.title }}
+          <KnowledgeText :text="editConflict.description" />
+          <button
+            type="button"
+            @click="
+              editingPoint = editConflict;
+              if (!sourcesChanged) draftSources = [...editConflict.sources];
+              editConflict = undefined;
+              editorError = '';
+            "
+          >
+            保留我的输入，核对后重新保存
+          </button>
+          <button type="button" @click="startKnowledgeEdit(editConflict)">
+            载入最新内容
+          </button>
+        </div>
+        <label
+          >知识点标题<input v-model="newKpTitle" maxlength="120" required
+        /></label>
+        <label>章节<input v-model="newKpChapter" maxlength="120" /></label>
+        <label
+          >说明（支持 Markdown 和 LaTeX）<textarea
+            v-model="newKpDesc"
+            rows="2"
+            maxlength="2000"
+          />
+        </label>
+        <div v-if="newKpDesc.trim()" class="kp-preview">
+          <small class="ep-muted">说明预览</small
+          ><KnowledgeText :text="newKpDesc" />
+        </div>
+        <small v-if="sourcesChanged && draftSources.some((s) => !s.valid)"
+          >来源变更后，保存时会一并移除失效引用。</small
         >
-          {{ searching ? "正在检索…" : "检索来源" }}
-        </button>
-      </form>
-      <ul v-if="searchHits.length" class="ep-list">
-        <li
-          v-for="hit in searchHits"
-          :key="hit.chunkId"
-          class="ep-row-card ep-fields"
-        >
-          <p>{{ hit.text }}</p>
-          <div class="ep-actions">
-            <RouterLink
-              v-if="hit.source.valid"
-              class="ep-button ep-btn-sm tone-teal"
-              :to="{
-                path: '/learning',
-                query: {
-                  course: selected?.id,
-                  material: hit.source.materialId,
-                  page: hit.source.page,
-                  chunk: hit.source.chunkId,
-                },
-              }"
-              >{{ hit.source.fileName }} · P.{{ hit.source.page }}</RouterLink
+        <div class="kp-footer">
+          <div class="kp-citations">
+            <span
+              v-for="source in draftSources"
+              :key="source.chunkId"
+              class="kp-citation"
             >
+              <span class="source-pill" :title="source.fileName"
+                >{{ sourceLabel(source)
+                }}{{ source.valid ? "" : " · 已失效" }}</span
+              >
+              <button
+                type="button"
+                class="ep-btn-sm"
+                :disabled="opBusy"
+                @click="removeDraftSource(source.chunkId)"
+              >
+                移出引用
+              </button>
+            </span>
+          </div>
+          <div class="kp-buttons">
             <button
-              v-if="hit.source.valid"
-              type="button"
-              class="ep-btn-sm tone-indigo"
-              :disabled="
-                opBusy ||
-                draftSources.some((source) => source.chunkId === hit.chunkId)
-              "
-              @click="addDraftSource(hit.source)"
+              type="submit"
+              class="primary"
+              :disabled="opBusy || !!editConflict || !newKpTitle.trim()"
             >
-              引用到{{ editingPoint ? "当前知识点" : "新知识点" }}
+              {{ opBusy ? "保存中…" : "保存" }}
+            </button>
+            <button type="button" :disabled="opBusy" @click="toggleEditor">
+              取消
             </button>
           </div>
-        </li>
-      </ul>
-      <p v-if="searchError" role="alert">{{ searchError }}</p>
-      <p v-else-if="searchTotal === 0" role="status">未找到相关来源。</p>
-      <div
-        v-if="searchTotal !== null && nextSearchOffset < searchTotal"
-        class="ep-actions"
+        </div>
+      </form>
+      <div id="kp-search-target"></div>
+    </dialog>
+    <Teleport to="#kp-search-target" :disabled="!knowledgeFormOpen">
+      <article
+        v-if="!mockEnabled && selected"
+        class="ep-card ep-fields materials-search"
       >
-        <button
-          type="button"
-          :disabled="searching"
-          @click="runSourceSearch(nextSearchOffset)"
+        <h2>检索课程资料原文</h2>
+        <form class="ep-actions" @submit.prevent="runSourceSearch()">
+          <input
+            v-model="searchQuery"
+            class="ep-control"
+            placeholder="输入关键词定位课程讲义页码"
+          />
+          <button
+            type="submit"
+            class="primary"
+            :disabled="searching || !searchQuery.trim()"
+          >
+            {{ searching ? "正在检索…" : "检索来源" }}
+          </button>
+        </form>
+        <ul v-if="searchHits.length" class="ep-list">
+          <li
+            v-for="hit in searchHits"
+            :key="hit.chunkId"
+            class="ep-row-card ep-fields"
+          >
+            <p>{{ hit.text }}</p>
+            <div class="ep-actions">
+              <RouterLink
+                v-if="hit.source.valid"
+                class="ep-button ep-btn-sm tone-teal"
+                :to="{
+                  path: '/learning',
+                  query: {
+                    course: selected?.id,
+                    material: hit.source.materialId,
+                    page: hit.source.page,
+                    chunk: hit.source.chunkId,
+                  },
+                }"
+                >{{ hit.source.fileName }} · P.{{ hit.source.page }}</RouterLink
+              >
+              <button
+                v-if="hit.source.valid"
+                type="button"
+                class="ep-btn-sm tone-indigo"
+                :disabled="
+                  opBusy ||
+                  draftSources.some((source) => source.chunkId === hit.chunkId)
+                "
+                @click="addDraftSource(hit.source)"
+              >
+                引用到{{ editingPoint ? "当前知识点" : "新知识点" }}
+              </button>
+            </div>
+          </li>
+        </ul>
+        <p v-if="searchError" role="alert">{{ searchError }}</p>
+        <p v-else-if="searchTotal === 0" role="status">未找到相关来源。</p>
+        <div
+          v-if="searchTotal !== null && nextSearchOffset < searchTotal"
+          class="ep-actions"
         >
-          加载更多
-        </button>
-      </div>
-    </article>
+          <button
+            type="button"
+            :disabled="searching"
+            @click="runSourceSearch(nextSearchOffset)"
+          >
+            加载更多
+          </button>
+        </div>
+      </article></Teleport
+    >
   </section>
 </template>
 
 <style scoped>
 .materials-grid {
   display: grid;
-  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
-  gap: 18px;
+  grid-template-columns: clamp(320px, 32%, 400px) minmax(0, 1fr);
+  gap: 20px;
   margin-top: 16px;
-  align-items: start;
+  align-items: stretch;
 }
 .materials-column {
-  display: grid;
-  gap: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   min-width: 0;
+  min-height: 0;
 }
 .materials-column > .ep-card {
+  margin-top: 0;
+}
+.materials-docs-card {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.materials-docs-card .materials-doc-list {
   margin-top: 0;
 }
 .materials-drop {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   border: 1px dashed color-mix(in srgb, var(--accent) 46%, var(--line));
-  padding: var(--space-6);
+  padding: var(--space-4);
   transition:
     background var(--ease),
     border-color var(--ease);
@@ -1462,31 +1764,34 @@ const statuses = {
 .materials-drop .ep-muted {
   display: block;
 }
+.materials-drop .ep-muted {
+  font-size: var(--text-caption);
+}
 .materials-drop .ep-metric-icon {
-  width: 48px;
-  height: 48px;
+  width: 42px;
+  height: 42px;
   border-radius: var(--radius-panel);
 }
 .materials-doc-list {
   gap: 0;
-  margin-top: 14px;
+  margin-top: 12px;
   border-top: 1px solid var(--line-soft);
 }
 .materials-doc-row {
   display: grid;
-  grid-template-columns: 38px minmax(0, 1fr);
+  grid-template-columns: 36px minmax(0, 1fr);
   align-items: start;
   gap: var(--space-3);
-  padding: 16px 0;
+  padding: 14px 0;
   border-bottom: 1px solid var(--line-soft);
 }
 .materials-doc-row:last-child {
   border-bottom: 0;
 }
 .pdf-badge {
-  width: 38px;
-  height: 38px;
-  border-radius: var(--radius-panel);
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
   background: var(--danger-soft);
@@ -1506,8 +1811,8 @@ const statuses = {
   grid-template-columns: auto minmax(0, 1fr);
   gap: var(--space-3);
   align-items: start;
-  padding: 15px;
-  margin-top: 14px;
+  padding: 14px;
+  margin-top: auto;
 }
 .materials-choice p {
   margin: 5px 0;
@@ -1517,16 +1822,176 @@ const statuses = {
 .materials-choice .ep-actions {
   margin-top: 10px;
 }
-.materials-knowledge > .ep-list {
+.materials-knowledge {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.knowledge-panel-top {
+  flex: none;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.knowledge-scroll-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-top: 10px;
+  padding-right: 4px;
+}
+.kp-chapters {
+  display: grid;
+  gap: 10px;
+}
+.kp-chapter-group {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  overflow: hidden;
+}
+.kp-chapter-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-alt);
+  color: var(--ink);
+  text-align: left;
+  justify-content: flex-start;
+  font-size: var(--text-ui);
+  font-weight: 620;
+}
+.kp-chapter-header:hover {
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface-alt));
+}
+.kp-chapter-chevron {
+  color: var(--muted);
+  transition: transform var(--ease);
+}
+.kp-chapter-chevron.is-collapsed {
+  transform: rotate(-90deg);
+}
+.kp-chapter-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kp-chapter-count {
+  flex: none;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--muted);
+}
+.kp-chapter-list {
   gap: 0;
-  margin-top: 14px;
+  margin-top: 0;
 }
 .materials-knowledge-row {
   display: grid;
-  gap: 4px;
-  padding: 15px 0;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 10px 14px;
   border-block-start: 1px solid var(--line-soft);
   overflow-wrap: anywhere;
+  transition: background var(--ease);
+}
+.materials-knowledge-row:hover {
+  background: color-mix(in srgb, var(--surface-alt) 70%, transparent);
+}
+.kp-row-content {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.kp-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.kp-row-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.kp-row-title {
+  font-size: var(--text-body);
+  line-height: 1.4;
+}
+.kp-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.kp-ghost-btn {
+  min-height: 26px !important;
+  padding: 2px 8px !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  color: var(--muted) !important;
+  font-size: var(--text-caption) !important;
+  font-weight: 500 !important;
+}
+.kp-ghost-btn:not(:disabled):hover {
+  color: var(--accent) !important;
+  background: var(--soft) !important;
+}
+.kp-row-desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-ui);
+  line-height: 1.55;
+}
+.kp-row-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.kp-source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  border: 1px solid var(--line-soft);
+  color: var(--accent);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  text-decoration: none;
+  line-height: 1.4;
+  transition:
+    background var(--ease),
+    border-color var(--ease);
+}
+.kp-source-chip:hover {
+  background: var(--soft);
+  border-color: var(--soft-line);
+}
+.kp-source-chip .ep-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.kp-source-chip.is-invalid {
+  color: var(--muted);
+  cursor: default;
 }
 .materials-knowledge-row p {
   margin: 0;
@@ -1662,9 +2127,66 @@ a.source-pill:hover {
 .ep-row-card .ep-icon {
   color: var(--accent);
 }
+@media (min-width: 971px) and (min-height: 620px) {
+  .materials-grid {
+    height: clamp(560px, calc(100dvh - 188px), 840px);
+  }
+  .materials-column {
+    overflow-y: auto;
+    scrollbar-width: thin;
+    padding-right: 2px;
+  }
+  .materials-knowledge {
+    height: 100%;
+    overflow: hidden;
+  }
+}
 @media (max-width: 970px) {
   .materials-grid {
     grid-template-columns: 1fr;
+    height: auto;
   }
+  .knowledge-scroll-body {
+    overflow: visible;
+    padding-right: 0;
+  }
+}
+
+.knowledge-dialog {
+  width: min(680px, 94vw);
+  max-height: 88dvh;
+  overflow: auto;
+  margin: auto;
+  padding: 20px;
+  color: var(--ink);
+}
+.knowledge-dialog::backdrop {
+  background: rgb(15 23 42 / 0.35);
+}
+.knowledge-dialog-form {
+  margin-top: 0;
+}
+.knowledge-dialog-form h3 {
+  margin: 0;
+}
+.kp-dialog-close {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  border-radius: var(--radius-control);
+}
+.kp-dialog-close:hover {
+  background: var(--surface-alt);
+  color: var(--ink);
+}
+.kp-sources {
+  max-height: 115px;
+  overflow: auto;
 }
 </style>

@@ -626,6 +626,44 @@ class PostgresPlans:
                 raise ContractError("INVALID_INPUT", "学习起点晚于所选课程的开考时间。")
             if payload.mode == "manual_adjustment":
                 previous_tasks = stored_tasks(current)
+                strategy = payload.adjustment_scope
+                added = set(payload.course_ids) - set(current.course_ids)
+                if strategy is not MISSING and (
+                    not set(current.course_ids) <= set(payload.course_ids)
+                    or bool(added) != (strategy == "insert")
+                ):
+                    raise ContractError(
+                        "INVALID_INPUT", "局部调整须保留原有课程，插入时还需选择新课程。"
+                    )
+                if (strategy == "insert") != (payload.minutes_per_point is not MISSING):
+                    raise ContractError("INVALID_INPUT", "仅插入课程时需要设置单个知识点时长。")
+                movable = set()
+                if strategy is not MISSING:
+                    from zoneinfo import ZoneInfo
+
+                    zone = ZoneInfo(time.timezone)
+                    for item in previous_tasks:
+                        if progress[item.task_key].status == "completed":
+                            continue
+                        if not all(
+                            scope.source_available(point, item.kind)
+                            for point in item.knowledge_point_ids
+                        ):
+                            raise ContractError(
+                                "INVALID_STATE", "原计划有失效资料，请先处理或重新规划全部任务。"
+                            )
+                        if (strategy == "overdue" and item.end_at <= now) or (
+                            strategy == "today"
+                            and item.start_at.astimezone(zone).date() == now.astimezone(zone).date()
+                        ):
+                            movable.add(item.task_key)
+                        elif item.start_at < ceil_minute(now):
+                            raise ContractError(
+                                "INVALID_STATE",
+                                "其他任务已有过期或已开始的时段，无法保留原时间。请先处理或重新规划全部任务。",
+                            )
+                    if strategy != "insert" and not movable:
+                        raise ContractError("INVALID_INPUT", "所选范围没有待调整任务。")
                 completed = completion_history(previous_tasks, progress)
                 tasks = []
                 for task in previous_tasks:
@@ -639,7 +677,11 @@ class PostgresPlans:
                         )
                     ):
                         continue
-                    retained = task.start_at if task.start_at >= ceil_minute(now) else None
+                    retained = (
+                        task.start_at
+                        if task.start_at >= ceil_minute(now) and task.task_key not in movable
+                        else None
+                    )
                     tasks.append(
                         ScheduleTask(
                             **task.model_dump(
@@ -667,6 +709,36 @@ class PostgresPlans:
                             else "SOURCE_UNAVAILABLE",
                         )
                     )
+                if strategy == "insert":
+                    for course_id in sorted(added):
+                        points = [
+                            p
+                            for p in scope.points.values()
+                            if p.course_id == course_id and scope.source_available(p.id, "review")
+                        ]
+                        if not points or len(points) + len(tasks) > 200:
+                            raise ContractError(
+                                "INVALID_INPUT",
+                                "新课程需有可复习的知识点，且调整后任务总数不得超过 200。",
+                            )
+                        for point in sorted(points, key=lambda p: p.id):
+                            tasks.append(
+                                ScheduleTask(
+                                    task_key=str(uuid4()),
+                                    course_id=course_id,
+                                    knowledge_point_ids=[point.id],
+                                    title=point.title,
+                                    kind="review",
+                                    reason="在原计划空闲时段插入新课程知识点",
+                                    required=True,
+                                    estimated_minutes=payload.minutes_per_point,
+                                    priority=scope.courses[course_id].priority,
+                                    mastery_score=None,
+                                    dependency_task_keys=[],
+                                    fixed_start_at=None,
+                                    blocked_reason=None,
+                                )
+                            )
                 self._validate_dependencies(tasks, {task.task_key for task in completed})
                 data = schedule_input(courses, time, now, tasks, completed)
                 row = new_draft(
@@ -1041,6 +1113,19 @@ class PostgresPlans:
             if (
                 record.status != "completed"
                 and task.execution_state != "valid"
+                and not (
+                    task.execution_state == "needs_adjustment"
+                    and task.execution_reasons
+                    and set(task.execution_reasons)
+                    <= {
+                        "OVERDUE",
+                        "TASK_OVERLAP",
+                        "BUSY_OVERLAP",
+                        "OUTSIDE_AVAILABILITY",
+                        "DAILY_LIMIT_EXCEEDED",
+                        "FIXED_SLOT_CONFLICT",
+                    }
+                )
                 and payload.status != "not_started"
             ):
                 raise ContractError("INVALID_STATE", "请先处理任务的排期或资料冲突。")

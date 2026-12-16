@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import { canStudy } from "../../workspace/studyLinks";
 import { ref, watch } from "vue";
 import { getCurrentPlan, updateTaskProgress } from "../plan/api";
 import type { components } from "../../types/api.generated";
 import { formatUserError } from "../../workspace/jobPresentation";
+import TaskUndoToast from "../../components/TaskUndoToast.vue";
 const props = defineProps<{
   plan: string;
   taskKey: string;
@@ -20,6 +22,7 @@ const message = ref("");
 const busy = ref(false);
 const editing = ref(false);
 const remaining = ref(1);
+const undoToastMsg = ref("");
 let seq = 0;
 async function load() {
   const token = ++seq;
@@ -36,7 +39,7 @@ async function load() {
       !plan ||
       plan.id !== props.plan ||
       !row ||
-      row.executionState !== "valid" ||
+      !canStudy(row) ||
       row.kind === "optional_diagnostic" ||
       !row.sourceRefs.some((s) => s.valid && s.materialId === props.material)
     ) {
@@ -55,11 +58,20 @@ async function load() {
     if (seq === token) message.value = formatUserError(e, "任务读取失败。");
   }
 }
-watch(() => ({ ...props }), load, { immediate: true });
-async function save(status: "completed" | "in_progress") {
+watch(
+  () => ({ ...props }),
+  () => {
+    undoToastMsg.value = "";
+    void load();
+  },
+  { immediate: true },
+);
+async function save(status: "completed" | "in_progress" | "not_started") {
   if (!task.value || busy.value) return;
   const token = seq;
+  const currentTitle = task.value.title;
   busy.value = true;
+  if (status !== "completed") undoToastMsg.value = "";
   try {
     const result = await updateTaskProgress(
       props.plan,
@@ -70,12 +82,16 @@ async function save(status: "completed" | "in_progress") {
     );
     if (token !== seq) return;
     await load();
-    if (task.value)
-      message.value = result.planImpact.reviewSuggested
-        ? "进度已保存，建议核对计划。"
-        : status === "completed"
-          ? "已完成"
-          : "已保存剩余时间";
+    if (task.value) {
+      message.value =
+        status !== "completed"
+          ? "进度已保存，剩余 " + result.task.remainingMinutes + " 分钟。"
+          : result.planImpact.reviewSuggested
+            ? "进度已保存，建议核对计划。"
+            : "已完成";
+      if (status === "completed")
+        undoToastMsg.value = "已完成「" + currentTitle + "」";
+    }
   } catch (e) {
     if (token === seq) {
       editing.value = false;
@@ -125,9 +141,22 @@ async function save(status: "completed" | "in_progress") {
         </form>
         <button class="primary" :disabled="busy" @click="save('completed')">
           {{ busy ? "保存中…" : "标记完成" }}
-        </button>
-      </template>
+        </button> </template
+      ><button
+        v-else-if="task.undoCompletion"
+        :disabled="busy"
+        @click="save(task.undoCompletion.status)"
+      >
+        撤销完成
+      </button>
     </div>
+    <TaskUndoToast
+      :message="undoToastMsg"
+      :can-undo="Boolean(task?.undoCompletion)"
+      :busy="busy"
+      @undo="task?.undoCompletion && save(task.undoCompletion.status)"
+      @dismiss="undoToastMsg = ''"
+    />
   </div>
 </template>
 <style scoped>

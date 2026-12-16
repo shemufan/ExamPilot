@@ -25,8 +25,11 @@ import {
 import zhCn from "@fullcalendar/core/locales/zh-cn";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
+import { canStudy, taskBadgeTone, taskLabel } from "../../workspace/studyLinks";
+import { createManualAdjustmentDraft } from "./api";
 import { manualPreview } from "./manualPreview";
 import AppSelect from "../../components/AppSelect.vue";
+import TaskUndoToast from "../../components/TaskUndoToast.vue";
 import { useCourses } from "../../workspace/courses";
 import {
   describeJob,
@@ -426,6 +429,8 @@ function resetMove() {
   moveTime.value = shanghaiTimeFormat.format(new Date(task.startAt));
 }
 async function openPanel(kind: Panel) {
+  subset.value = "all";
+  insertCourseIds.value = [];
   panel.value = kind;
   error.value = "";
   notice.value = "";
@@ -648,6 +653,12 @@ const calendar = computed<CalendarOptions>(() => ({
     selectedKey.value = "";
     collapsedTask.value = "";
   },
+  eventDurationEditable: false,
+  eventDrop: ({ event, revert }) => {
+    const target = event.start && new Date(event.start);
+    revert();
+    if (target && !blocked.value) void quickMove(event.id, target);
+  },
   events: [
     ...exams.value.map((e) => ({
       ...e,
@@ -658,6 +669,12 @@ const calendar = computed<CalendarOptions>(() => ({
     })),
     ...calendarTasks.value.map((item) => ({
       id: item.key,
+      startEditable:
+        !mockEnabled &&
+        !showDraft.value &&
+        !viewingHistory.value &&
+        !item.done &&
+        !blocked.value,
       title: item.title,
       start: item.start,
       end: item.end,
@@ -969,6 +986,12 @@ async function handleRejectRemoteDraft() {
   }
 }
 
+const undoToastTaskKey = ref("");
+const undoToastMessage = ref("");
+const undoToastTask = computed(() =>
+  remote.value?.tasks.find((t) => t.taskKey === undoToastTaskKey.value),
+);
+
 async function handleRemoteTaskProgress(
   task: Schema["StudyTask"],
   nextStatus: Schema["TaskStatus"],
@@ -977,6 +1000,10 @@ async function handleRemoteTaskProgress(
   busy.value = true;
   error.value = "";
   notice.value = "";
+  if (nextStatus !== "completed") {
+    undoToastTaskKey.value = "";
+    undoToastMessage.value = "";
+  }
   try {
     const res = await updateTaskProgress(
       remote.value.id,
@@ -996,6 +1023,10 @@ async function handleRemoteTaskProgress(
           ? `进度已更新；建议评估重规划${reasons.length ? `：${reasons.join("；")}` : "。"}`
           : `任务「${task.title}」进度已更新。`;
     await refresh();
+    if (nextStatus === "completed") {
+      undoToastTaskKey.value = task.taskKey;
+      undoToastMessage.value = `已完成「${task.title}」`;
+    }
   } catch (cause) {
     if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT")
       await refresh();
@@ -1040,6 +1071,134 @@ function adjustFirst(event: Event) {
   if (!task || !time) return;
   adjustTaskStart(task, time);
 }
+const quickDialog = ref<HTMLDialogElement>();
+const quickKey = ref("");
+const quickTask = computed(() =>
+  remote.value?.tasks.find((t) => t.taskKey === quickKey.value),
+);
+function inspectTask(key: string) {
+  pickEvent(key);
+  if (mockEnabled || showDraft.value || viewingHistory.value) return;
+  quickKey.value = key;
+  quickDialog.value?.showModal();
+}
+async function quickMove(key: string, when?: Date) {
+  quickDialog.value?.close();
+  pickEvent(key);
+  await openPanel("manual");
+  moveKey.value = key;
+  resetMove();
+  if (when) {
+    moveDay.value = shanghaiDateFormat.format(when);
+    moveTime.value = shanghaiTimeFormat.format(when);
+  }
+}
+const subset = ref<"all" | "overdue" | "today" | "insert">("all");
+const insertCourseIds = ref<string[]>([]);
+const pointMinutes = ref(20);
+const overdueTaskCount = computed(
+  () =>
+    remote.value?.tasks.filter((t) => t.status !== "completed" && t.overdue)
+      .length ?? 0,
+);
+const todayPendingTaskCount = computed(() => {
+  const today = shanghaiDateFormat.format(new Date());
+  return (
+    remote.value?.tasks.filter(
+      (t) =>
+        t.status !== "completed" &&
+        shanghaiDateFormat.format(new Date(t.startAt)) === today,
+    ).length ?? 0
+  );
+});
+const subsetOptions = computed(() => [
+  { value: "all", label: "重新规划全部未完成任务" },
+  {
+    value: "overdue",
+    label: `仅重排逾期任务（${overdueTaskCount.value} 项）`,
+  },
+  {
+    value: "today",
+    label: `仅重排今日剩余任务（${todayPendingTaskCount.value} 项）`,
+  },
+  { value: "insert", label: "保留原安排，插入新课程" },
+]);
+const partialScopeEmpty = computed(
+  () =>
+    (subset.value === "overdue" && overdueTaskCount.value === 0) ||
+    (subset.value === "today" && todayPendingTaskCount.value === 0),
+);
+async function partialPreview() {
+  const plan = remote.value,
+    scope = subset.value;
+  if (!plan || blocked.value || scope === "all" || partialScopeEmpty.value)
+    return;
+  busy.value = true;
+  error.value = "";
+  try {
+    const ids =
+      scope === "insert"
+        ? Array.from(new Set([...plan.courseIds, ...insertCourseIds.value]))
+        : plan.courseIds;
+    if (
+      ids.length > 10 ||
+      (scope === "insert" && ids.length === plan.courseIds.length)
+    )
+      throw new Error("请选择原计划之外的课程，合计不超过 10 门。");
+    const draft = await createManualAdjustmentDraft(
+      ids,
+      plan.id,
+      crypto.randomUUID(),
+      {
+        adjustmentScope: scope,
+        ...(scope === "insert" ? { minutesPerPoint: pointMinutes.value } : {}),
+      },
+    );
+    remoteDraft.value = draft;
+    switchView(true);
+    notice.value = "已生成调整草案，请核对变更后确认发布。";
+    await nextTick();
+    showDecision();
+  } catch (e) {
+    error.value = formatError(e, "无法生成局部调整草案。");
+  } finally {
+    busy.value = false;
+  }
+}
+const changeSummary = computed(() => {
+  const draftVal = remoteDraft.value;
+  if (!draftVal) return [];
+  const rows = draftVal.diff ?? [];
+  const changedKeys = new Set(
+    rows.filter((r) => r.change !== "unchanged").map((r) => r.taskKey),
+  );
+  const unchangedCount = rows.filter((r) => r.change === "unchanged").length;
+  const retained =
+    unchangedCount ||
+    draftVal.tasks.filter(
+      (t) => t.status !== "completed" && !changedKeys.has(t.taskKey),
+    ).length;
+  const rescheduled = rows.filter((r) => r.change === "rescheduled").length;
+  const added = rows.filter((r) => r.change === "added").length;
+  const updated = rows.filter((r) => r.change === "updated").length;
+  const removed = rows.filter((r) => r.change === "removed").length;
+  const unscheduled = rows.filter((r) => r.change === "unscheduled").length;
+  const completed =
+    remote.value?.tasks.filter((t) => t.status === "completed").length ?? 0;
+  const items = [
+    { label: "保留原安排", count: retained },
+    { label: "调整学习时间", count: rescheduled },
+    { label: "新增任务", count: added },
+    { label: "已完成任务", count: completed },
+  ];
+  if (updated) items.push({ label: "更新任务", count: updated });
+  if (removed) items.push({ label: "移除任务", count: removed });
+  if (unscheduled) items.push({ label: "未排入", count: unscheduled });
+  return items;
+});
+const changedDiffRows = computed(() =>
+  (remoteDraft.value?.diff ?? []).filter((r) => r.change !== "unchanged"),
+);
 const executionStateLabels = {
   needs_adjustment: "需调整",
   unavailable: "不可用",
@@ -1063,8 +1222,10 @@ const feasibilityLabels: Record<Schema["Feasibility"], string> = {
 const diffChangeLabels: Record<string, string> = {
   added: "新增",
   removed: "移除",
-  moved: "调整时间",
+  rescheduled: "调整时间",
   updated: "更新",
+  unscheduled: "未排入",
+  unchanged: "保持不变",
 };
 const taskListFilter = ref<"all" | "pending" | "completed">("all");
 const filteredRemoteTasks = computed(() =>
@@ -1174,6 +1335,97 @@ const draftSummary = computed(() => {
         </button>
       </div>
     </header>
+    <dialog ref="quickDialog" class="task-popover" aria-label="任务详情">
+      <div v-if="quickTask" class="ep-fields">
+        <header class="ep-card-head">
+          <h3>{{ quickTask.title }}</h3>
+          <button @click="quickDialog?.close()">关闭</button>
+        </header>
+        <p>
+          {{ shanghaiDateFormat.format(new Date(quickTask.startAt)) }} ·
+          {{ clock(quickTask.startAt) }} – {{ clock(quickTask.endAt) }} ·
+          {{ taskStatusLabels[quickTask.status] }}
+        </p>
+        <p v-if="quickTask.executionState !== 'valid'" class="task-issue">
+          <span class="ep-badge" :data-tone="taskBadgeTone(quickTask)">{{
+            taskLabel(quickTask)
+          }}</span>
+          {{ formatTaskReasons(quickTask.executionReasons) }}
+        </p>
+        <div class="ep-actions">
+          <RouterLink
+            v-if="taskReading(quickTask)"
+            :to="taskReading(quickTask)!"
+            class="ep-button primary"
+            >打开复习资料</RouterLink
+          >
+          <template v-if="quickTask.status !== 'completed'">
+            <button
+              v-if="canStudy(quickTask)"
+              :disabled="busy"
+              @click="
+                quickDialog?.close();
+                handleRemoteTaskProgress(quickTask, 'completed');
+              "
+            >
+              {{ quickTask.overdue ? "补记完成" : "标为完成" }}
+            </button>
+            <button
+              :disabled="blocked"
+              @click="
+                quickMove(
+                  quickTask.taskKey,
+                  new Date(
+                    Math.ceil(
+                      Math.max(Date.now(), Date.parse(quickTask.startAt)) /
+                        60000,
+                    ) *
+                      60000 +
+                      1800000,
+                  ),
+                )
+              "
+            >
+              推迟 30 分钟
+            </button>
+            <button
+              :disabled="blocked"
+              @click="
+                quickMove(
+                  quickTask.taskKey,
+                  new Date(
+                    shanghaiDateFormat.format(new Date(Date.now() + 86400000)) +
+                      'T' +
+                      shanghaiTimeFormat
+                        .format(new Date(quickTask.startAt))
+                        .slice(0, 5) +
+                      ':00+08:00',
+                  ),
+                )
+              "
+            >
+              移至明天
+            </button>
+            <button :disabled="blocked" @click="quickMove(quickTask.taskKey)">
+              调整时间
+            </button>
+          </template>
+          <button
+            v-else-if="quickTask.undoCompletion"
+            :disabled="busy"
+            @click="
+              quickDialog?.close();
+              handleRemoteTaskProgress(
+                quickTask,
+                quickTask.undoCompletion.status,
+              );
+            "
+          >
+            撤销完成
+          </button>
+        </div>
+      </div>
+    </dialog>
     <div v-if="viewingHistory" class="ep-banner ep-card-head">
       <strong
         >正在查看历史版本 V{{
@@ -1341,189 +1593,262 @@ const draftSummary = computed(() => {
         </footer>
       </form>
       <section v-else class="plan-generation">
-        <fieldset
-          class="plan-course-scope"
-          :disabled="busy || loading || !!pendingJobId"
-        >
-          <legend>选择课程 · 已选 {{ selectedPlanCourses.length }} 门</legend>
-          <label v-for="course in courses" :key="course.id">
-            <input v-model="planCourseIds" type="checkbox" :value="course.id" />
-            {{ course.name }}
-            <small>{{
-              course.examAt
-                ? new Date(course.examAt).toLocaleString("zh-CN", {
-                    timeZone: "Asia/Shanghai",
-                    month: "numeric",
-                    day: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })
-                : "未设考试时间"
-            }}</small>
-          </label>
-          <RouterLink v-if="!courses.length" to="/courses"
-            >前往我的课程</RouterLink
-          >
-          <small v-else-if="!planCourseIds.length">请至少选择一门课程。</small>
-          <span v-else-if="consentCheckFailed" role="alert" class="ep-row">
-            授权状态读取失败。
-            <button
-              type="button"
-              class="ep-btn-sm"
-              @click="checkPlanConsent(planCourseIds)"
+        <label v-if="remote && panel === 'planning'"
+          >调整范围
+          <AppSelect
+            v-model="subset"
+            aria-label="调整范围"
+            :options="subsetOptions"
+            :disabled="busy"
+          />
+        </label>
+        <div v-if="subset !== 'all'" class="ep-fields">
+          <p v-if="partialScopeEmpty" class="ep-muted">
+            {{
+              subset === "overdue"
+                ? "当前没有可重排的逾期任务。"
+                : "今天没有待完成的剩余任务。"
+            }}
+          </p>
+          <p v-else class="ep-muted">
+            保留范围外的原任务时间，仅在可用时段内安排变动项，预览确认后生效。
+          </p>
+          <template v-if="subset === 'insert'">
+            <label
+              v-for="course in courses.filter(
+                (c) => !remote?.courseIds.includes(c.id),
+              )"
+              :key="course.id"
+              ><input
+                type="checkbox"
+                v-model="insertCourseIds"
+                :value="course.id"
+              />{{ course.name }}</label
             >
-              重试读取
-            </button>
-          </span>
-          <small v-else-if="planConsentReady === null" role="status"
-            >正在检查授权…</small
-          >
-          <div v-else class="ep-row">
-            <span
-              class="ep-badge"
-              :data-state="planConsentReady ? 'ready' : 'pending'"
-            >
-              {{ planConsentReady ? "已授权" : "所选课程尚未授权" }}
-            </span>
-            <button
-              v-if="alternativePlanConsent"
-              type="button"
-              class="ep-btn-sm tone-teal"
-              @click="applyPlanConsentScope(alternativePlanConsent.courseIds)"
-            >
-              改用已授权课程（{{
-                formatPlanCourseNames(alternativePlanConsent.courseIds)
-              }}）
-            </button>
-            <ConsentAction
-              v-if="!planConsentReady && panel === 'planning'"
-              :action="
-                !timeBlocked && !blocked && availability
-                  ? '生成计划草案'
-                  : undefined
-              "
-              :request-key="
-                JSON.stringify([
-                  planCourseIds,
-                  remote?.id,
-                  availability?.revision,
-                ])
-              "
-              @proceed="grantAndGenerate"
-              class="ep-btn-sm tone-amber"
-              purpose="plan_generation"
-              :courses="selectedPlanCourses"
-              @granted="planConsentGranted"
-            >
-              授权所选课程
-            </ConsentAction>
-          </div>
-        </fieldset>
-
-        <div v-if="checkingTime && !availability" role="status">
-          正在检查考前学习时段…
-        </div>
-        <div
-          v-else-if="timeError || timeIssue"
-          class="ep-banner ep-card-head"
-          role="status"
-        >
-          <span>{{ timeError || timeIssue?.message }}</span>
-          <div class="ep-actions">
-            <RouterLink
-              v-if="timeIssue"
-              class="ep-button ep-btn-sm"
-              :to="
-                timeIssue.target === '/courses' ? '/courses' : availabilityLink
-              "
-            >
-              {{
-                timeIssue.target === "/courses"
-                  ? "设置考试时间"
-                  : "设置学习时段"
-              }}
-            </RouterLink>
-            <button
-              type="button"
-              class="ep-btn-sm"
-              :disabled="checkingTime || busy"
-              @click="checkTime"
-            >
-              重新检查
-            </button>
-          </div>
-        </div>
-
-        <div class="time-summary" v-if="availability && !timeIssue">
-          <strong>可用学习时间</strong
-          ><small>每天最多 {{ availability.dailyLimitMinutes }} 分钟</small>
-          <div v-for="(slot, index) in availability.weeklySlots" :key="index">
-            周{{ "一二三四五六日"[slot.weekday - 1] }} {{ slot.start }} –
-            {{ slot.end }}
-          </div>
-          <small v-if="availability.dateOverrides.length"
-            >另有
-            {{ availability.dateOverrides.length }} 天单独设置了学习时间</small
-          >
-        </div>
-
-        <div
-          v-if="panel === 'settings' || timeIssue?.target !== '/availability'"
-          class="plan-version-links"
-        >
-          <RouterLink
-            v-if="timeIssue?.target !== '/availability'"
-            class="ep-button tone-teal plan-shortcut-btn"
-            :to="availabilityLink"
-            ><Timer
-              class="ep-icon"
-              aria-hidden="true"
-            />配置可用时间</RouterLink
-          >
-          <ConsentAction
-            v-if="panel === 'settings' && selectedPlanCourses.length"
-            class="tone-amber plan-shortcut-btn"
-            purpose="plan_generation"
-            :courses="selectedPlanCourses"
-            @granted="planConsentGranted"
-            ><Lock class="ep-icon" aria-hidden="true" />模型授权</ConsentAction
-          >
-        </div>
-
-        <p v-if="panel === 'planning'" class="panel-hint">
-          {{
-            remote
-              ? "生成草案后，当前计划仍然有效。"
-              : "生成草案后，请核对安排并确认发布。"
-          }}
-        </p>
-        <p v-else class="ep-muted">
-          课程选择仅用于本次规划。学习时间和授权分别保存。
-        </p>
-        <footer>
-          <button :disabled="busy" @click="dismiss">取消</button>
+            <p v-if="courses.every((c) => remote?.courseIds.includes(c.id))">
+              当前没有新课程可插入。
+            </p>
+            <label
+              >每个可复习知识点安排一项必做任务，时长（分钟）<input
+                type="number"
+                min="5"
+                max="120"
+                v-model.number="pointMinutes"
+            /></label>
+          </template>
           <button
-            v-if="panel === 'settings'"
-            class="primary"
-            :disabled="!planCourseIds.length || blocked"
-            @click="saveSettings"
-          >
-            应用设置
-          </button>
-          <button
-            v-else
             class="primary"
             :disabled="
               blocked ||
-              timeBlocked ||
-              !planCourseIds.length ||
-              !planConsentReady
+              partialScopeEmpty ||
+              (subset === 'insert' &&
+                (!insertCourseIds.length ||
+                  !Number.isInteger(pointMinutes) ||
+                  pointMinutes < 5 ||
+                  pointMinutes > 120))
             "
-            @click="startRemoteDraft(remote ? 'replan' : 'initial')"
+            @click="partialPreview"
           >
-            {{ busy ? "正在提交…" : "生成草案" }}
+            预览调整
           </button>
-        </footer>
+        </div>
+        <template v-else>
+          <fieldset
+            class="plan-course-scope"
+            :disabled="busy || loading || !!pendingJobId"
+          >
+            <legend>选择课程 · 已选 {{ selectedPlanCourses.length }} 门</legend>
+            <label v-for="course in courses" :key="course.id">
+              <input
+                v-model="planCourseIds"
+                type="checkbox"
+                :value="course.id"
+              />
+              {{ course.name }}
+              <small>{{
+                course.examAt
+                  ? new Date(course.examAt).toLocaleString("zh-CN", {
+                      timeZone: "Asia/Shanghai",
+                      month: "numeric",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })
+                  : "未设考试时间"
+              }}</small>
+            </label>
+            <RouterLink v-if="!courses.length" to="/courses"
+              >前往我的课程</RouterLink
+            >
+            <small v-else-if="!planCourseIds.length"
+              >请至少选择一门课程。</small
+            >
+            <span v-else-if="consentCheckFailed" role="alert" class="ep-row">
+              授权状态读取失败。
+              <button
+                type="button"
+                class="ep-btn-sm"
+                @click="checkPlanConsent(planCourseIds)"
+              >
+                重试读取
+              </button>
+            </span>
+            <small v-else-if="planConsentReady === null" role="status"
+              >正在检查授权…</small
+            >
+            <div v-else class="ep-row">
+              <span
+                class="ep-badge"
+                :data-state="planConsentReady ? 'ready' : 'pending'"
+              >
+                {{ planConsentReady ? "已授权" : "所选课程尚未授权" }}
+              </span>
+              <button
+                v-if="alternativePlanConsent"
+                type="button"
+                class="ep-btn-sm tone-teal"
+                @click="applyPlanConsentScope(alternativePlanConsent.courseIds)"
+              >
+                改用已授权课程（{{
+                  formatPlanCourseNames(alternativePlanConsent.courseIds)
+                }}）
+              </button>
+              <ConsentAction
+                v-if="!planConsentReady && panel === 'planning'"
+                :action="
+                  !timeBlocked && !blocked && availability
+                    ? '生成计划草案'
+                    : undefined
+                "
+                :request-key="
+                  JSON.stringify([
+                    planCourseIds,
+                    remote?.id,
+                    availability?.revision,
+                  ])
+                "
+                @proceed="grantAndGenerate"
+                class="ep-btn-sm tone-amber"
+                purpose="plan_generation"
+                :courses="selectedPlanCourses"
+                @granted="planConsentGranted"
+              >
+                授权所选课程
+              </ConsentAction>
+            </div>
+          </fieldset>
+
+          <div v-if="checkingTime && !availability" role="status">
+            正在检查考前学习时段…
+          </div>
+          <div
+            v-else-if="timeError || timeIssue"
+            class="ep-banner ep-card-head"
+            role="status"
+          >
+            <span>{{ timeError || timeIssue?.message }}</span>
+            <div class="ep-actions">
+              <RouterLink
+                v-if="timeIssue"
+                class="ep-button ep-btn-sm"
+                :to="
+                  timeIssue.target === '/courses'
+                    ? '/courses'
+                    : availabilityLink
+                "
+              >
+                {{
+                  timeIssue.target === "/courses"
+                    ? "设置考试时间"
+                    : "设置学习时段"
+                }}
+              </RouterLink>
+              <button
+                type="button"
+                class="ep-btn-sm"
+                :disabled="checkingTime || busy"
+                @click="checkTime"
+              >
+                重新检查
+              </button>
+            </div>
+          </div>
+
+          <div class="time-summary" v-if="availability && !timeIssue">
+            <strong>可用学习时间</strong
+            ><small>每天最多 {{ availability.dailyLimitMinutes }} 分钟</small>
+            <div v-for="(slot, index) in availability.weeklySlots" :key="index">
+              周{{ "一二三四五六日"[slot.weekday - 1] }} {{ slot.start }} –
+              {{ slot.end }}
+            </div>
+            <small v-if="availability.dateOverrides.length"
+              >另有
+              {{ availability.dateOverrides.length }}
+              天单独设置了学习时间</small
+            >
+          </div>
+
+          <div
+            v-if="panel === 'settings' || timeIssue?.target !== '/availability'"
+            class="plan-version-links"
+          >
+            <RouterLink
+              v-if="timeIssue?.target !== '/availability'"
+              class="ep-button tone-teal plan-shortcut-btn"
+              :to="availabilityLink"
+              ><Timer
+                class="ep-icon"
+                aria-hidden="true"
+              />配置可用时间</RouterLink
+            >
+            <ConsentAction
+              v-if="panel === 'settings' && selectedPlanCourses.length"
+              class="tone-amber plan-shortcut-btn"
+              purpose="plan_generation"
+              :courses="selectedPlanCourses"
+              @granted="planConsentGranted"
+              ><Lock
+                class="ep-icon"
+                aria-hidden="true"
+              />模型授权</ConsentAction
+            >
+          </div>
+
+          <p v-if="panel === 'planning'" class="panel-hint">
+            {{
+              remote
+                ? "生成草案后，当前计划仍然有效。"
+                : "生成草案后，请核对安排并确认发布。"
+            }}
+          </p>
+          <p v-else class="ep-muted">
+            课程选择仅用于本次规划。学习时间和授权分别保存。
+          </p>
+          <footer>
+            <button :disabled="busy" @click="dismiss">取消</button>
+            <button
+              v-if="panel === 'settings'"
+              class="primary"
+              :disabled="!planCourseIds.length || blocked"
+              @click="saveSettings"
+            >
+              应用设置
+            </button>
+            <button
+              v-else
+              class="primary"
+              :disabled="
+                blocked ||
+                timeBlocked ||
+                !planCourseIds.length ||
+                !planConsentReady
+              "
+              @click="startRemoteDraft(remote ? 'replan' : 'initial')"
+            >
+              {{ busy ? "正在提交…" : "生成草案" }}
+            </button>
+          </footer>
+        </template>
       </section>
       <p v-if="error" role="alert" class="ep-error">{{ error }}</p>
     </dialog>
@@ -1646,7 +1971,7 @@ const draftSummary = computed(() => {
                 v-else
                 class="calendar-task-content"
                 type="button"
-                @click="pickEvent(event.id)"
+                @click="inspectTask(event.id)"
                 :title="
                   event.title +
                   ' · ' +
@@ -1689,7 +2014,7 @@ const draftSummary = computed(() => {
             "
             class="ep-muted"
           >
-            “需调整”表示原排期已不符合当前条件。请先手动改期或重新规划，确认发布后再更新进度。
+            逾期或时段冲突的任务仍可复习、补记完成。前置任务或资料有问题时请先处理。
           </p>
           <div
             v-if="!mockEnabled && !showDraft && !viewingHistory && remote"
@@ -1740,8 +2065,8 @@ const draftSummary = computed(() => {
                 {{ task.remainingMinutes }} 分钟）
               </span>
               <span v-if="task.executionState !== 'valid'" class="task-issue">
-                <span class="ep-badge">{{
-                  executionStateLabels[task.executionState]
+                <span class="ep-badge" :data-tone="taskBadgeTone(task)">{{
+                  taskLabel(task)
                 }}</span>
                 {{ formatTaskReasons(task.executionReasons) }}
               </span>
@@ -1765,11 +2090,7 @@ const draftSummary = computed(() => {
                 :to="taskReading(task)!"
                 >打开复习资料</RouterLink
               >
-              <template
-                v-if="
-                  task.executionState === 'valid' && task.status !== 'completed'
-                "
-              >
+              <template v-if="canStudy(task) && task.status !== 'completed'">
                 <button
                   v-if="task.status === 'not_started'"
                   type="button"
@@ -1909,12 +2230,21 @@ const draftSummary = computed(() => {
                 >打开复习资料</RouterLink
               >
               <button
-                v-if="source && source.executionState === 'valid' && !item.done"
+                v-if="source && canStudy(source) && !item.done"
                 class="ep-btn-sm"
                 :disabled="busy"
                 @click="handleRemoteTaskProgress(source, 'completed')"
               >
                 标为已完成
+              </button>
+              <button
+                v-else-if="source?.undoCompletion"
+                :disabled="busy"
+                @click="
+                  handleRemoteTaskProgress(source, source.undoCompletion.status)
+                "
+              >
+                撤销完成
               </button>
               <button
                 v-else
@@ -2042,15 +2372,29 @@ const draftSummary = computed(() => {
                 </ul>
               </div>
             </details>
-            <div v-if="remoteDraft.diff.length">
-              <strong>与现行计划差异：</strong>
-              <ul class="ep-list">
-                <li v-for="diff in remoteDraft.diff" :key="diff.taskKey">
-                  <strong>{{ draftTaskTitle(diff.taskKey) }}</strong> ·
-                  {{ diffChangeLabels[diff.change] ?? diff.change }} ·
-                  {{ diff.reason }}
-                </li>
-              </ul>
+            <div
+              v-if="remoteDraft.diff.length || remote"
+              class="draft-diff-wrap"
+            >
+              <div class="draft-change-summary">
+                <span
+                  v-for="row in changeSummary"
+                  :key="row.label"
+                  class="draft-change-pill"
+                >
+                  {{ row.label }} <strong>{{ row.count }}</strong> 项
+                </span>
+              </div>
+              <template v-if="changedDiffRows.length">
+                <strong>与现行计划差异：</strong>
+                <ul class="ep-list">
+                  <li v-for="diff in changedDiffRows" :key="diff.taskKey">
+                    <strong>{{ draftTaskTitle(diff.taskKey) }}</strong> ·
+                    {{ diffChangeLabels[diff.change] ?? diff.change }} ·
+                    {{ diff.reason }}
+                  </li>
+                </ul>
+              </template>
             </div>
             <p v-if="!canPublish && !busy" class="ep-muted">
               请先调整学习时间或任务安排，再确认发布。
@@ -2154,6 +2498,22 @@ const draftSummary = computed(() => {
         </article>
       </div>
     </div>
+    <TaskUndoToast
+      :message="undoToastMessage"
+      :can-undo="Boolean(undoToastTask?.undoCompletion)"
+      :busy="busy"
+      @undo="
+        undoToastTask?.undoCompletion &&
+        handleRemoteTaskProgress(
+          undoToastTask,
+          undoToastTask.undoCompletion.status,
+        )
+      "
+      @dismiss="
+        undoToastTaskKey = '';
+        undoToastMessage = '';
+      "
+    />
   </section>
 </template>
 
@@ -2424,8 +2784,9 @@ const draftSummary = computed(() => {
   font-weight: 700;
 }
 .plan-tabs span {
-  background: #ffe5ae;
-  color: #794500;
+  background: var(--warning-soft);
+  color: var(--warning);
+  border: 1px solid var(--amber-line);
   border-radius: 12px;
   padding: 1px 6px;
 }
@@ -2480,7 +2841,7 @@ const draftSummary = computed(() => {
 .legend em {
   width: 30px;
   height: 17px;
-  background: #cdd4df;
+  background: var(--input-line);
   border-radius: 16px;
   padding: 2px;
 }
@@ -2708,8 +3069,8 @@ const draftSummary = computed(() => {
   overflow: hidden;
 }
 .agenda-item.picked {
-  background: #f0f5ff;
-  border-color: #ccdffc;
+  background: var(--soft);
+  border-color: var(--soft-line);
 }
 .agenda-pick {
   display: grid;
@@ -2895,8 +3256,9 @@ const draftSummary = computed(() => {
   line-height: 1.6;
 }
 .panel-hint {
-  background: #eef5ff;
-  color: #274a87;
+  background: var(--soft);
+  color: var(--accent);
+  border: 1px solid var(--soft-line);
 }
 .time-summary {
   max-height: 180px;
@@ -2913,8 +3275,9 @@ const draftSummary = computed(() => {
 .plan-panel button.active-version {
   text-align: left;
   height: auto;
-  background: #e9f8f1;
-  color: #14684f;
+  background: var(--positive-soft);
+  color: var(--positive);
+  border-color: var(--teal-line);
 }
 .plan-version-card summary {
   cursor: pointer;
@@ -2939,5 +3302,53 @@ const draftSummary = computed(() => {
 }
 .plan-panel .plan-version-links:has(> :only-child) {
   grid-template-columns: 1fr;
+}
+.task-popover {
+  margin: auto;
+  width: min(450px, 90vw);
+  border: 1px solid var(--line);
+  padding: 22px;
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 12px;
+}
+.task-popover::backdrop {
+  background: rgb(0 0 0 / 0.28);
+}
+.task-issue {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ep-badge[data-tone="warning"] {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-color: var(--amber-line);
+}
+.ep-badge[data-tone="danger"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: var(--danger-line);
+}
+.draft-diff-wrap {
+  display: grid;
+  gap: 8px;
+}
+.draft-change-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.draft-change-pill {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+.draft-change-pill strong {
+  color: var(--ink);
 }
 </style>

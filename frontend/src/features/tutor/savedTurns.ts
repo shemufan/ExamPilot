@@ -132,3 +132,27 @@ export function useSavedTurns(
     saveResult,
   };
 }
+
+export function mapSourceRefs(refs: Schema["SourceRef"][]): Evidence[] {
+  return refs.map((item) => ({
+    key: item.chunkId,
+    text: "",
+    materialId: item.materialId,
+    fileName: item.fileName,
+    page: item.page,
+    valid: item.valid,
+  }));
+}
+
+export function collectSourcesFromAnswer(parts: AnswerSection[]): Evidence[] {
+  const seen = new Set<string>();
+  const collected: Evidence[] = [];
+  for (const part of parts) {
+    for (const item of part.sources) {
+      if (seen.has(item.key)) continue;
+      seen.add(item.key);
+      collected.push(item);
+    }
+  }
+  return collected;
+}

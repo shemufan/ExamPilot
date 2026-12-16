@@ -870,7 +870,7 @@ export interface paths {
     head?: never;
     /**
      * UC-17
-     * @description UC-17。planVersionId 为所见当前版本，progressRevision 为该任务修订。not_started 时 remainingMinutes=estimatedMinutes；in_progress 为正整数（允许用户修正剩余工作，不限于原预计时长，最大1440）；completed 时必须0。当前版本内完成的任务可显式撤销，须按 undoCompletion 返回的状态和剩余时长恢复，历史版本结转的完成记录只读；非 valid 且未完成任务不能标为进行中或完成，需先处理来源/排程冲突。更新后仅提示重规划。
+     * @description UC-17。planVersionId 为所见当前版本，progressRevision 为该任务修订。not_started 时 remainingMinutes=estimatedMinutes；in_progress 为正整数（允许用户修正剩余工作，不限于原预计时长，最大1440）；completed 时必须0。当前版本内完成的任务可显式撤销，须按 undoCompletion 返回的状态和剩余时长恢复，历史版本结转的完成记录只读；仅逾期或时段冲突的任务可继续学习与补记，来源、考试和依赖等冲突需先处理。更新后仅提示重规划。
      *     VERSION_CONFLICT、INVALID_STATE、INVALID_INPUT。
      */
     patch: operations["api49"];
@@ -1086,7 +1086,7 @@ export interface paths {
     put?: never;
     /**
      * Design §7.3.5 · 扩展
-     * @description Design §7.3.5 · 扩展。page 必须是可读真实页，quote 1–500 字符且在页文本中存在，text 1–2000。
+     * @description Design §7.3.5 · 扩展。page 为真实页，quote 可为空，非空时须匹配页文本，标注为页面归一化坐标，text 1–2000。
      *     INVALID_SOURCE。
      */
     post: operations["api62"];
@@ -2011,6 +2011,9 @@ export interface components {
       idempotencyKey: components["schemas"]["IdempotencyKey"];
     };
     ManualAdjustmentRequest: {
+      /** @enum {string} */
+      adjustmentScope?: "overdue" | "today" | "insert";
+      minutesPerPoint?: number;
       /**
        * @description discriminator enum property added by openapi-typescript
        * @enum {string}
@@ -2336,11 +2339,19 @@ export interface components {
       theme: "light" | "dark" | "system";
       fontSize: number;
     };
+    NoteRegion: {
+      page: number;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    };
     Note: {
+      regions?: components["schemas"]["NoteRegion"][];
       id: components["schemas"]["Identifier"];
       materialId: components["schemas"]["Identifier"];
       page: number;
-      quote: components["schemas"]["OptionText"];
+      quote: string;
       text: components["schemas"]["ReasonText"];
       revision: components["schemas"]["Revision"];
       createdAt: components["schemas"]["Timestamp"];
@@ -2354,12 +2365,14 @@ export interface components {
       [key: string]: unknown;
     };
     NoteCreateRequest: {
+      regions?: components["schemas"]["NoteRegion"][];
       page: number;
-      quote: components["schemas"]["OptionText"];
+      quote: string;
       text: components["schemas"]["ReasonText"];
       idempotencyKey: components["schemas"]["IdempotencyKey"];
     };
     NotePatchRequest: {
+      regions?: components["schemas"]["NoteRegion"][];
       revision: components["schemas"]["Revision"];
       text?: components["schemas"]["ReasonText"];
     };

@@ -27,10 +27,24 @@ import type { components } from "../types/api.generated";
 import { daysToExam, useCourses } from "../workspace/courses";
 import { useRoute, useRouter } from "vue-router";
 import AppSelect from "../components/AppSelect.vue";
-import { fragmentChoice, taskReading } from "../workspace/studyLinks";
+import TaskUndoToast from "../components/TaskUndoToast.vue";
+import {
+  canStudy,
+  fragmentRecommendation,
+  taskBadgeTone,
+  taskLabel,
+  taskReading,
+  type FragmentDuration,
+} from "../workspace/studyLinks";
 import { listMaterialNotes } from "../features/materials/data";
 import { activeMode, autoSprintActive } from "../workspace/preferences";
-import { recentReading } from "../workspace/readingPosition";
+import {
+  formatRelativeTime,
+  getNoteDraftActivity,
+  recentReading,
+  recentStudyActivities,
+} from "../workspace/readingPosition";
+import { browserState } from "../workspace/storage";
 import { useSession } from "../workspace/session";
 
 type Schema = components["schemas"];
@@ -71,6 +85,13 @@ const coursePoints = ref<Schema["KnowledgePoint"][]>([]);
 const savingTask = ref("");
 const taskError = ref("");
 const taskNotice = ref("");
+const undoKey = ref("");
+const fragmentMinutes = browserState<FragmentDuration>(
+  "ep-fragment-minutes",
+  5,
+  "localStorage",
+);
+const fragmentDurations: readonly FragmentDuration[] = [3, 5, 10, 15];
 watch(
   () => selected.value?.id,
   async (id, _, onCleanup) => {
@@ -187,6 +208,8 @@ const todayTasks = computed(() => {
           canComplete: !previewDraft.value && !task.done,
           canUndo: !previewDraft.value && task.done,
           issue: "",
+          issueBadge: "",
+          issueTone: "" as "" | "warning" | "danger",
         }))
     : (overview.value?.todayTasks ?? []).map((task) => ({
         reading:
@@ -203,16 +226,14 @@ const todayTasks = computed(() => {
         priority: task.priority,
         status: task.status,
         canUndo: task.status === "completed" && !!task.undoCompletion,
+        issueBadge: task.executionState === "valid" ? "" : taskLabel(task),
+        issueTone:
+          task.executionState === "valid" ? ("" as const) : taskBadgeTone(task),
         issue:
           task.executionState === "valid"
             ? ""
-            : (task.executionState === "needs_adjustment"
-                ? "需调整"
-                : "不可用") +
-              " · " +
-              formatTaskReasons(task.executionReasons),
-        canComplete:
-          task.executionState === "valid" && task.status !== "completed",
+            : formatTaskReasons(task.executionReasons),
+        canComplete: canStudy(task) && task.status !== "completed",
       }));
   return rows.sort((a, b) =>
     activeMode.value === "sprint"
@@ -431,21 +452,229 @@ watch(
 const cards = computed(() =>
   coursePoints.value.filter((p) => p.included && p.description.trim()),
 );
-const fragment = computed(() =>
-  fragmentChoice(
-    !!pendingQuiz.value,
-    !!firstNote.value,
-    !!cards.value.length,
-    coursePoints.value.some((p) => p.included && p.eligibleForAssessment),
-  ),
+const canTestCourse = computed(() =>
+  coursePoints.value.some((p) => p.included && p.eligibleForAssessment),
 );
-const fragmentCopy = {
-  quiz: ["接着上次的测验", "继续测验"],
-  notes: ["快速回顾重点笔记", "查看重点笔记"],
-  cards: ["回顾知识卡片", "查看知识卡片"],
-  test: ["短时练习", "快速测验"],
-  prepare: ["准备复习内容", "查看课程资料"],
+const fragmentPlan = computed(() =>
+  fragmentRecommendation(fragmentMinutes.value, {
+    hasQuiz: !!pendingQuiz.value,
+    hasNotes: !!firstNote.value,
+    hasCards: !!cards.value.length,
+    canTest: canTestCourse.value,
+    hasShortTask: Boolean(nextTask.value && nextTask.value.minutes <= 30),
+  }),
+);
+type ResumeAction = {
+  label: string;
+  to:
+    | string
+    | {
+        path: string;
+        query?: Record<string, string | number | undefined>;
+        hash?: string;
+      };
+  primary?: boolean;
 };
+const resumeCard = computed<{
+  eyebrow: string;
+  title: string;
+  meta: string;
+  actions: ResumeAction[];
+} | null>(() => {
+  if (!mockEnabled && !user.value) return null;
+  const courseNameOf = (id: string) =>
+    courses.value.find((c) => c.id === id)?.name ?? "课程";
+
+  // 1. 进行中的复习任务
+  const activeTask = todayTasks.value.find(
+    (t) => !t.assessment && t.status === "in_progress" && t.canComplete,
+  );
+  if (activeTask) {
+    return {
+      eyebrow: "继续上次学习 · 任务进行中",
+      title: `${courseNameOf(activeTask.courseId)} · ${activeTask.title}`,
+      meta: `预计 ${activeTask.minutes} 分钟 · ${timeFormat.format(new Date(activeTask.start))}`,
+      actions: [
+        {
+          label: "继续任务",
+          to: activeTask.reading ?? taskLink(activeTask.key),
+          primary: true,
+        },
+        { label: "查看计划", to: taskLink(activeTask.key) },
+      ],
+    };
+  }
+
+  // 2. 尚未提交的测验草稿
+  const anyQuiz =
+    pendingQuiz.value ||
+    (!mockEnabled
+      ? courses.value.map((c) => findDraft(c.id)).find(Boolean)
+      : undefined);
+  if (anyQuiz) {
+    return {
+      eyebrow: "继续上次学习 · 测验未提交",
+      title: `${courseNameOf(anyQuiz.course)} · 未完成测评`,
+      meta: "已保留你的答题草稿，可随时继续作答并交卷",
+      actions: [
+        {
+          label: "继续答题",
+          to: {
+            path: "/assessment",
+            query: { course: anyQuiz.course, assessment: anyQuiz.assessment },
+          },
+          primary: true,
+        },
+      ],
+    };
+  }
+
+  // 3. 中断的笔记编辑草稿
+  const draftNote = getNoteDraftActivity(undefined, selected.value?.id);
+  if (draftNote && courses.value.some((c) => c.id === draftNote.courseId)) {
+    return {
+      eyebrow: "继续上次学习 · 笔记草稿",
+      title: `${courseNameOf(draftNote.courseId)} · ${draftNote.fileName.replace(/\.pdf$/i, "")}`,
+      meta: `第 ${draftNote.page} 页 · 编辑于 ${formatRelativeTime(draftNote.at, now.value.getTime())}`,
+      actions: [
+        {
+          label: "恢复草稿",
+          to: {
+            path: "/learning",
+            query: {
+              course: draftNote.courseId,
+              material: draftNote.materialId,
+              page: draftNote.page,
+              restoreDraft: "1",
+            },
+          },
+          primary: true,
+        },
+      ],
+    };
+  }
+
+  // 4. 最近活动（刚完成测验有错题 vs 最近阅读 PDF）
+  const validCourseIds = new Set(courses.value.map((c) => c.id));
+  const latest = recentStudyActivities().find((item) =>
+    validCourseIds.has(item.courseId),
+  );
+  if (
+    latest?.type === "assessment_done" &&
+    latest.wrongCount > 0 &&
+    now.value.getTime() - latest.at < 24 * 3600 * 1000
+  ) {
+    return {
+      eyebrow: "继续上次学习 · 测验刚完成",
+      title: `${courseNameOf(latest.courseId)} · ${latest.wrongCount} 道错题待复盘`,
+      meta: `${latest.score !== null ? `得分 ${latest.score} 分 · ` : ""}提交于 ${formatRelativeTime(latest.at, now.value.getTime())}`,
+      actions: [
+        {
+          label: "查看错题",
+          to: {
+            path: "/assessment",
+            query: { course: latest.courseId, result: latest.assessmentId },
+          },
+          primary: true,
+        },
+        {
+          label: "查看薄弱项",
+          to: {
+            path: "/assessment",
+            query: { course: latest.courseId, filter: "weak" },
+            hash: "#mastery",
+          },
+        },
+      ],
+    };
+  }
+
+  if (latest?.type === "reading") {
+    const pageInfo = latest.pageCount
+      ? `第 ${latest.page} / ${latest.pageCount} 页`
+      : `第 ${latest.page} 页`;
+    const when = formatRelativeTime(latest.at, now.value.getTime());
+    return {
+      eyebrow: "继续上次学习",
+      title: `${courseNameOf(latest.courseId)} · ${latest.fileName.replace(/\.pdf$/i, "")}`,
+      meta: `${pageInfo}${when ? ` · 上次阅读于 ${when}` : ""}`,
+      actions: [
+        {
+          label: "继续阅读",
+          to: {
+            path: "/learning",
+            query: {
+              course: latest.courseId,
+              material: latest.materialId,
+              page: latest.page,
+            },
+          },
+          primary: true,
+        },
+        {
+          label: "查看笔记",
+          to: {
+            path: "/learning",
+            query: {
+              course: latest.courseId,
+              material: latest.materialId,
+              page: latest.page,
+              mode: "fragment",
+              view: "notes",
+            },
+          },
+        },
+        {
+          label: "切换资料",
+          to: { path: "/materials", query: { course: latest.courseId } },
+        },
+      ],
+    };
+  }
+
+  // 回退：当前课程已有可阅读位置
+  if (selected.value && reading.value && lastPage.value) {
+    const pos = recentReading(selected.value.id, reading.value.id);
+    const when = formatRelativeTime(pos?.at, now.value.getTime());
+    return {
+      eyebrow: "继续上次学习",
+      title: `${selected.value.name} · ${reading.value.fileName.replace(/\.pdf$/i, "")}`,
+      meta: `第 ${lastPage.value} / ${reading.value.pageCount} 页${when ? ` · 上次阅读于 ${when}` : ""}`,
+      actions: [
+        {
+          label: "继续阅读",
+          to: {
+            path: "/learning",
+            query: {
+              course: selected.value.id,
+              material: reading.value.id,
+              page: lastPage.value,
+            },
+          },
+          primary: true,
+        },
+        {
+          label: "查看笔记",
+          to: {
+            path: "/learning",
+            query: {
+              course: selected.value.id,
+              material: reading.value.id,
+              page: lastPage.value,
+              mode: "fragment",
+              view: "notes",
+            },
+          },
+        },
+        {
+          label: "切换资料",
+          to: { path: "/materials", query: { course: selected.value.id } },
+        },
+      ],
+    };
+  }
+  return null;
+});
 const modeCopy = computed(
   () =>
     ({
@@ -461,8 +690,8 @@ const modeCopy = computed(
       fragment: {
         icon: Lightning,
         label: "碎片学习 · 短时回顾",
-        title: fragmentCopy[fragment.value][0],
-        action: fragmentCopy[fragment.value][1],
+        title: fragmentPlan.value.title,
+        action: fragmentPlan.value.action,
       },
       sprint: {
         icon: Timer,
@@ -532,19 +761,40 @@ const modeLink = computed(() => {
       to: { path: "/assessment", query: { course: course.id } },
     };
   if (activeMode.value === "fragment") {
-    const label = modeCopy.value.action;
-    if (fragment.value === "test") return { label, to: assessmentLink.value };
-    if (fragment.value === "prepare") return { label, to: materialsPath };
+    const plan = fragmentPlan.value;
+    if (plan.kind === "test") {
+      return {
+        label: plan.action,
+        to: {
+          path: "/assessment",
+          query: {
+            course: course.id,
+            minutes: String(plan.quizMinutes ?? fragmentMinutes.value),
+          },
+        },
+      };
+    }
+    if (plan.kind === "task" && nextTask.value) {
+      return {
+        label: plan.action,
+        to: nextTask.value.reading ?? taskLink(nextTask.value.key),
+      };
+    }
+    if (plan.kind === "prepare")
+      return { label: plan.action, to: materialsPath };
     return {
-      label,
+      label: plan.action,
       to: {
         path: "/learning",
         query: {
           course: course.id,
-          material: firstNote.value?.material ?? material.id,
+          material:
+            plan.kind === "notes"
+              ? (firstNote.value?.material ?? material.id)
+              : material.id,
           mode: "fragment",
-          view: fragment.value,
-          page: firstNote.value?.page,
+          view: plan.kind === "cards" ? "cards" : "notes",
+          page: plan.kind === "notes" ? firstNote.value?.page : undefined,
         },
       },
     };
@@ -657,13 +907,12 @@ async function toggleTask(key: string) {
     overview.value.todayTasks = overview.value.todayTasks.map((row) =>
       row.taskKey === key ? result.task : row,
     );
+    undoKey.value = undo ? "" : key;
     taskNotice.value = undo
       ? result.task.status === "in_progress"
-        ? "已撤销完成，恢复为进行中，剩余 " +
-          result.task.remainingMinutes +
-          " 分钟。"
-        : "已撤销完成，任务已恢复为待开始。"
-      : "已记录完成，再次点击勾选框可撤销。";
+        ? `已撤销完成，恢复为进行中（剩余 ${result.task.remainingMinutes} 分钟）`
+        : "已撤销完成，任务已恢复为待开始"
+      : `已完成「${task.title}」`;
     await loadOverview();
   } catch (cause) {
     if (cause instanceof ApiError && cause.code === "VERSION_CONFLICT")
@@ -740,13 +989,40 @@ onMounted(reloadAll);
       {{ taskError }}
       <button type="button" @click="loadOverview">刷新任务</button>
     </p>
-    <p v-if="taskNotice" class="ep-banner" role="status">{{ taskNotice }}</p>
+    <TaskUndoToast
+      :message="taskNotice"
+      :can-undo="todayTasks.some((t) => t.canUndo && t.key === undoKey)"
+      :busy="Boolean(savingTask)"
+      @undo="toggleTask(undoKey)"
+      @dismiss="
+        taskNotice = '';
+        undoKey = '';
+      "
+    />
+
+    <article v-if="resumeCard" class="ep-card home-resume">
+      <div class="home-resume-info">
+        <div class="eyebrow">{{ resumeCard.eyebrow }}</div>
+        <h2>{{ resumeCard.title }}</h2>
+        <p class="ep-muted">{{ resumeCard.meta }}</p>
+      </div>
+      <div class="ep-actions">
+        <RouterLink
+          v-for="act in resumeCard.actions"
+          :key="act.label"
+          class="ep-button ep-btn-sm"
+          :class="{ primary: act.primary }"
+          :to="act.to"
+          >{{ act.label }}</RouterLink
+        >
+      </div>
+    </article>
 
     <article v-if="selected" class="home-mode" :data-mode="activeMode">
       <span class="ep-metric-icon"
         ><component :is="modeCopy.icon" aria-hidden="true"
       /></span>
-      <div>
+      <div class="home-mode-body">
         <div class="eyebrow">{{ selected.name }} · {{ modeCopy.label }}</div>
         <h2>
           {{
@@ -755,8 +1031,33 @@ onMounted(reloadAll);
               : selected.name
           }}
         </h2>
-        <p v-if="activeMode === 'sprint' && countdown !== null">
-          {{ countdown === 0 ? "今天考试" : `距考试 ${countdown} 天` }}
+        <div
+          v-if="activeMode === 'fragment'"
+          class="fragment-duration-row"
+          role="group"
+          aria-label="现在有多少时间"
+        >
+          <span class="fragment-prompt">现在有多少时间？</span>
+          <button
+            v-for="mins in fragmentDurations"
+            :key="mins"
+            type="button"
+            class="ep-btn-sm fragment-pill"
+            :aria-pressed="fragmentMinutes === mins"
+            @click="fragmentMinutes = mins"
+          >
+            {{ mins }} 分钟
+          </button>
+          <small class="ep-muted fragment-sub">{{
+            fragmentPlan.subtitle
+          }}</small>
+        </div>
+        <p v-else-if="activeMode === 'sprint'">
+          <template v-if="countdown !== null">
+            {{ countdown === 0 ? "今天考试" : `距考试 ${countdown} 天` }} ·
+          </template>
+          剩余薄弱项 {{ activeReview.length }} 项 · 今日待完成必做
+          {{ requiredToday.length - completedToday }} 项
         </p>
       </div>
       <div class="home-mode-links">
@@ -881,7 +1182,12 @@ onMounted(reloadAll);
                 }}
                 · {{ task.minutes }} 分钟</small
               >
-              <small v-if="task.issue">{{ task.issue }}</small>
+              <small v-if="task.issueBadge" class="home-task-issue">
+                <span class="ep-badge" :data-tone="task.issueTone">{{
+                  task.issueBadge
+                }}</span>
+                <span>{{ task.issue }}</span>
+              </small>
             </div>
             <time :datetime="task.start"
               ><Timer class="ep-icon" aria-hidden="true" />{{
@@ -1442,5 +1748,78 @@ onMounted(reloadAll);
     padding: 16px;
     flex-wrap: wrap;
   }
+}
+.home-resume {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+  padding: 16px 20px;
+  border-inline-start: 3px solid var(--accent);
+}
+.home-resume-info {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.home-resume-info h2 {
+  margin: 0;
+  font-size: var(--text-section);
+}
+.home-resume-info p {
+  margin: 0;
+  font-size: var(--text-caption);
+}
+.home-mode-body {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.fragment-duration-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.fragment-prompt {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--muted);
+  margin-right: 2px;
+}
+.fragment-pill {
+  min-height: 26px;
+  padding: 2px 10px;
+  font-size: var(--text-caption);
+}
+.fragment-pill[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--accent);
+  border-color: var(--soft-line);
+  font-weight: 650;
+}
+.fragment-sub {
+  width: 100%;
+  font-size: var(--text-caption);
+}
+.home-task-issue {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.home-task-issue .ep-badge[data-tone="warning"] {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+}
+.home-task-issue .ep-badge[data-tone="danger"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
 }
 </style>

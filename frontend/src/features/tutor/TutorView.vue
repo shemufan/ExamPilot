@@ -11,6 +11,7 @@ import { useRoute } from "vue-router";
 import { mockEnabled } from "../../api";
 import { ApiError } from "../../api/errors";
 import AppSelect from "../../components/AppSelect.vue";
+import AnswerText from "./AnswerText.vue";
 import TextHighlight from "../../components/TextHighlight.vue";
 import type { components } from "../../types/api.generated";
 import { useCourses } from "../../workspace/courses";
@@ -32,6 +33,8 @@ import { createCourseQuestion, getCourseQuestion } from "./api";
 import { useSession } from "../../workspace/session";
 import {
   useSavedTurns,
+  mapSourceRefs,
+  collectSourcesFromAnswer,
   type AnswerSection,
   type HistoryTurn,
   type Evidence,
@@ -109,11 +112,24 @@ const {
 );
 const library = ref<HTMLDialogElement>();
 const libraryMode = ref<"search" | "qa">("search");
+const recordQuery = ref("");
 const stored = computed(() =>
-  saved.value.filter((t) => t.mode === libraryMode.value),
+  saved.value.filter(
+    (t) =>
+      t.mode === libraryMode.value &&
+      [
+        t.question,
+        ...t.answerParts.map((p) => p.text),
+        ...t.evidence.flatMap((e) => [e.fileName, e.text]),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(recordQuery.value.trim().toLowerCase()),
+  ),
 );
 function showLibrary() {
   refreshSaved();
+  recordQuery.value = "";
   libraryMode.value = tutorMode.value;
   library.value?.showModal();
 }
@@ -188,30 +204,6 @@ function clearPollTimer() {
 
 function formatError(cause: unknown, fallback: string) {
   return formatUserError(cause, fallback);
-}
-
-function mapSourceRefs(refs: Schema["SourceRef"][]): Evidence[] {
-  return refs.map((item) => ({
-    key: item.chunkId,
-    text: "",
-    materialId: item.materialId,
-    fileName: item.fileName,
-    page: item.page,
-    valid: item.valid,
-  }));
-}
-
-function collectSourcesFromAnswer(parts: AnswerSection[]): Evidence[] {
-  const seen = new Set<string>();
-  const collected: Evidence[] = [];
-  for (const part of parts) {
-    for (const item of part.sources) {
-      if (seen.has(item.key)) continue;
-      seen.add(item.key);
-      collected.push(item);
-    }
-  }
-  return collected;
 }
 
 onMounted(refresh);
@@ -305,6 +297,7 @@ async function pollCourseQuestionJob(
       const questionId = job.result.questionId ?? fallbackQuestionId;
       const answer = await getCourseQuestion(questionId);
       if (token !== generation) return;
+      turnId.value = "answer-" + answer.id;
       submitted.value = answer.question;
       const mappedParts: AnswerSection[] = answer.answerParts.map((part) => ({
         type: part.type,
@@ -670,7 +663,7 @@ function switchToSourceSearch() {
           aria-label="本机已保存记录"
         >
           <header class="ep-card-head">
-            <h3>{{ selected?.name }} · 本机已保存</h3>
+            <h3>{{ selected?.name }} · 已保存</h3>
             <button type="button" class="ep-btn-sm" @click="library?.close()">
               关闭
             </button>
@@ -692,6 +685,13 @@ function switchToSourceSearch() {
               课程问答
             </button>
           </div>
+          <input
+            class="ep-control turn-library-search"
+            type="search"
+            v-model="recordQuery"
+            placeholder="搜索问题、回答或资料名"
+            aria-label="搜索已保存记录"
+          />
           <p class="ep-muted">
             只在此浏览器保存当前结果。清空会话会保留已保存的记录。
           </p>
@@ -779,12 +779,7 @@ function switchToSourceSearch() {
                           : "通用补充说明"
                       }}</span
                     >
-                    <p>
-                      <TextHighlight
-                        :text="part.text"
-                        :phrases="part.highlights"
-                      />
-                    </p>
+                    <AnswerText :part="part" />
                     <div
                       v-if="part.sources.length"
                       class="ep-actions tutor-part-sources"
@@ -968,12 +963,7 @@ function switchToSourceSearch() {
                           : "通用补充说明"
                       }}</span
                     >
-                    <p>
-                      <TextHighlight
-                        :text="part.text"
-                        :phrases="part.highlights"
-                      />
-                    </p>
+                    <AnswerText :part="part" />
                     <div
                       v-if="part.sources.length"
                       class="ep-actions tutor-part-sources"
@@ -1515,6 +1505,9 @@ function switchToSourceSearch() {
 .tutor-form:focus-within {
   border-color: var(--soft-line);
   box-shadow: var(--focus);
+}
+.turn-library-search {
+  width: 100%;
 }
 @media (max-width: 890px) {
   .tutor-layout {

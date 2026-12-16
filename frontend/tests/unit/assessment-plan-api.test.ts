@@ -79,6 +79,22 @@ describe("assessment and plan real API write contracts", () => {
         "k6",
       ),
     ).toMatchObject({ status: "not_started", remainingMinutes: 60 });
+    const overdueTask = {
+      ...validTask,
+      executionState: "needs_adjustment" as const,
+      executionReasons: ["OVERDUE"],
+    };
+    expect(
+      buildTaskProgressPayload("v1", overdueTask, "completed", "k_overdue"),
+    ).toMatchObject({ status: "completed", remainingMinutes: 0 });
+    const blockedPrereq = {
+      ...validTask,
+      executionState: "needs_adjustment" as const,
+      executionReasons: ["PREREQUISITE_NOT_COMPLETED"],
+    };
+    expect(() =>
+      buildTaskProgressPayload("v1", blockedPrereq, "completed", "k_prereq"),
+    ).toThrow(/非有效状态/);
     const blockedTask = {
       ...validTask,
       executionState: "unavailable" as const,
@@ -191,12 +207,15 @@ describe("assessment and plan real API write contracts", () => {
 
     await loginAccount(loginRequest);
 
-    const manual = await createManualAdjustmentDraft(["c1"], "ver_1", "k_m1");
+    const manual = await createManualAdjustmentDraft(["c1"], "ver_1", "k_m1", {
+      adjustmentScope: "overdue",
+    });
     expect(manual.mode).toBe("manual_adjustment");
     expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toMatchObject(
       {
         mode: "manual_adjustment",
         consentId: null,
+        adjustmentScope: "overdue",
       },
     );
 

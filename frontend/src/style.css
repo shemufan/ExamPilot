@@ -330,8 +330,9 @@ pre {
   letter-spacing: 0;
 }
 .ep-avatar {
-  background: #dce6f2;
-  color: #214463;
+  background: var(--soft);
+  color: var(--accent);
+  border: 1px solid var(--soft-line);
   border-radius: 50%;
   width: 34px;
   height: 34px;
