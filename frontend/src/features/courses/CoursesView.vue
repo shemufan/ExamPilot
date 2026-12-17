@@ -9,6 +9,7 @@ import {
   formatPlanImpactReasons,
   formatUserError,
 } from "../../workspace/jobPresentation";
+import { showToast } from "../../workspace/toast";
 import {
   confirmDeleteCourse,
   createCourse,
@@ -114,6 +115,7 @@ async function add() {
     name.value = "";
     exam.value = "";
     createDialog.value?.close();
+    showToast("已添加课程");
     return;
   }
   if (busy.value || !name.value.trim()) return;
@@ -136,6 +138,7 @@ async function add() {
     await refresh();
     select(created.id);
     actionNotice.value = `已创建课程「${created.name}」。`;
+    showToast(`已创建课程「${created.name}」`);
     createDialog.value?.close();
   } catch (cause) {
     actionError.value = formatError(cause, "创建课程失败。");
@@ -197,6 +200,7 @@ async function saveEdit() {
     await refresh();
     planImpact.value = res.planImpact.reviewSuggested ? res.planImpact : null;
     actionNotice.value = `课程「${res.course.name}」已更新。`;
+    showToast(`课程「${res.course.name}」已更新`);
   } catch (cause) {
     actionError.value = formatError(cause, "更新课程失败。");
   } finally {
@@ -235,6 +239,7 @@ async function executeDelete() {
     await refresh();
     planImpact.value = res.planImpact.reviewSuggested ? res.planImpact : null;
     actionNotice.value = `课程已删除（受影响任务 ${res.counts.affectedTasks} 项）。`;
+    showToast("课程已删除");
   } catch (cause) {
     actionError.value = formatError(cause, "删除课程失败。");
   } finally {

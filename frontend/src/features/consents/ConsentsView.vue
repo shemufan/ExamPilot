@@ -4,6 +4,7 @@ import { mockEnabled } from "../../api";
 import type { components } from "../../types/api.generated";
 import { useCourses } from "../../workspace/courses";
 import { formatUserError } from "../../workspace/jobPresentation";
+import { showToast } from "../../workspace/toast";
 import {
   CONSENT_CATEGORY_LABELS,
   CONSENT_DATA_CATEGORIES,
@@ -24,7 +25,12 @@ const consents = ref<Schema["ModelConsent"][]>([]);
 const selectedPurposes = ref<Schema["ConsentPurpose"][]>([...allPurposes]);
 const selectedCourseIds = ref<string[]>([]);
 const coursesInitialized = ref(false);
-const expiresInSeconds = ref(86400);
+const durationHours = ref(24);
+const expiresInSeconds = computed(() => {
+  const hours = Number(durationHours.value);
+  if (!Number.isFinite(hours)) return 86400;
+  return Math.min(86400, Math.max(60, Math.round(hours * 3600)));
+});
 // 严禁默认勾选授权确认（遵循 interface-contracts.md 公共授权约定）
 const explicitAgree = ref(false);
 const loading = ref(false);
@@ -86,7 +92,7 @@ watch(
 );
 
 watch(
-  [selectedPurposes, selectedCourseIds, expiresInSeconds],
+  [selectedPurposes, selectedCourseIds, durationHours],
   () => {
     explicitAgree.value = false;
   },
@@ -163,6 +169,7 @@ async function grant() {
       error.value = `已创建 ${succeeded} / ${tasks.length} 条授权；以下项未创建：${failures.join("；")}`;
     } else {
       notice.value = `已创建 ${succeeded} 条模型授权。`;
+      showToast(`已创建 ${succeeded} 条模型授权`);
     }
     await load();
   } finally {
@@ -177,9 +184,10 @@ const statusLabels: Record<Schema["ConsentStatus"], string> = {
 };
 
 const durationPresets = [
-  { label: "1 小时", seconds: 3600 },
-  { label: "6 小时", seconds: 21600 },
-  { label: "24 小时", seconds: 86400 },
+  { label: "1 小时", hours: 1, seconds: 3600 },
+  { label: "6 小时", hours: 6, seconds: 21600 },
+  { label: "12 小时", hours: 12, seconds: 43200 },
+  { label: "24 小时", hours: 24, seconds: 86400 },
 ] as const;
 
 function formatCourseNames(ids: string[]) {
@@ -214,6 +222,7 @@ async function revoke(id: string) {
   try {
     await revokeConsent(id);
     notice.value = "模型授权已撤销。";
+    showToast("模型授权已撤销");
     await load();
   } catch (cause) {
     error.value = formatUserError(cause, "撤销授权失败。");
@@ -225,6 +234,11 @@ async function revoke(id: string) {
 
 <template>
   <section aria-labelledby="consents-title">
+    <nav class="ep-breadcrumb" aria-label="面包屑">
+      <RouterLink to="/settings">设置中心</RouterLink>
+      <span aria-hidden="true">/</span>
+      <strong aria-current="page">模型授权</strong>
+    </nav>
     <header class="ep-page-head">
       <div>
         <h1 id="consents-title">模型授权管理</h1>
@@ -336,24 +350,31 @@ async function revoke(id: string) {
           <span v-else class="ep-muted">请至少选择一项授权用途</span>
         </div>
         <div class="consent-group">
-          <label
-            >有效期（秒，60–86400）<input
-              v-model.number="expiresInSeconds"
-              type="number"
-              min="60"
-              max="86400"
-              required
-          /></label>
+          <strong class="consent-label">授权有效时长</strong>
           <div class="ep-actions consent-presets">
             <button
               v-for="preset in durationPresets"
-              :key="preset.seconds"
+              :key="preset.hours"
               type="button"
-              :aria-pressed="expiresInSeconds === preset.seconds"
-              @click="expiresInSeconds = preset.seconds"
+              :aria-pressed="durationHours === preset.hours"
+              @click="durationHours = preset.hours"
             >
               {{ preset.label }}
             </button>
+          </div>
+          <div class="consent-duration-custom">
+            <label for="consent-hours">自定义时长</label>
+            <input
+              id="consent-hours"
+              v-model.number="durationHours"
+              type="number"
+              class="ep-control consent-hours-input"
+              min="0.5"
+              max="24"
+              step="0.5"
+              required
+            />
+            <span class="consent-meta">小时（0.5–24 小时）</span>
           </div>
         </div>
         <p v-if="plannedGrants.length" class="consent-meta">
@@ -493,6 +514,22 @@ async function revoke(id: string) {
   color: var(--accent);
   border-color: var(--soft-line);
 }
+.consent-duration-custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.consent-duration-custom label {
+  display: inline;
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+.consent-hours-input {
+  width: 88px;
+  min-height: 34px;
+  padding: 5px 10px;
+}
 .consent-confirm {
   transition: border-color var(--ease);
   padding: 11px 12px;
@@ -506,6 +543,17 @@ async function revoke(id: string) {
   gap: 0;
   margin-top: 14px;
   border-top: 1px solid var(--line-soft);
+  max-height: 560px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-right: 4px;
+}
+@media (max-width: 760px) {
+  .consent-record-list {
+    max-height: none;
+    overflow-y: visible;
+    padding-right: 0;
+  }
 }
 .consent-record-row {
   display: grid;

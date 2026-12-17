@@ -19,6 +19,7 @@ import {
   type LocalPreferences,
 } from "../../workspace/preferences";
 import { useSession } from "../../workspace/session";
+import { showToast } from "../../workspace/toast";
 
 const props = defineProps<{ embedded?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
@@ -113,6 +114,7 @@ async function save() {
     try {
       const result = await savePreferencesRemote(payload);
       if (!result) return;
+      showToast("偏好设置已保存");
       if (props.embedded) emit("close");
       else saved.value = true;
     } catch {
@@ -122,6 +124,7 @@ async function save() {
   }
 
   update(payload);
+  showToast("偏好设置已保存");
   if (props.embedded) emit("close");
   else saved.value = true;
 }
@@ -167,8 +170,9 @@ function adjust(days: number) {
 </script>
 <template>
   <div class="prefs">
-    <nav v-if="!embedded" aria-label="面包屑">
-      <RouterLink to="/settings">设置中心</RouterLink> /
+    <nav v-if="!embedded" class="ep-breadcrumb" aria-label="面包屑">
+      <RouterLink to="/settings">设置中心</RouterLink>
+      <span aria-hidden="true">/</span>
       <strong aria-current="page">偏好设置</strong>
     </nav>
     <dialog
@@ -362,20 +366,6 @@ function adjust(days: number) {
   margin: auto;
   container-type: inline-size;
   font-size: 14px;
-}
-nav {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 20px;
-  color: var(--muted);
-  font-size: 13px;
-}
-nav a {
-  color: inherit;
-  text-decoration: none;
-}
-nav strong {
-  color: var(--ink);
 }
 form.ep-card {
   padding: 0 26px;

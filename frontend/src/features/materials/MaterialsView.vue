@@ -24,6 +24,7 @@ import type { components } from "../../types/api.generated";
 import { setDiagnosticDecision } from "../assessment/api";
 import { chooseDemo, demoAttempts } from "../assessment/demo";
 import { useDraftGuard } from "../../workspace/useDraftGuard";
+import { showToast } from "../../workspace/toast";
 import ConsentAction from "../consents/ConsentAction.vue";
 import {
   cancelJob,
@@ -63,11 +64,13 @@ function deletedPoint(p: Schema["KnowledgePoint"]) {
   if (p.courseId !== selected.value?.id) return;
   points.value = points.value.filter((item) => item.id !== p.id);
   pointNotice.value = "已删除「" + p.title + "」。已有计划保持不变。";
+  showToast("已删除知识点「" + p.title + "」");
 }
 function updatedPoint(p: Schema["KnowledgePoint"], message: string) {
   if (p.courseId !== selected.value?.id) return;
   points.value = points.value.map((item) => (item.id === p.id ? p : item));
   pointNotice.value = message;
+  showToast(message);
 }
 const knowledgeDialog = ref<HTMLDialogElement>();
 function focusEditor() {
@@ -452,6 +455,7 @@ async function upload() {
         ...receipt.jobs.map((item) => item.jobId),
       ]),
     );
+    showToast(`已提交 ${batch.length} 份资料，正在后台解析`);
     reload.value++;
   } catch (cause) {
     if (id === selected.value?.id) {
@@ -621,6 +625,7 @@ async function handleConfirmDelete() {
     deletePreview.value = null;
     planImpact.value = res.planImpact.reviewSuggested ? res.planImpact : null;
     opNotice.value = `资料已删除（受影响任务 ${res.counts.affectedTasks} 项）。`;
+    showToast("资料已删除");
     reload.value++;
   } catch (cause) {
     uploadError.value = formatError(cause, "删除资料失败。");
@@ -720,6 +725,7 @@ async function saveKnowledgePoint() {
     else {
       points.value = [saved, ...points.value];
       pointNotice.value = "已新增「" + saved.title + "」。";
+      showToast("已新增知识点「" + saved.title + "」");
     }
     await loadCourses();
   } catch (cause) {
