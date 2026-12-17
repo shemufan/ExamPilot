@@ -416,6 +416,9 @@ pre {
   border-radius: 4px;
 }
 .ep-search-results {
+  max-height: min(60dvh, 28rem);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   position: absolute;
   z-index: 20;
   top: calc(100% + 8px);
@@ -754,6 +757,49 @@ pre {
 .ep-card + .ep-card {
   margin-top: 20px;
 }
+.ep-shell .ep-card-glow {
+  --glow-tone: var(--accent);
+  --glow-surface: var(--surface);
+  --rim: color-mix(in srgb, var(--glow-tone) 56%, var(--line));
+  border: 2px solid transparent;
+  background:
+    linear-gradient(var(--glow-surface), var(--glow-surface)) padding-box,
+    linear-gradient(
+        115deg,
+        var(--rim) 28%,
+        var(--glow-tone) 44%,
+        color-mix(in srgb, var(--glow-tone) 60%, white) 50%,
+        var(--glow-tone) 56%,
+        var(--rim) 72%
+      )
+      50% 50% / 240% 100% border-box;
+  box-shadow:
+    var(--shadow),
+    0 0 14px color-mix(in srgb, var(--glow-tone) 13%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ep-card-glow {
+    animation: card-glow 8s ease-in-out infinite alternate;
+  }
+  @keyframes card-glow {
+    from {
+      background-position:
+        center,
+        0% 50%;
+    }
+    to {
+      background-position:
+        center,
+        100% 50%;
+    }
+  }
+}
+@media (forced-colors: active) {
+  .ep-shell .ep-card-glow {
+    border-color: Highlight;
+    animation: none;
+  }
+}
 .ep-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr));
@@ -897,6 +943,18 @@ pre {
   padding: 0;
   list-style: none;
 }
+.ep-scroll-list {
+  min-width: 0;
+  min-height: 0;
+  max-height: min(52dvh, 28rem);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--input-line) transparent;
+  overflow-wrap: anywhere;
+  align-content: start;
+  padding: 3px;
+  scroll-padding-block: 4px;
+}
 .ep-row {
   display: flex;
   flex-wrap: wrap;
@@ -982,7 +1040,6 @@ pre {
 .materials-unparsed-warning {
   margin: 8px 0 0;
   padding: 8px 10px;
-  border-inline-start: 3px solid var(--warning);
   border-radius: 5px;
   background: var(--warning-soft);
   color: var(--warning);
@@ -1104,16 +1161,36 @@ pre {
   color: var(--ink);
 }
 .ep-dialog {
+  overflow: auto;
+  overflow-wrap: anywhere;
   scrollbar-width: thin;
   width: min(540px, calc(100vw - 32px));
   max-height: calc(100dvh - 36px);
-  padding: 0;
+  padding: clamp(16px, 4vw, var(--space-6));
   border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
+  border-radius: 16px;
   color: var(--ink);
   background: var(--surface);
   box-shadow: var(--float-shadow);
   overscroll-behavior: contain;
+}
+.ep-dialog-header {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+}
+.ep-dialog-header p {
+  color: var(--muted);
+  margin: 0;
+}
+.ep-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line-soft);
 }
 .ep-dialog::backdrop {
   background: rgba(13, 24, 43, 0.48);

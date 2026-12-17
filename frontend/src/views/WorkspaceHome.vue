@@ -1124,7 +1124,7 @@ onMounted(reloadAll);
 
     <article
       v-if="heroCard"
-      class="home-mode"
+      class="home-mode ep-card-glow"
       :data-mode="activeMode"
       :data-urgent="heroCard.urgent || undefined"
     >
@@ -1232,7 +1232,7 @@ onMounted(reloadAll);
             >前往生成复习计划 <ArrowRight class="ep-icon" aria-hidden="true"
           /></RouterLink>
         </div>
-        <ul v-else class="ep-list home-task-list">
+        <ul v-else class="ep-list home-task-list ep-scroll-list">
           <li
             v-for="task in todayTasks"
             :key="task.key"
@@ -1334,7 +1334,7 @@ onMounted(reloadAll);
           /></RouterLink>
         </header>
         <p v-if="!progress.length" class="ep-empty">暂无课程</p>
-        <ul v-else class="ep-list home-course-list">
+        <ul v-else class="ep-list home-course-list ep-scroll-list">
           <li v-for="course in progress" :key="course.id">
             <div>
               <div class="ep-card-head">
@@ -1400,7 +1400,7 @@ onMounted(reloadAll);
             }}</RouterLink>
           </template>
         </div>
-        <ul v-else class="ep-list home-review">
+        <ul v-else class="ep-list home-review ep-scroll-list">
           <li v-for="point in activeReview" :key="point.id">
             <div class="ep-card-head">
               <RouterLink
@@ -1483,12 +1483,13 @@ onMounted(reloadAll);
   align-items: center;
   gap: 16px;
   padding: 18px var(--space-6);
-  background: var(--soft);
-  border: 1px solid var(--soft-line);
   border-radius: var(--radius-panel);
 }
+.home-mode.ep-card-glow {
+  --glow-surface: var(--soft);
+}
 .home-mode[data-urgent="true"] {
-  border-inline-start: 3px solid var(--accent);
+  --glow-surface: var(--surface);
 }
 .home-mode-eyebrow {
   display: flex;

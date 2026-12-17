@@ -5,6 +5,7 @@ from app.application.schemas.api.generated import (
     AssessmentCreateRequest,
     AssessmentList,
     AssessmentResult,
+    AssessmentSummary,
     DeletePreview,
     DeleteResponse,
     JobReceipt,
@@ -82,3 +83,9 @@ class AssessmentService:
     ) -> DeleteResponse:
         _validate_key(key)
         return await self.repository.delete(auth, assessment_id, submission_id, token, key)
+
+    async def retake(
+        self, auth: AssessmentWrite, assessment_id: str, key: str
+    ) -> AssessmentSummary:
+        _validate_key(key)
+        return await self.repository.retake(auth, assessment_id, key)

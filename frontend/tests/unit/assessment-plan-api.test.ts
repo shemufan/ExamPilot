@@ -5,6 +5,7 @@ import { ApiError } from "../../src/api/errors";
 import {
   confirmDeleteSubmission,
   previewDeleteSubmission,
+  retakeAssessment,
   saveSelfAssessment,
   submitQuestionFeedback,
 } from "../../src/features/assessment/api";
@@ -322,4 +323,28 @@ describe("assessment and plan real API write contracts", () => {
       expect(deleteHeaders.get("Idempotency-Key")).toBe("idem_del_1");
     },
   );
+
+  it("starts a fresh paper for the original assessment and forwards CSRF", async () => {
+    const paper = {
+      id: "attempt_02",
+      courseId: "os",
+      kind: "retest",
+      status: "ready",
+      questionCount: 10,
+      submissionId: null,
+      createdAt: "2026-12-01T09:00:00Z",
+    } satisfies Schema["AssessmentSummary"];
+    const transport = vi
+      .fn()
+      .mockResolvedValueOnce(loginResponse("csrf_retake"))
+      .mockResolvedValueOnce(Response.json(paper));
+    vi.stubGlobal("fetch", transport);
+    await loginAccount(loginRequest);
+    expect(await retakeAssessment("paper_01", "attempt_key")).toEqual(paper);
+    const [url, init] = transport.mock.calls[1];
+    expect(url).toBe("/api/assessments/paper_01/retakes");
+    expect(init.method).toBe("POST");
+    expect(new Headers(init.headers).get("X-CSRF-Token")).toBe("csrf_retake");
+    expect(JSON.parse(init.body)).toEqual({ idempotencyKey: "attempt_key" });
+  });
 });

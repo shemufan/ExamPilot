@@ -88,6 +88,21 @@ def failed_result(stage: JobStage, error: Exception) -> WorkflowFailed | Workflo
                 and error.details.get("reason") == "knowledge_truncated"
             ):
                 message = "知识点提取结果超出长度限制，请重试或拆分资料。"
+            if (
+                stage == "generate_tasks"
+                and code == "MODEL_OUTPUT_INVALID"
+                and error.details.get("reason") == "planning_truncated"
+            ):
+                message = "模型输出的计划任务超过长度限制，请缩小本次计划的课程范围后重试。"
+            if stage == "generate_tasks" and code == "MODEL_OUTPUT_INVALID":
+                if error.details.get("reason") == "planning_missing_coverage":
+                    message = "模型生成的任务遗漏了必复习知识点，计划未进入排程。"
+                elif error.details.get("reason") == "planning_too_many_tasks":
+                    message = "模型生成的复习任务过多，计划未进入排程。"
+                elif error.details.get("reason") == "planning_unknown_point":
+                    message = "任务引用了复习范围外的知识点，计划未进入排程。"
+                elif error.details.get("reason") == "planning_wrong_course":
+                    message = "任务与知识点所属课程不匹配，计划未进入排程。"
             details = {
                 key: value
                 for key in ("expected", "actual", "retry_after_seconds")

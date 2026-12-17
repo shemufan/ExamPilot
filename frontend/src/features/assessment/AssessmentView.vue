@@ -36,11 +36,12 @@ import type { components } from "../../types/api.generated";
 import { notifyJobSubmitted, getJob, listKnowledge } from "../materials/data";
 import {
   confirmDeleteSubmission,
+  previewDeleteSubmission,
+  retakeAssessment,
   generateAssessment,
   getAssessment,
   getAssessmentResult,
   listMastery,
-  previewDeleteSubmission,
   saveSelfAssessment,
   setDiagnosticDecision,
   submitAssessment,
@@ -129,11 +130,10 @@ const remoteBusy = ref(false);
 const remoteNotice = ref("");
 const remoteError = ref("");
 const assessmentConsentRecovery = ref(false);
-const submissionDeletePreview = ref<Schema["DeletePreview"] | null>(null);
-const submissionDeleteKey = ref("");
 const loading = ref(false);
 const reload = ref(0);
 const masteryError = ref("");
+const masterySearch = ref("");
 const knowledgeError = ref("");
 const pointCount = ref(0);
 const conflicts = ref<Record<string, boolean>>({});
@@ -235,8 +235,6 @@ watch(
     resultPaper.value = null;
     remoteAssessment.value = null;
     remoteAnswers.value = {};
-    submissionDeletePreview.value = null;
-    submissionDeleteKey.value = "";
   },
   { immediate: true },
 );
@@ -586,52 +584,137 @@ async function handleQuestionFeedback(questionId: string) {
   }
 }
 
-async function handlePreviewDeleteSubmission() {
-  if (!remoteResult.value || remoteBusy.value) return;
+async function handleRetake() {
+  const previous = remoteResult.value;
+  if (!previous || remoteBusy.value) return;
+  const seq = ++requestSequence;
   remoteBusy.value = true;
   remoteError.value = "";
   try {
-    submissionDeletePreview.value = await previewDeleteSubmission(
-      remoteResult.value.assessmentId,
-      remoteResult.value.submissionId,
+    const paper = await retakeAssessment(
+      previous.assessmentId,
+      crypto.randomUUID(),
     );
-    submissionDeleteKey.value = crypto.randomUUID();
+    if (
+      requestSequence !== seq ||
+      previous !== remoteResult.value ||
+      selected.value?.id !== paper.courseId
+    )
+      return;
+    reload.value++;
+    await openAssessment(paper.id);
+    if (remoteAssessment.value?.id === paper.id) {
+      if (!Object.keys(remoteAnswers.value).length)
+        remoteNotice.value = "已保留上次成绩，本次仅重答有效题目，单独计分。";
+      document
+        .getElementById("main-content")
+        ?.scrollIntoView({ block: "start" });
+    }
   } catch (cause) {
-    remoteError.value = formatError(cause, "无法获取删除作答记录影响预览。");
+    if (requestSequence === seq)
+      remoteError.value = formatError(cause, "暂时无法重新答题。");
   } finally {
     remoteBusy.value = false;
   }
 }
 
-async function handleConfirmDeleteSubmission() {
-  if (!remoteResult.value || !submissionDeletePreview.value || remoteBusy.value)
-    return;
-  remoteBusy.value = true;
-  remoteError.value = "";
+const deleteDialog = ref<HTMLDialogElement>();
+const deleteChoice = ref("");
+const deletePreview = ref<Schema["DeletePreview"]>();
+const deleteError = ref("");
+const deleteLoading = ref(false);
+const deletingSubmission = ref(false);
+const submittedPapers = computed(() =>
+  remoteList.value.filter(
+    (paper) => paper.status === "submitted" && paper.submissionId,
+  ),
+);
+const selectedSubmission = computed(() =>
+  submittedPapers.value.find((paper) => paper.id === deleteChoice.value),
+);
+let deleteRequest = 0;
+let deleteKey = "";
+
+function resetDeletion() {
+  deleteRequest++;
+  deleteChoice.value = "";
+  deletePreview.value = undefined;
+  deleteError.value = "";
+  deleteLoading.value = false;
+  deleteKey = "";
+}
+
+function openDeleteDialog() {
+  resetDeletion();
+  deleteDialog.value?.showModal();
+}
+
+async function loadDeletionPreview(id: string) {
+  deleteChoice.value = id;
+  deletePreview.value = undefined;
+  deleteError.value = "";
+  const submissionId = selectedSubmission.value?.submissionId;
+  if (!submissionId) return;
+  const request = ++deleteRequest;
+  deleteLoading.value = true;
   try {
-    const { planImpact } = await confirmDeleteSubmission(
-      remoteResult.value.assessmentId,
-      remoteResult.value.submissionId,
-      submissionDeletePreview.value.deleteToken,
-      submissionDeleteKey.value,
+    const preview = await previewDeleteSubmission(id, submissionId);
+    if (request !== deleteRequest) return;
+    deletePreview.value = preview;
+    deleteKey = crypto.randomUUID();
+  } catch (cause) {
+    if (request === deleteRequest)
+      deleteError.value = formatError(cause, "无法读取答卷删除预览。");
+  } finally {
+    if (request === deleteRequest) deleteLoading.value = false;
+  }
+}
+
+async function deleteSelectedSubmission() {
+  const paper = selectedSubmission.value;
+  const preview = deletePreview.value;
+  if (
+    !paper?.submissionId ||
+    !preview ||
+    deletingSubmission.value ||
+    remoteBusy.value
+  )
+    return;
+  deletingSubmission.value = true;
+  remoteBusy.value = true;
+  deleteError.value = "";
+  try {
+    const result = await confirmDeleteSubmission(
+      paper.id,
+      paper.submissionId,
+      preview.deleteToken,
+      deleteKey,
     );
-    submissionDeletePreview.value = null;
-    submissionDeleteKey.value = "";
-    remoteResult.value = null;
-    resultPaper.value = null;
-    remoteNotice.value =
-      "已删除本次作答记录并重算测量指标，当前正式计划保持不变。";
-    showToast("已删除本次作答记录");
-    if (planImpact.reviewSuggested) {
-      const reasons = formatPlanImpactReasons(planImpact.reasons);
+    remoteList.value = remoteList.value.filter((item) => item.id !== paper.id);
+    if (remoteResult.value?.assessmentId === paper.id) {
+      remoteResult.value = null;
+      resultPaper.value = null;
+      requestSequence++;
+    }
+    remoteNotice.value = "已删除答卷并重算测量指标，当前正式计划保持不变。";
+    showToast("已删除答卷");
+    if (result.planImpact.reviewSuggested) {
+      const reasons = formatPlanImpactReasons(result.planImpact.reasons);
       remoteNotice.value += reasons.length
         ? reasons.join("、") + "，建议检查复习计划。"
         : "建议检查复习计划。";
     }
     reload.value++;
+    deleteDialog.value?.close();
   } catch (cause) {
-    remoteError.value = formatError(cause, "删除作答记录失败。");
+    deleteError.value = formatError(cause, "删除答卷失败，请重试。");
+    if (
+      cause instanceof ApiError &&
+      ["DELETE_PREVIEW_STALE", "VERSION_CONFLICT"].includes(cause.code)
+    )
+      deletePreview.value = undefined;
   } finally {
+    deletingSubmission.value = false;
     remoteBusy.value = false;
   }
 }
@@ -770,7 +853,6 @@ watch(
   },
   { immediate: true },
 );
-const masterySearch = ref("");
 const unratedMasteryCount = computed(
   () =>
     remoteMastery.value.filter((item) => item.selfAssessment === null).length,
@@ -883,6 +965,33 @@ function submit() {
 const courseOptions = computed(() =>
   courses.value.map((course) => ({ value: course.id, label: course.name })),
 );
+const masteryPageSize = 10;
+const masteryPage = ref(1);
+const masteryJump = ref<number | string>(1);
+function jumpToMasteryPage() {
+  const page = Number(masteryJump.value);
+  if (Number.isInteger(page) && page >= 1 && page <= masteryPageCount.value) {
+    masteryPage.value = page;
+  }
+}
+watch(masteryPage, (page) => {
+  masteryJump.value = page;
+});
+const masteryPageCount = computed(() =>
+  Math.max(1, Math.ceil(filteredMastery.value.length / masteryPageSize)),
+);
+const paginatedMastery = computed(() => {
+  const start = (masteryPage.value - 1) * masteryPageSize;
+  return filteredMastery.value.slice(start, start + masteryPageSize);
+});
+watch([masterySearch, masteryFilter, () => selected.value?.id], () => {
+  masteryPage.value = 1;
+  masteryJump.value = 1;
+});
+watch(masteryPageCount, (count) => {
+  masteryPage.value = Math.min(masteryPage.value, count);
+});
+
 const assessmentKindOptions = [
   { value: "diagnostic", label: "诊断测评" },
   { value: "retest", label: "复测" },
@@ -990,10 +1099,7 @@ const assessmentKindOptions = [
               class="primary"
               type="submit"
               :disabled="
-                remoteBusy ||
-                loading ||
-                !!knowledgeError ||
-                eligiblePointCount === 0
+                remoteBusy || loading || !!knowledgeError || !eligiblePointCount
               "
             >
               {{
@@ -1184,11 +1290,11 @@ const assessmentKindOptions = [
               >
               <button
                 type="button"
-                class="tone-danger"
+                class="retake-button"
                 :disabled="remoteBusy"
-                @click="handlePreviewDeleteSubmission"
+                @click="handleRetake"
               >
-                删除作答记录
+                重新答题
               </button>
             </div>
           </article>
@@ -1234,43 +1340,6 @@ const assessmentKindOptions = [
             <p class="ep-banner">已记录本次测量结果</p>
           </article>
         </div>
-        <article
-          v-if="submissionDeletePreview"
-          class="ep-card ep-fields review-card"
-          role="alert"
-        >
-          <h2>确认删除本次作答记录</h2>
-          <p>
-            将删除该次提交并按剩余有效作答重算知识点掌握度，影响计划任务
-            {{ submissionDeletePreview.counts.affectedTasks }}
-            项（不会自动改写当前正式计划）。
-          </p>
-          <ul v-if="submissionDeletePreview.warnings.length" class="ep-list">
-            <li
-              v-for="warning in submissionDeletePreview.warnings"
-              :key="warning"
-            >
-              {{ warning }}
-            </li>
-          </ul>
-          <div class="ep-actions">
-            <button
-              class="tone-danger"
-              type="button"
-              :disabled="remoteBusy"
-              @click="handleConfirmDeleteSubmission"
-            >
-              确认删除记录
-            </button>
-            <button
-              type="button"
-              :disabled="remoteBusy"
-              @click="submissionDeletePreview = null"
-            >
-              取消
-            </button>
-          </div>
-        </article>
         <article class="ep-card ep-fields review-card">
           <h2>
             测评结果 · {{ remoteResult.score ?? "待评估" }} 分（{{
@@ -1278,7 +1347,7 @@ const assessmentKindOptions = [
             }}
             / {{ remoteResult.validQuestionCount }}）
           </h2>
-          <ul class="ep-list">
+          <ul class="ep-list ep-scroll-list" aria-label="逐题解析">
             <li
               v-for="(qr, idx) in remoteResult.questionResults"
               :key="qr.questionId"
@@ -1457,14 +1526,106 @@ const assessmentKindOptions = [
                 {{ remoteList.length }} 条
               </span>
             </div>
+            <button
+              type="button"
+              class="ep-btn-sm tone-danger"
+              :disabled="!submittedPapers.length || remoteBusy || loading"
+              @click="openDeleteDialog"
+            >
+              删除答卷
+            </button>
           </header>
+          <dialog
+            ref="deleteDialog"
+            class="ep-dialog assessment-delete-dialog"
+            aria-labelledby="delete-submission-title"
+            @cancel="deletingSubmission && $event.preventDefault()"
+            @close="resetDeletion"
+          >
+            <header class="ep-dialog-header">
+              <h2 id="delete-submission-title">删除答卷</h2>
+              <p>选择一份已提交的答卷。删除后无法恢复。</p>
+            </header>
+            <fieldset
+              class="assessment-delete-options"
+              :disabled="deletingSubmission"
+            >
+              <legend>要删除的答卷</legend>
+              <div class="assessment-delete-list">
+                <label
+                  v-for="paper in submittedPapers"
+                  :key="paper.id"
+                  class="assessment-delete-option"
+                  :data-selected="deleteChoice === paper.id"
+                >
+                  <input
+                    type="radio"
+                    name="assessment-submission"
+                    :value="paper.id"
+                    :checked="deleteChoice === paper.id"
+                    @change="loadDeletionPreview(paper.id)"
+                  />
+                  <span class="assessment-delete-detail">
+                    <strong>{{
+                      assessmentKinds[paper.kind] ?? paper.kind
+                    }}</strong>
+                    <small class="ep-muted">
+                      {{
+                        new Date(paper.createdAt).toLocaleString("zh-CN", {
+                          hour12: false,
+                        })
+                      }}
+                    </small>
+                  </span>
+                  <span class="ep-badge">{{ paper.questionCount }} 题</span>
+                </label>
+              </div>
+            </fieldset>
+            <p v-if="deleteLoading" role="status">正在读取删除影响…</p>
+            <p v-if="deleteError" class="ep-error" role="alert">
+              {{ deleteError }}
+              <button
+                v-if="deleteChoice && !deletePreview"
+                type="button"
+                :disabled="deleteLoading"
+                @click="loadDeletionPreview(deleteChoice)"
+              >
+                重试读取
+              </button>
+            </p>
+            <ul
+              v-if="deletePreview?.warnings.length"
+              class="assessment-delete-impact ep-list"
+            >
+              <li v-for="message in deletePreview.warnings" :key="message">
+                {{ message }}
+              </li>
+            </ul>
+            <footer class="ep-dialog-actions">
+              <button
+                type="button"
+                :disabled="deletingSubmission"
+                @click="deleteDialog?.close()"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                class="tone-danger"
+                :disabled="!deletePreview || deletingSubmission || remoteBusy"
+                @click="deleteSelectedSubmission"
+              >
+                {{ deletingSubmission ? "正在删除…" : "确认删除" }}
+              </button>
+            </footer>
+          </dialog>
           <p
             v-if="!remoteList.length && !remoteError && !loading"
             class="ep-empty"
           >
             暂无测评记录。
           </p>
-          <ul v-else class="ep-list history-grid">
+          <ul v-else class="ep-list history-grid ep-scroll-list">
             <li
               v-for="item in remoteList"
               :key="item.id"
@@ -1589,7 +1750,7 @@ const assessmentKindOptions = [
           </p>
           <ul v-else class="ep-list mastery-list">
             <li
-              v-for="item in filteredMastery"
+              v-for="item in paginatedMastery"
               :key="item.knowledgePointId"
               class="ep-row-card mastery-card"
               :data-dirty="isSelfDirty(item)"
@@ -1692,6 +1853,46 @@ const assessmentKindOptions = [
               </div>
             </li>
           </ul>
+          <nav
+            v-if="masteryPageCount > 1"
+            class="ep-actions mastery-pagination"
+            aria-label="知识点分页"
+          >
+            <button
+              type="button"
+              :disabled="masteryPage === 1"
+              @click="masteryPage--"
+            >
+              上一页
+            </button>
+            <span class="ep-muted" aria-live="polite">
+              第 {{ masteryPage }} / {{ masteryPageCount }} 页 ·
+              {{ filteredMastery.length }} 项
+            </span>
+            <button
+              type="button"
+              :disabled="masteryPage === masteryPageCount"
+              @click="masteryPage++"
+            >
+              下一页
+            </button>
+            <form class="mastery-jump" @submit.prevent="jumpToMasteryPage">
+              <label for="mastery-jump-page">跳至</label>
+              <input
+                id="mastery-jump-page"
+                v-model="masteryJump"
+                class="ep-control"
+                type="number"
+                inputmode="numeric"
+                min="1"
+                :max="masteryPageCount"
+                step="1"
+                required
+                aria-label="跳转页码"
+              />
+              <button type="submit">跳转</button>
+            </form>
+          </nav>
           <div
             v-if="dirtyMastery.length"
             class="mastery-sticky-bar"
@@ -1841,6 +2042,7 @@ const assessmentKindOptions = [
           </div>
           <h2>阶段测评已完成</h2>
           <p>答对 {{ result.correct }} / {{ questions.length }} 题</p>
+          <button type="button" @click="retake">重新答题</button>
           <RouterLink
             class="ep-button primary"
             :to="{ path: '/learning', query: { course: selected?.id } }"
@@ -1870,7 +2072,7 @@ const assessmentKindOptions = [
       <article class="ep-card review-card">
         <div class="ep-kicker">REVIEW</div>
         <h2>错题与来源回顾</h2>
-        <ul class="ep-list">
+        <ul class="ep-list ep-scroll-list">
           <li
             v-for="question in questions"
             :key="question.id"
@@ -1902,7 +2104,6 @@ const assessmentKindOptions = [
             :to="{ path: '/learning', query: { course: selected?.id } }"
             >开始复习</RouterLink
           >
-          <button type="button" @click="retake">重新参加</button>
         </div>
       </article>
     </template>
@@ -1911,6 +2112,93 @@ const assessmentKindOptions = [
 </template>
 
 <style scoped>
+.assessment-delete-dialog {
+  width: min(560px, calc(100vw - 24px));
+  --submission-ring: light-dark(#2854be, #9ab7ff);
+}
+.assessment-delete-options {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
+}
+.assessment-delete-options legend {
+  font-weight: 640;
+  margin-bottom: var(--space-2);
+}
+.assessment-delete-list {
+  display: grid;
+  gap: var(--space-2);
+  padding: 4px;
+  max-height: min(40dvh, 330px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.assessment-delete-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-3) var(--space-4);
+  border: 2px solid var(--line);
+  background: var(--surface-alt);
+  border-radius: 13px;
+  cursor: pointer;
+}
+.assessment-delete-option:hover {
+  border-color: var(--soft-line);
+}
+.assessment-delete-option[data-selected="true"] {
+  border-color: var(--submission-ring);
+  background: color-mix(in srgb, var(--submission-ring) 8%, var(--surface));
+}
+.assessment-delete-option:has(:focus-visible) {
+  outline: 2px solid var(--submission-ring);
+  outline-offset: 1px;
+}
+.assessment-delete-option input[type="radio"] {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--submission-ring);
+}
+.assessment-delete-detail {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.assessment-delete-impact {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  background: var(--surface-alt);
+  border-radius: var(--radius-control);
+  color: var(--muted);
+}
+.mastery-pagination {
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: var(--space-4);
+}
+.mastery-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.mastery-jump label {
+  color: var(--muted);
+}
+.mastery-jump .ep-control {
+  width: 5rem;
+}
+
+.retake-button {
+  color: var(--accent);
+  border-color: currentColor;
+}
+
 .assessment-intro-grid,
 .quiz-layout,
 .result-layout {
@@ -2060,13 +2348,13 @@ const assessmentKindOptions = [
   padding: 12px 16px;
 }
 .review-answer {
-  border-inline-start: 3px solid var(--danger);
+  border-color: var(--danger-line);
 }
 .review-answer[data-correct="true"] {
-  border-inline-start-color: var(--positive);
+  border-color: var(--teal-line);
 }
 .review-answer[data-correct="pending"] {
-  border-inline-start-color: var(--warning);
+  border-color: var(--amber-line);
 }
 .review-q-head {
   gap: 8px 12px;

@@ -7,12 +7,17 @@ from unittest.mock import AsyncMock
 
 import pytest
 from backend.tests.fakes.workflow_ports import (
+    FakeCheckpointStore,
     FakeWorkflowPorts,
     SequenceModel,
     job_context,
     model_response,
 )
 
+from app.application.agents.common import JobBoundModelPort
+from app.application.agents.planning import generate_plan
+from app.application.agents.planning.batches import initial_plan_batches
+from app.application.errors import ContractError
 from app.application.schemas.agent import PlanningInput, PlanningOutput
 from app.application.schemas.agent.common import Dependency
 from app.application.schemas.internal import (
@@ -22,8 +27,10 @@ from app.application.schemas.internal import (
     WorkflowFailed,
     WorkflowSucceeded,
 )
+from app.application.workflows.common import WorkflowContext
 from app.application.workflows.dispatcher import run_workflow
 from app.application.workflows.plan_capacity import has_verified_capacity_gap
+from app.application.workflows.plan_generation import _generate_initial_in_batches
 from app.domain.scheduling.schemas import (
     BusyWindow,
     DayLimit,
@@ -216,6 +223,134 @@ def test_two_course_initial_plan_runs_scheduler_and_saves_only_a_draft(planning_
     scheduled = ports.scheduler.schedule_tasks.return_value.scheduled_tasks
     ports.scheduler.validate_schedule.assert_called_once_with(schedule, scheduled)
     ports.publication.save_plan_draft.assert_awaited_once()
+
+
+@pytest.fixture
+def large_initial_plan(planning_examples):
+    ctx, _, ports, snapshot, template = planning_setup(planning_examples)
+    course = snapshot.courses[0]
+    seed = course.knowledge_points[0]
+    point_ids = [f"course_point_{i:03}" for i in range(277)]
+    points = [
+        seed.model_copy(update={"knowledge_point_id": key, "description": "课程内容 " * 230})
+        for key in point_ids
+    ]
+    snapshot = snapshot.model_copy(
+        update={
+            "courses": [course.model_copy(update={"knowledge_points": points})],
+            "mastery": [
+                snapshot.mastery[0].model_copy(update={"knowledge_point_id": key})
+                for key in point_ids
+            ],
+            "required_knowledge_point_ids": point_ids,
+        }
+    )
+    batches = list(initial_plan_batches(snapshot))
+    assert [len(batch.point_ids) for batch in batches] == [40] * 6 + [37]
+
+    outputs = []
+    for batch in batches:
+        aliases = list(batch.point_ids)
+        tasks = [
+            template.tasks[0].model_copy(
+                update={
+                    "local_key": f"task_{i}",
+                    "course_id": course.course_id,
+                    "knowledge_point_ids": aliases[i : i + 10],
+                    "dependency_keys": [f"task_{i - 10}"] if i else [],
+                }
+            )
+            for i in range(0, len(aliases), 10)
+        ]
+        outputs.append(PlanningOutput(schema_version="1.0", tasks=tasks, adjustment_reason=None))
+    return ctx, ports, snapshot, batches, outputs
+
+
+def test_large_initial_plan_batches_repair_coverage_and_restore_checkpoints(large_initial_plan):
+    ctx, ports, snapshot, batches, outputs = large_initial_plan
+    point_ids = snapshot.required_knowledge_point_ids
+    incomplete = outputs[0].model_copy(update={"tasks": outputs[0].tasks[:1]})
+    ports.checkpoints = FakeCheckpointStore()
+    ports.model = SequenceModel([model_response(output) for output in [incomplete, *outputs]])
+    run = WorkflowContext(ctx, ports)
+    model = JobBoundModelPort(ctx, ports.model)
+
+    merged = asyncio.run(_generate_initial_in_batches(run, snapshot, model))
+    assert len(ports.model.calls) == 8
+    repair_request = ports.model.calls[1][1]
+    assert "遗漏" in repair_request.messages[-1].content
+    for _, request in ports.model.calls:
+        compact = json.loads(request.messages[1].content)
+        assert len(compact["required_knowledge_point_ids"]) <= 40
+        assert all(key.startswith("p") for key in compact["required_knowledge_point_ids"])
+        assert max(len(p["description"]) for p in compact["courses"][0]["knowledge_points"]) <= 240
+
+    covered = [key for task in merged.tasks for key in task.knowledge_point_ids]
+    assert sorted(covered) == sorted(point_ids)
+    assert len({task.local_key for task in merged.tasks}) == len(merged.tasks)
+    assert merged.tasks[1].dependency_keys == [merged.tasks[0].local_key]
+    assert merged.tasks[5].dependency_keys == [merged.tasks[4].local_key]
+
+    restored = asyncio.run(_generate_initial_in_batches(run, snapshot, model))
+    assert restored == merged
+    assert len(ports.model.calls) == 8
+
+
+def test_rebuild_invalid_batches_from_original_chapters(large_initial_plan):
+    ctx, ports, snapshot, batches, outputs = large_initial_plan
+    point_ids = snapshot.required_knowledge_point_ids
+    course = snapshot.courses[0]
+    run = WorkflowContext(ctx, ports)
+    # Reproduce a repeated out-of-range reference on the second batch. The first
+    # batch repeats every point, and the last batch references another course.
+    duplicated = outputs[0].model_copy(
+        update={
+            "tasks": [
+                *outputs[0].tasks,
+                *[
+                    task.model_copy(update={"local_key": f"again_{i}"})
+                    for i, task in enumerate(outputs[0].tasks)
+                ],
+            ]
+        }
+    )
+    unknown = outputs[1].model_copy(deep=True)
+    unknown.tasks[0].knowledge_point_ids[0] = "p41"
+    foreign = outputs[-1].model_copy(deep=True)
+    foreign.tasks[0] = foreign.tasks[0].model_copy(update={"course_id": "foreign"})
+    attempts = [duplicated] * 2 + [unknown] * 2 + outputs[2:-1] + [foreign] * 2
+    ports.checkpoints = FakeCheckpointStore()
+    ports.model = SequenceModel([model_response(item) for item in attempts])
+    model = JobBoundModelPort(ctx, ports.model)
+    rebuilt = asyncio.run(_generate_initial_in_batches(run, snapshot, model))
+    assert sorted(key for t in rebuilt.tasks for key in t.knowledge_point_ids) == sorted(point_ids)
+    assert all(t.course_id == course.course_id for t in rebuilt.tasks)
+    for i in (0, 1, -1):
+        group = json.loads(ports.model.calls[i * 2][1].messages[1].content)["chapter_groups"]
+        assert [p for section in group for p in section] == list(batches[i].point_ids)
+    local = [task for task in rebuilt.tasks if task.reason.startswith("系统按章节")]
+    assert sum(len(t.knowledge_point_ids) for t in local) == 117
+    assert all(t.required and t.kind == "review" and not t.dependency_keys for t in local)
+    assert all(t.estimated_minutes == snapshot.preferred_task_minutes for t in local)
+    assert asyncio.run(_generate_initial_in_batches(run, snapshot, model)) == rebuilt
+
+
+@pytest.mark.parametrize(
+    "code", ["MODEL_CONSENT_REVOKED", "MODEL_TIMEOUT", "BUDGET_EXCEEDED", "MODEL_OUTPUT_INVALID"]
+)
+def test_batch_repair_never_hides_model_call_errors(planning_examples, code):
+    ctx, _, ports, snapshot, template = planning_setup(planning_examples)
+    batch = next(initial_plan_batches(snapshot))
+    bad = template.model_copy(update={"tasks": []})
+    ports.model = SequenceModel([model_response(bad), ContractError(code, "stopped")])
+
+    with pytest.raises(ContractError) as caught:
+        asyncio.run(
+            generate_plan(
+                batch.snapshot, ports.tools, JobBoundModelPort(ctx, ports.model), repair_batch=True
+            )
+        )
+    assert caught.value.code == code
 
 
 def test_replan_uses_snapshot_and_explicit_empty_new_scope_from_same_revision(planning_examples):

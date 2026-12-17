@@ -8,7 +8,13 @@ import {
 } from "./planNavigation";
 import { taskReading as readingLink } from "../../workspace/studyLinks";
 import { useRoute, useRouter } from "vue-router";
-import { examEvents, firstStudyDay, pendingFirst } from "./calendarDisplay";
+import {
+  examEvents,
+  firstStudyDay,
+  pendingFirst,
+  taskPageForIndex,
+  taskRecordPage,
+} from "./calendarDisplay";
 import FullCalendar from "@fullcalendar/vue3";
 import dayGrid from "@fullcalendar/daygrid";
 import timeGrid from "@fullcalendar/timegrid";
@@ -280,6 +286,47 @@ const canPublish = computed(
 );
 const calendarRange = ref<{ start: number; end: number } | null>(null);
 const focusedKey = ref("");
+const taskListFilter = ref<"all" | "pending" | "completed">("all");
+const filteredRemoteTasks = computed(() =>
+  pendingFirst(
+    remote.value?.tasks ?? [],
+    (t) => t.status === "completed",
+  ).filter((task) => {
+    if (taskListFilter.value === "pending") return task.status !== "completed";
+    if (taskListFilter.value === "completed")
+      return task.status === "completed";
+    return true;
+  }),
+);
+const sortedDetails = computed(() =>
+  pendingFirst(visible.value, (t) => t.done),
+);
+const taskPage = ref(1);
+const taskJump = ref<number | string>(1);
+const recordPage = computed(() =>
+  !mockEnabled && !showDraft.value && !viewingHistory.value && remote.value
+    ? {
+        current: true as const,
+        ...taskRecordPage(filteredRemoteTasks.value, taskPage.value),
+      }
+    : {
+        current: false as const,
+        ...taskRecordPage(sortedDetails.value, taskPage.value),
+      },
+);
+function goToTaskPage(page: number) {
+  if (!Number.isInteger(page) || page < 1 || page > recordPage.value.pages)
+    return;
+  taskPage.value = page;
+  taskJump.value = page;
+}
+watch(taskListFilter, () => goToTaskPage(1), { flush: "sync" });
+watch(
+  () => recordPage.value.pages,
+  (pages) => {
+    if (taskPage.value > pages) goToTaskPage(pages);
+  },
+);
 
 function taskReading(task: Schema["StudyTask"]) {
   return readingLink(
@@ -301,6 +348,7 @@ watch(
   ],
   async ([key]) => {
     focusedKey.value = "";
+    goToTaskPage(1);
     const tasks = visible.value;
     const earliest = firstStudyDay(tasks);
     await nextTick();
@@ -340,6 +388,10 @@ async function openCalendarTask(key: string) {
   )
     taskListFilter.value = "all";
   if (task.done) hideCompleted.value = false;
+  const index = recordPage.value.current
+    ? filteredRemoteTasks.value.findIndex((item) => item.taskKey === key)
+    : sortedDetails.value.findIndex((item) => item.key === key);
+  goToTaskPage(taskPageForIndex(index));
   focusedKey.value = key;
   expandedTasks.value = true;
   await nextTick();
@@ -570,20 +622,33 @@ const chosenKey = computed(
     dailyTasks.value.find((t) => !t.item.done)?.item.key ??
     dailyTasks.value[0]?.item.key,
 );
+const agendaList = ref<HTMLElement>();
 function pickEvent(key: string) {
   const task = visible.value.find((t) => t.key === key);
   if (!task) return;
   selectedDay.value = new Date(task.start);
   selectedKey.value = key;
   collapsedTask.value = "";
-  if (window.innerWidth <= 1040)
-    document.querySelector(".agenda")?.scrollIntoView({ block: "nearest" });
+  void nextTick(() => {
+    const list = agendaList.value;
+    const item = list?.querySelector<HTMLElement>(".picked");
+    if (list && item) {
+      const view = list.getBoundingClientRect();
+      const row = item.getBoundingClientRect();
+      if (row.top < view.top || row.bottom > view.bottom) {
+        list.scrollTop += row.top - view.top - 4;
+      }
+    }
+    if (window.innerWidth <= 1040)
+      document.querySelector(".agenda")?.scrollIntoView({ block: "nearest" });
+  });
 }
 function showDecision() {
   document.getElementById("draft-decision")?.scrollIntoView({ block: "start" });
 }
 async function showRecords() {
   taskListFilter.value = "all";
+  goToTaskPage(1);
   expandedTasks.value = true;
   await nextTick();
   document
@@ -602,9 +667,6 @@ function colorClass(id: string) {
 }
 // Keep short evening schedules visible without hiding early or late tasks.
 const exams = computed(() => examEvents(courses.value));
-const sortedDetails = computed(() =>
-  pendingFirst(visible.value, (t) => t.done),
-);
 const timeBounds = computed(() => {
   const range = calendarRange.value;
   const tasks = [...visible.value, ...exams.value].filter(
@@ -1234,19 +1296,6 @@ const diffChangeLabels: Record<string, string> = {
   unscheduled: "未排入",
   unchanged: "保持不变",
 };
-const taskListFilter = ref<"all" | "pending" | "completed">("all");
-const filteredRemoteTasks = computed(() =>
-  pendingFirst(
-    remote.value?.tasks ?? [],
-    (t) => t.status === "completed",
-  ).filter((task) => {
-    if (taskListFilter.value === "pending") return task.status !== "completed";
-    if (taskListFilter.value === "completed")
-      return task.status === "completed";
-    return true;
-  }),
-);
-
 function draftTaskTitle(taskKey: string) {
   return (
     remoteDraft.value?.tasks.find((item) => item.taskKey === taskKey)?.title ??
@@ -1472,7 +1521,7 @@ const draftSummary = computed(() => {
     </nav>
     <section
       v-if="needsUpdate"
-      class="ep-banner plan-pending update-notice"
+      class="ep-banner ep-card-glow plan-pending update-notice"
       aria-labelledby="update-heading"
     >
       <Clock class="ep-icon" aria-hidden="true" />
@@ -1706,7 +1755,8 @@ const draftSummary = computed(() => {
             <div v-else class="ep-row">
               <span
                 class="ep-badge"
-                :data-state="planConsentReady ? 'ready' : 'pending'"
+                :data-state="planConsentReady ? 'ready' : undefined"
+                :class="{ 'plan-consent-required': !planConsentReady }"
               >
                 {{ planConsentReady ? "已授权" : "所选课程尚未授权" }}
               </span>
@@ -1899,7 +1949,7 @@ const draftSummary = computed(() => {
 
     <div
       v-if="hasDraft && showDraft && !needsUpdate"
-      class="ep-banner ep-card-head plan-pending"
+      class="ep-banner ep-card-head ep-card-glow plan-pending"
     >
       <div class="ep-row">
         <Warning class="ep-icon" aria-hidden="true" />
@@ -2053,12 +2103,62 @@ const draftSummary = computed(() => {
               {{ remote.tasks.filter((t) => t.status === "completed").length }}
             </button>
           </div>
+          <nav
+            v-if="recordPage.pages > 1"
+            class="ep-actions task-pagination"
+            aria-label="任务记录分页"
+          >
+            <button
+              type="button"
+              class="ep-btn-sm"
+              :disabled="recordPage.page === 1"
+              @click="goToTaskPage(recordPage.page - 1)"
+            >
+              上一页
+            </button>
+            <span class="ep-muted" aria-live="polite">
+              第 {{ recordPage.page }} / {{ recordPage.pages }} 页 ·
+              {{ recordPage.total }} 项
+            </span>
+            <button
+              type="button"
+              class="ep-btn-sm"
+              :disabled="recordPage.page === recordPage.pages"
+              @click="goToTaskPage(recordPage.page + 1)"
+            >
+              下一页
+            </button>
+            <form
+              class="task-jump"
+              @submit.prevent="goToTaskPage(Number(taskJump))"
+            >
+              <label for="task-jump-page">跳至</label>
+              <input
+                id="task-jump-page"
+                v-model="taskJump"
+                type="number"
+                inputmode="numeric"
+                class="ep-control"
+                min="1"
+                :max="recordPage.pages"
+                step="1"
+                required
+                aria-label="任务跳转页码"
+              />
+              <button type="submit" class="ep-btn-sm">跳转</button>
+            </form>
+          </nav>
+          <p v-if="!recordPage.total" class="ep-empty">
+            当前筛选条件下暂无任务
+          </p>
           <ul
-            v-if="!mockEnabled && !showDraft && !viewingHistory && remote"
-            class="ep-list"
+            v-else-if="recordPage.current"
+            :key="taskListFilter + recordPage.page"
+            class="ep-list ep-scroll-list"
+            aria-label="任务详情与完成记录"
           >
             <li
-              v-for="task in filteredRemoteTasks"
+              v-for="task in recordPage.items"
               :key="task.taskKey"
               :id="'plan-task-' + task.taskKey"
               tabindex="-1"
@@ -2118,9 +2218,14 @@ const draftSummary = computed(() => {
               </template>
             </li>
           </ul>
-          <ul v-else class="ep-list">
+          <ul
+            v-else
+            :key="recordPage.page"
+            class="ep-list ep-scroll-list"
+            aria-label="计划任务详情"
+          >
             <li
-              v-for="item in sortedDetails"
+              v-for="item in recordPage.items"
               :key="item.key"
               :id="'plan-task-' + item.key"
               tabindex="-1"
@@ -2190,76 +2295,86 @@ const draftSummary = computed(() => {
             {{ loading ? "正在加载…" : "当天暂无可显示的任务" }}
           </p>
           <div
-            v-for="{ item, source } in dailyTasks"
-            :key="item.key"
-            class="agenda-item"
-            :class="[
-              colorClass(item.courseId),
-              { picked: item.key === chosenKey },
-            ]"
+            v-else
+            ref="agendaList"
+            :key="dateKey(selectedDay)"
+            class="ep-scroll-list agenda-list"
           >
-            <button
-              class="agenda-pick"
-              :aria-expanded="
-                item.key === chosenKey && collapsedTask !== item.key
-              "
-              @click="
-                collapsedTask =
-                  item.key === chosenKey && collapsedTask !== item.key
-                    ? item.key
-                    : '';
-                selectedKey = item.key;
-              "
-            >
-              <i /><strong>{{ item.title }}</strong
-              ><small
-                >{{ clock(item.start) }} – {{ clock(item.end) }} ·
-                {{ item.required ? "必做" : "可选" }}</small
-              >
-              <span>{{
-                item.done
-                  ? "已完成"
-                  : showDraft
-                    ? "草案"
-                    : source
-                      ? taskStatusLabels[source.status]
-                      : "待复习"
-              }}</span>
-            </button>
             <div
-              v-if="item.key === chosenKey && collapsedTask !== item.key"
-              class="ep-actions"
+              v-for="{ item, source } in dailyTasks"
+              :key="item.key"
+              class="agenda-item"
+              :class="[
+                colorClass(item.courseId),
+                { picked: item.key === chosenKey },
+              ]"
             >
-              <RouterLink
-                v-if="source && taskReading(source)"
-                class="ep-button primary ep-btn-sm"
-                :to="taskReading(source)!"
-                >打开复习资料</RouterLink
-              >
               <button
-                v-if="source && canStudy(source) && !item.done"
-                class="ep-btn-sm"
-                :disabled="busy"
-                @click="handleRemoteTaskProgress(source, 'completed')"
-              >
-                标为已完成
-              </button>
-              <button
-                v-else-if="source?.undoCompletion"
-                :disabled="busy"
+                class="agenda-pick"
+                :aria-expanded="
+                  item.key === chosenKey && collapsedTask !== item.key
+                "
                 @click="
-                  handleRemoteTaskProgress(source, source.undoCompletion.status)
+                  collapsedTask =
+                    item.key === chosenKey && collapsedTask !== item.key
+                      ? item.key
+                      : '';
+                  selectedKey = item.key;
                 "
               >
-                撤销完成
+                <i /><strong>{{ item.title }}</strong
+                ><small
+                  >{{ clock(item.start) }} – {{ clock(item.end) }} ·
+                  {{ item.required ? "必做" : "可选" }}</small
+                >
+                <span>{{
+                  item.done
+                    ? "已完成"
+                    : showDraft
+                      ? "草案"
+                      : source
+                        ? taskStatusLabels[source.status]
+                        : "待复习"
+                }}</span>
               </button>
-              <button
-                v-else
-                class="ep-btn-sm"
-                @click="openCalendarTask(item.key)"
+              <div
+                v-if="item.key === chosenKey && collapsedTask !== item.key"
+                class="ep-actions"
               >
-                查看详情 →
-              </button>
+                <RouterLink
+                  v-if="source && taskReading(source)"
+                  class="ep-button primary ep-btn-sm"
+                  :to="taskReading(source)!"
+                  >打开复习资料</RouterLink
+                >
+                <button
+                  v-if="source && canStudy(source) && !item.done"
+                  class="ep-btn-sm"
+                  :disabled="busy"
+                  @click="handleRemoteTaskProgress(source, 'completed')"
+                >
+                  标为已完成
+                </button>
+                <button
+                  v-else-if="source?.undoCompletion"
+                  :disabled="busy"
+                  @click="
+                    handleRemoteTaskProgress(
+                      source,
+                      source.undoCompletion.status,
+                    )
+                  "
+                >
+                  撤销完成
+                </button>
+                <button
+                  v-else
+                  class="ep-btn-sm"
+                  @click="openCalendarTask(item.key)"
+                >
+                  查看详情 →
+                </button>
+              </div>
             </div>
           </div>
           <button v-if="visible.length" class="records" @click="showRecords">
@@ -2289,124 +2404,132 @@ const draftSummary = computed(() => {
                 }}</span
               >
             </div>
-            <dl class="plan-draft-meta">
-              <dt>规划方式</dt>
-              <dd>
-                {{ draftModeLabels[remoteDraft.mode] ?? remoteDraft.mode }}
-              </dd>
-            </dl>
-            <form
-              v-if="editableTasks.length && !remoteDraft.stale"
-              class="ep-fields"
-              @submit.prevent="adjustRemoteTask"
-            >
-              <label
-                >选择需要改期的任务
-                <AppSelect
-                  v-model="editTaskKey"
-                  aria-label="改期任务"
-                  :options="
-                    editableTasks.map((task) => ({
-                      label: task.title,
-                      value: task.taskKey,
-                    }))
-                  "
-                  :disabled="busy"
-                  @change="chooseTaskTime(String($event))"
-                />
-              </label>
-              <div class="ep-actions">
-                <label
-                  >日期
-                  <input
-                    v-model="editDay"
-                    type="date"
-                    required
-                    :disabled="!editTaskKey || busy"
-                /></label>
-                <label
-                  >开始时间
-                  <input
-                    v-model="editTime"
-                    type="time"
-                    required
-                    :disabled="!editTaskKey || busy"
-                /></label>
-                <button
-                  type="submit"
-                  :disabled="busy || !editTaskKey || !editDay || !editTime"
-                >
-                  校验改期
-                </button>
-              </div>
-            </form>
-            <details
-              v-if="
-                remoteDraft.conflicts.length ||
-                remoteDraft.unscheduledTasks.length
-              "
-            >
-              <summary>查看未安排原因</summary>
-              <div
-                v-if="remoteDraft.conflicts.length"
-                class="ep-error"
-                role="alert"
-              >
-                <strong>排程冲突（不可发布）：</strong>
-                <ul class="ep-list">
-                  <li
-                    v-for="(conflict, idx) in remoteDraft.conflicts"
-                    :key="idx"
-                  >
-                    {{ formatConflictCode(conflict.code) }} ·
-                    {{ conflict.date ?? "全局" }} · 任务：{{
-                      conflict.taskKeys.map(draftTaskTitle).join("、")
-                    }}
-                  </li>
-                </ul>
-              </div>
-              <div v-if="remoteDraft.unscheduledTasks.length">
-                <strong>未排入任务：</strong>
-                <ul class="ep-list">
-                  <li
-                    v-for="item in remoteDraft.unscheduledTasks"
-                    :key="item.taskKey"
-                  >
-                    {{ item.title }}（{{
-                      formatUnscheduledReason(item.reasonCode)
-                    }}：{{ item.reason }}）
-                  </li>
-                </ul>
-              </div>
-            </details>
             <div
-              v-if="remoteDraft.diff.length || remote"
-              class="draft-diff-wrap"
+              :key="remoteDraft.draftId"
+              class="ep-scroll-list draft-scroll ep-fields"
+              role="region"
+              aria-label="草案详情与计划差异"
+              tabindex="0"
             >
-              <div class="draft-change-summary">
-                <span
-                  v-for="row in changeSummary"
-                  :key="row.label"
-                  class="draft-change-pill"
+              <dl class="plan-draft-meta">
+                <dt>规划方式</dt>
+                <dd>
+                  {{ draftModeLabels[remoteDraft.mode] ?? remoteDraft.mode }}
+                </dd>
+              </dl>
+              <form
+                v-if="editableTasks.length && !remoteDraft.stale"
+                class="ep-fields"
+                @submit.prevent="adjustRemoteTask"
+              >
+                <label
+                  >选择需要改期的任务
+                  <AppSelect
+                    v-model="editTaskKey"
+                    aria-label="改期任务"
+                    :options="
+                      editableTasks.map((task) => ({
+                        label: task.title,
+                        value: task.taskKey,
+                      }))
+                    "
+                    :disabled="busy"
+                    @change="chooseTaskTime(String($event))"
+                  />
+                </label>
+                <div class="draft-time-fields">
+                  <label
+                    >日期
+                    <input
+                      v-model="editDay"
+                      type="date"
+                      required
+                      :disabled="!editTaskKey || busy"
+                  /></label>
+                  <label
+                    >开始时间
+                    <input
+                      v-model="editTime"
+                      type="time"
+                      required
+                      :disabled="!editTaskKey || busy"
+                  /></label>
+                  <button
+                    type="submit"
+                    :disabled="busy || !editTaskKey || !editDay || !editTime"
+                  >
+                    校验改期
+                  </button>
+                </div>
+              </form>
+              <details
+                v-if="
+                  remoteDraft.conflicts.length ||
+                  remoteDraft.unscheduledTasks.length
+                "
+              >
+                <summary>查看未安排原因</summary>
+                <div
+                  v-if="remoteDraft.conflicts.length"
+                  class="ep-error"
+                  role="alert"
                 >
-                  {{ row.label }} <strong>{{ row.count }}</strong> 项
-                </span>
+                  <strong>排程冲突（不可发布）：</strong>
+                  <ul class="ep-list">
+                    <li
+                      v-for="(conflict, idx) in remoteDraft.conflicts"
+                      :key="idx"
+                    >
+                      {{ formatConflictCode(conflict.code) }} ·
+                      {{ conflict.date ?? "全局" }} · 任务：{{
+                        conflict.taskKeys.map(draftTaskTitle).join("、")
+                      }}
+                    </li>
+                  </ul>
+                </div>
+                <div v-if="remoteDraft.unscheduledTasks.length">
+                  <strong>未排入任务：</strong>
+                  <ul class="ep-list">
+                    <li
+                      v-for="item in remoteDraft.unscheduledTasks"
+                      :key="item.taskKey"
+                    >
+                      {{ item.title }}（{{
+                        formatUnscheduledReason(item.reasonCode)
+                      }}：{{ item.reason }}）
+                    </li>
+                  </ul>
+                </div>
+              </details>
+              <div
+                v-if="remoteDraft.diff.length || remote"
+                class="draft-diff-wrap"
+              >
+                <div class="draft-change-summary">
+                  <span
+                    v-for="row in changeSummary"
+                    :key="row.label"
+                    class="draft-change-pill"
+                  >
+                    {{ row.label }} <strong>{{ row.count }}</strong> 项
+                  </span>
+                </div>
+                <template v-if="changedDiffRows.length">
+                  <strong>与现行计划差异：</strong>
+                  <ul class="ep-list">
+                    <li v-for="diff in changedDiffRows" :key="diff.taskKey">
+                      <strong>{{ draftTaskTitle(diff.taskKey) }}</strong> ·
+                      {{ diffChangeLabels[diff.change] ?? diff.change }} ·
+                      {{ diff.reason }}
+                    </li>
+                  </ul>
+                </template>
               </div>
-              <template v-if="changedDiffRows.length">
-                <strong>与现行计划差异：</strong>
-                <ul class="ep-list">
-                  <li v-for="diff in changedDiffRows" :key="diff.taskKey">
-                    <strong>{{ draftTaskTitle(diff.taskKey) }}</strong> ·
-                    {{ diffChangeLabels[diff.change] ?? diff.change }} ·
-                    {{ diff.reason }}
-                  </li>
-                </ul>
-              </template>
             </div>
-            <p v-if="!canPublish && !busy" class="ep-muted">
-              请先调整学习时间或任务安排，再确认发布。
-            </p>
             <div class="plan-draft-actions">
+              <p v-if="!canPublish && !busy" class="ep-muted">
+                请先调整学习时间或任务安排，再确认发布。
+              </p>
               <button
                 class="primary"
                 type="button"
@@ -2457,21 +2580,28 @@ const draftSummary = computed(() => {
               <strong>草案参数校验</strong>
               <span class="ep-badge">本地演示</span>
             </div>
-            <label
-              >每日可学习分钟数<input
-                v-model.number="dailyMinutes"
-                type="number"
-                min="15"
-                max="720"
-            /></label>
-            <label
-              >调整首项未完成任务开始时间<input
-                type="time"
-                @change="adjustFirst"
-            /></label>
-            <ul v-if="issues.length" class="ep-error" role="alert">
-              <li v-for="message in issues" :key="message">{{ message }}</li>
-            </ul>
+            <div
+              class="ep-scroll-list draft-scroll ep-fields"
+              role="region"
+              aria-label="草案参数"
+              tabindex="0"
+            >
+              <label
+                >每日可学习分钟数<input
+                  v-model.number="dailyMinutes"
+                  type="number"
+                  min="15"
+                  max="720"
+              /></label>
+              <label
+                >调整首项未完成任务开始时间<input
+                  type="time"
+                  @change="adjustFirst"
+              /></label>
+              <ul v-if="issues.length" class="ep-error" role="alert">
+                <li v-for="message in issues" :key="message">{{ message }}</li>
+              </ul>
+            </div>
             <div class="plan-draft-actions">
               <button
                 class="primary"
@@ -2546,8 +2676,10 @@ const draftSummary = computed(() => {
 #plan-controls {
   scroll-margin-top: 80px;
 }
-.plan-version-card {
+.ep-card.plan-version-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 16px;
   gap: 14px;
 }
 .plan-generation {
@@ -2585,6 +2717,11 @@ const draftSummary = computed(() => {
 .plan-course-scope small {
   color: var(--muted);
   line-height: 1.5;
+}
+.plan-consent-required {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger-line);
 }
 .plan-consent-recovery {
   display: flex;
@@ -2624,10 +2761,53 @@ const draftSummary = computed(() => {
   font-size: var(--text-caption);
 }
 .plan-draft-box {
-  padding: 14px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--line-soft);
+  height: clamp(320px, 70dvh, 640px);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 12px;
+}
+.plan-draft-box > .ep-card-head {
+  margin: 0;
+}
+.draft-scroll.ep-scroll-list {
+  max-height: none;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  padding: 12px;
+  border-radius: 10px;
   background: var(--surface-alt);
+}
+.draft-scroll,
+.draft-scroll :is(form, label, .draft-diff-wrap, ul) {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.draft-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.draft-scroll summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+.draft-scroll details[open] > div {
+  margin-top: 12px;
+}
+.draft-scroll .ep-list li + li {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.draft-time-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr));
+  gap: 10px;
+}
+.draft-time-fields input {
+  width: 100%;
+  min-width: 0;
+}
+.draft-time-fields button {
+  grid-column: 1 / -1;
 }
 .plan-draft-meta {
   display: grid;
@@ -2647,7 +2827,23 @@ const draftSummary = computed(() => {
 .plan-draft-actions {
   display: grid;
   gap: var(--space-2);
-  padding-top: 4px;
+  align-items: center;
+}
+.plan-draft-actions p {
+  margin: 0;
+  font-size: var(--text-caption);
+}
+@media (max-height: 460px) {
+  .plan-draft-box {
+    height: max(240px, calc(100dvh - 64px));
+    gap: 6px;
+  }
+  .plan-draft-actions {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .plan-draft-actions p {
+    grid-column: 1 / -1;
+  }
 }
 .plan-draft-actions button {
   width: 100%;
@@ -2668,10 +2864,9 @@ const draftSummary = computed(() => {
 .plan-shortcut-btn:hover {
   box-shadow: var(--shadow);
 }
-.plan-pending {
-  border-color: color-mix(in srgb, #c88932 32%, var(--line));
-  border-inline-start-color: #c88932;
-  background: var(--warning-soft);
+.plan-pending.ep-card-glow {
+  --glow-tone: color-mix(in srgb, var(--warning) 62%, var(--accent));
+  --glow-surface: color-mix(in srgb, var(--warning) 9%, var(--surface));
   color: var(--warning);
   margin-bottom: 16px;
 }
@@ -2729,6 +2924,22 @@ const draftSummary = computed(() => {
 .plan-task-filter {
   margin-top: 10px;
   max-width: 320px;
+}
+.task-pagination {
+  margin-top: 12px;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.task-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+}
+.task-jump .ep-control {
+  width: 4.5rem;
+  min-height: var(--control-sm);
+  padding: 4px 8px;
 }
 .plan-week {
   display: grid;
@@ -2936,8 +3147,6 @@ const draftSummary = computed(() => {
     color-mix(in srgb, var(--dot) 22%, var(--surface))
   );
   border: 1px solid color-mix(in srgb, var(--dot) 35%, transparent);
-  border-left: 3px solid
-    light-dark(var(--dot), color-mix(in srgb, var(--dot) 74%, white));
   border-radius: 7px;
   overflow: hidden;
 }
@@ -2963,7 +3172,6 @@ const draftSummary = computed(() => {
   line-height: 1.28;
 }
 .task-record {
-  border-inline-start: 3px solid var(--accent, #3868cf);
   background: color-mix(
     in srgb,
     var(--accent, #3868cf) 6%,
@@ -2980,7 +3188,6 @@ const draftSummary = computed(() => {
 .task-record[data-completed="true"] {
   background: var(--surface-alt);
   color: var(--muted);
-  border-inline-start-color: var(--line);
 }
 .task-record[data-completed="true"] > span:first-child,
 .plan-calendar-shell :deep(.task-done strong) {
@@ -2991,7 +3198,7 @@ const draftSummary = computed(() => {
   opacity: 0.65;
 }
 .plan-calendar-shell :deep(.task-optional) {
-  border-left-style: dashed;
+  border-style: dashed;
 }
 .plan-calendar-shell :deep(.fc-event-main) {
   display: flex;
@@ -3007,7 +3214,7 @@ const draftSummary = computed(() => {
   display: flex;
   justify-content: center;
   align-items: center;
-  padding: 0 5px 0 3px;
+  padding: 0 4px;
   overflow: hidden;
   background: transparent;
   box-shadow: none;
@@ -3069,11 +3276,16 @@ const draftSummary = computed(() => {
   justify-content: space-between;
   margin-bottom: 14px;
 }
+.agenda-list {
+  max-height: min(42dvh, 22rem);
+}
 .agenda-item {
   border: 1px solid var(--line);
   border-radius: 8px;
-  margin-top: 8px;
   overflow: hidden;
+}
+.agenda-item + .agenda-item {
+  margin-top: 8px;
 }
 .agenda-item.picked {
   background: var(--soft);
@@ -3184,6 +3396,7 @@ const draftSummary = computed(() => {
 
 .plan-panel[open] {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
   padding: 24px;
   max-width: calc(100vw - 28px);

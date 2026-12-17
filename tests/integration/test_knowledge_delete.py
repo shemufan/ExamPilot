@@ -54,6 +54,12 @@ def test_delete_knowledge_preserves_questions_and_other_points(database_url, tmp
             results = (await owner.get(f"{paper}/results")).json()
             assert results["correctCount"] == 2
             assert [p["knowledgePointId"] for p in results["masteryUpdates"]] == points[1:]
+            retry = await owner.post(
+                f"{paper}/retakes", headers=headers, json={"idempotencyKey": "retake_live_point"}
+            )
+            assert retry.status_code == 200, retry.text
+            retake = (await owner.get(f"/api/assessments/{retry.json()['id']}")).json()
+            assert [q["knowledgePointId"] for q in retake["questions"]] == points[1:]
             path = f"/api/knowledge-points/{points[1]}"
             assert (await owner.delete(path, headers=headers | match)).status_code == 204
             results = (await owner.get(f"{paper}/results")).json()

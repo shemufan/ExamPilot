@@ -3117,16 +3117,16 @@
       "tags":
         - "P0"
       "security":
-        - 
+        -
           "SessionCookie": []
       "parameters":
-        - 
+        -
           "name": "assessmentId"
           "in": "path"
           "required": true
           "schema":
             "$ref": "#/components/schemas/Identifier"
-        - 
+        -
           "name": "id"
           "in": "path"
           "required": true
@@ -3170,29 +3170,29 @@
       "tags":
         - "P0"
       "security":
-        - 
+        -
           "SessionCookie": []
           "CsrfToken": []
       "parameters":
-        - 
+        -
           "name": "assessmentId"
           "in": "path"
           "required": true
           "schema":
             "$ref": "#/components/schemas/Identifier"
-        - 
+        -
           "name": "id"
           "in": "path"
           "required": true
           "schema":
             "$ref": "#/components/schemas/Identifier"
-        - 
+        -
           "$ref": "#/components/parameters/Origin"
-        - 
+        -
           "$ref": "#/components/parameters/CsrfToken"
-        - 
+        -
           "$ref": "#/components/parameters/DeleteToken"
-        - 
+        -
           "$ref": "#/components/parameters/IdempotencyKey"
       "responses":
         "200":
@@ -3222,6 +3222,64 @@
           "$ref": "#/components/responses/Error500"
         "503":
           "$ref": "#/components/responses/Error503"
+  "/api/assessments/{assessmentId}/retakes":
+    "post":
+      "operationId": "api66"
+      "summary": "UC-03/18"
+      "description": "从已交卷的试卷复制有效题目，返回独立测验。无可用题目时返回 INVALID_STATE。"
+      "x-api-id": "API-66"
+      "x-requirements": "UC-03/18"
+      "x-priority": "P0"
+      "x-implementation-status": "implemented"
+      "tags":
+        - "P0"
+      "security":
+        -
+          "SessionCookie": []
+          "CsrfToken": []
+      "parameters":
+        -
+          "name": "assessmentId"
+          "in": "path"
+          "required": true
+          "schema":
+            "$ref": "#/components/schemas/Identifier"
+        -
+          "$ref": "#/components/parameters/Origin"
+        -
+          "$ref": "#/components/parameters/CsrfToken"
+      "responses":
+        "200":
+          "description": "新建或继续尚未完成的原题重答，保留历史成绩。"
+          "headers":
+            "X-Request-Id":
+              "$ref": "#/components/headers/RequestId"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/AssessmentSummary"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "422":
+          "$ref": "#/components/responses/Error422"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/IdempotentRequest"
   "/api/preferences":
     "get":
       "operationId": "api59"

@@ -6,8 +6,13 @@ from langgraph.runtime import Runtime
 from app.application.agents import generate_plan
 from app.application.agents.common import JobBoundModelPort
 from app.application.agents.planning import ReplanningModelPort
+from app.application.agents.planning.batches import (
+    initial_plan_batches,
+    merge_initial_batches,
+    should_batch_initial_plan,
+)
+from app.application.agents.planning.validation import validate_batch_coverage, validate_scope
 from app.application.agents.planning.validation import validate_output as validate_plan_output
-from app.application.agents.planning.validation import validate_scope
 from app.application.schemas.agent import PlanningInput, PlanningOutput
 from app.application.schemas.internal import (
     InitialPlanWorkflowRequest,
@@ -83,18 +88,54 @@ async def generate_tasks(state: PlanState, runtime: Runtime[WorkflowContext]):
             "snapshot": snapshot.model_dump(mode="json"),
             "allowed_new_point_ids": None if allowed is None else sorted(allowed),
         },
-        operation=partial(generate_plan, snapshot, run.ports.tools, model),
+        operation=(
+            partial(_generate_initial_in_batches, run, snapshot, model)
+            if should_batch_initial_plan(snapshot)
+            else partial(generate_plan, snapshot, run.ports.tools, model)
+        ),
         validate=partial(strict_dto, expected=PlanningOutput),
         validate_restored=partial(_check_planning_output, snapshot=snapshot, allowed=allowed),
     )
     return {"output": output}
 
 
+async def _generate_initial_in_batches(
+    run: WorkflowContext, snapshot: PlanningInput, model: JobBoundModelPort
+) -> PlanningOutput:
+    results = []
+    for number, batch in enumerate(initial_plan_batches(snapshot), 1):
+        output = await checkpointed(
+            run,
+            "generate_tasks",
+            {
+                "initial_batch_version": 2,
+                "number": number,
+                "snapshot": batch.snapshot.model_dump(mode="json"),
+                "original_point_ids": batch.point_ids,
+            },
+            operation=partial(
+                generate_plan, batch.snapshot, run.ports.tools, model, repair_batch=True
+            ),
+            validate=partial(strict_dto, expected=PlanningOutput),
+            validate_restored=partial(
+                _check_planning_output, snapshot=batch.snapshot, allowed=None, batch=True
+            ),
+        )
+        results.append((batch, output))
+    return merge_initial_batches(snapshot, results)
+
+
 def _check_planning_output(
-    output: PlanningOutput, snapshot: PlanningInput, allowed: frozenset[str] | None
+    output: PlanningOutput,
+    snapshot: PlanningInput,
+    allowed: frozenset[str] | None,
+    *,
+    batch: bool = False,
 ) -> None:
     scope = validate_scope(snapshot, allowed_new_points=allowed)
     validate_plan_output(snapshot, scope, output)
+    if batch or should_batch_initial_plan(snapshot):
+        validate_batch_coverage(output)
 
 
 async def validate_tasks(state: PlanState, runtime: Runtime[WorkflowContext]):

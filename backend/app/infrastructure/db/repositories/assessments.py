@@ -704,6 +704,7 @@ class PostgresAssessments:
                 delete(IdempotencyRow).where(
                     IdempotencyRow.user_id == user.id,
                     IdempotencyRow.method == "POST",
+                    ~IdempotencyRow.path.endswith("/retakes"),
                     IdempotencyRow.path.startswith(f"/api/assessments/{assessment.id}/"),
                 )
             )
@@ -719,3 +720,73 @@ class PostgresAssessments:
                 plan_impact=_plan_impact(changed, "MASTERY_CHANGED"),
             )
             return await _save_replay(database, user.id, "DELETE", path, key, fingerprint, result)
+
+    async def retake(
+        self, auth: AssessmentWrite, assessment_id: str, key: str
+    ) -> AssessmentSummary:
+        path = f"/api/assessments/{assessment_id}/retakes"
+        fingerprint = _fingerprint(assessment_id)
+        # _writing serializes attempts for the same account across sessions.
+        async with self._writing(auth) as (database, user, now):
+            source, course = await _assessment(database, user.id, assessment_id)
+            previous = await _replay(
+                database, user.id, "POST", path, key, fingerprint, AssessmentSummary
+            )
+            if previous is not None:
+                return previous
+            if source.status != "submitted":
+                raise ContractError("INVALID_STATE", "请先提交当前试卷。")
+            root_id = source.retake_of_id or source.id
+            paper = await database.scalar(
+                select(AssessmentRow).where(
+                    AssessmentRow.retake_of_id == root_id,
+                    AssessmentRow.course_id == course.id,
+                    AssessmentRow.status == "ready",
+                )
+            )
+            if paper is None:
+                questions = await _questions(database, source.id)
+                valid = await _valid_sources(database, course, questions)
+                live_points = set(
+                    await _live_points(database, list({q.knowledge_point_id for q in questions}))
+                )
+                eligible = [
+                    q
+                    for q in questions
+                    if q.validity == "valid"
+                    and q.knowledge_point_id in live_points
+                    and q.sources
+                    and all(ref["chunkId"] in valid for ref in q.sources)
+                ]
+                if not eligible:
+                    raise ContractError("INVALID_STATE", "原卷已无有效试题，请重新生成测评。")
+                paper = AssessmentRow(
+                    id=str(uuid4()),
+                    retake_of_id=root_id,
+                    course_id=course.id,
+                    kind="retest",
+                    status="ready",
+                    question_count=len(eligible),
+                    created_at=now,
+                    revision=1,
+                )
+                database.add(paper)
+                await database.flush()
+                for index, q in enumerate(eligible, start=1):
+                    database.add(
+                        AssessmentQuestionRow(
+                            id=str(uuid4()),
+                            assessment_id=paper.id,
+                            position=index,
+                            knowledge_point_id=q.knowledge_point_id,
+                            stem=q.stem,
+                            options=q.options,
+                            correct_option_id=q.correct_option_id,
+                            explanation=q.explanation,
+                            sources=q.sources,
+                            validity="valid",
+                        )
+                    )
+            return await _save_replay(
+                database, user.id, "POST", path, key, fingerprint, _summary(paper, None)
+            )

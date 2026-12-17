@@ -174,6 +174,17 @@ def test_incomplete_deletion_example_is_invalid(case, field):
     ]
 
 
+@pytest.mark.parametrize("field", ["id", "status", "questionCount", "submissionId"])
+def test_retake_summary_requires_complete_fields(field):
+    example = CASES["retake"]
+    payload = deepcopy(example["response"])
+    del payload[field]
+    operation = next(op for op in EXPECTED.values() if op["operationId"] == example["operation"])
+    with pytest.raises(ValidationError) as exc:
+        validate_sample(operation["responses"]["200"], payload)
+    assert ((field,), "missing") in [(error["loc"], error["type"]) for error in exc.value.errors()]
+
+
 def test_short_username_hits_http_validation_before_login():
     app = create_app()
     # Resolve the service without starting a database. A valid request would call login().

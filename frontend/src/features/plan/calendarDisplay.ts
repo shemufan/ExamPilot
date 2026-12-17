@@ -34,3 +34,22 @@ export function pendingFirst<T>(
 ) {
   return [...tasks].sort((a, b) => Number(done(a)) - Number(done(b)));
 }
+
+const recordsPerPage = 10;
+
+export function taskPageForIndex(index: number) {
+  return Math.floor(Math.max(0, index) / recordsPerPage) + 1;
+}
+
+export function taskRecordPage<T>(records: readonly T[], requested: number) {
+  const total = records.length;
+  const pages = taskPageForIndex(total - 1);
+  const page = Math.min(Math.max(1, requested), pages);
+  const start = (page - 1) * recordsPerPage;
+  return {
+    page,
+    pages,
+    total,
+    items: records.slice(start, start + recordsPerPage),
+  };
+}

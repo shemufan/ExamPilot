@@ -2,9 +2,10 @@
 import cases from "../fixtures/http.json";
 import { clearSession, loginAccount } from "../../frontend/src/workspace/session";
 import {
-  generateAssessment,
-  previewDeleteSubmission,
   confirmDeleteSubmission,
+  previewDeleteSubmission,
+  generateAssessment,
+  retakeAssessment,
 } from "../../frontend/src/features/assessment/api";
 import {
   requestInitialPlan,
@@ -63,6 +64,14 @@ test("login, preview and confirm submission deletion with the preview token", as
   );
   expect(result).toEqual(cases.delete.response);
   expect(transport).toHaveBeenCalledTimes(3);
+});
+
+test("retake returns an independent ready assessment after login", async () => {
+  const transport = useTransport(cases.login, cases.retake);
+  await loginAccount(cases.login.request);
+  const result = await retakeAssessment("assess_01", "retake_01");
+  expect(result).toEqual(cases.retake.response);
+  expect(transport).toHaveBeenCalledTimes(2);
 });
 
 test("diagnostic and two-course planning return asynchronous job receipts", async () => {

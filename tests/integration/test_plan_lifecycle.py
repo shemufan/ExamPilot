@@ -1,6 +1,7 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from json import loads
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
@@ -18,7 +19,11 @@ from app.application.schemas.internal import (
 )
 from app.entrypoints.worker.plans import execute_plan_job
 from app.infrastructure.db.models.job import JobRow
-from app.infrastructure.db.models.material_result import AiSlotRow, MaterialChunkRow
+from app.infrastructure.db.models.material_result import (
+    AiSlotRow,
+    KnowledgePointRow,
+    MaterialChunkRow,
+)
 from app.infrastructure.db.repositories.material_jobs import PostgresMaterialJobs
 from app.infrastructure.db.repositories.plan_processing import PostgresPlanProcessing
 
@@ -174,6 +179,89 @@ async def _run_plan(runtime, client, other, headers, payload):
     assert job["status"] == "succeeded", job
     assert job["stage"] == "save_draft"
     return f"/api/plan-drafts/{job['result']['draftId']}"
+
+
+def test_large_plan_invalid_references_still_produce_a_complete_draft(database_url, tmp_path):
+    class OutOfScopePlanner:
+        async def generate_structured(self, ctx, request):
+            data = loads(request.messages[1].content)
+            return ModelResponse(
+                model_id="fixture",
+                output=PlanningOutput.model_validate(
+                    {
+                        "schema_version": "1.0",
+                        "tasks": [
+                            {
+                                "local_key": "bad",
+                                "existing_task_key": None,
+                                "course_id": data["courses"][0]["course_id"],
+                                "knowledge_point_ids": ["p41"],
+                                "title": "Rejected",
+                                "kind": "practice",
+                                "required": True,
+                                "estimated_minutes": 30,
+                                "priority": 3,
+                                "reason": "Invalid reference.",
+                                "dependency_keys": [],
+                            }
+                        ],
+                        "adjustment_reason": None,
+                    }
+                ),
+                usage=ModelUsage(input_tokens=10, output_tokens=10),
+                latency_ms=1,
+                cost_micros=0,
+            )
+
+    async def exercise():
+        async with _setup(database_url, tmp_path) as (runtime, owner, other, headers, _, first, _):
+            courses, _, consent = await _world(runtime, owner, headers, first)
+            async with runtime.sessions.begin() as database:
+                database.add_all(
+                    [
+                        KnowledgePointRow(
+                            id=str(uuid4()),
+                            course_id=first,
+                            normalized_key=f"manual{i}",
+                            title=f"Manual {i}",
+                            chapter=f"Unit {i // 6}",
+                            description="",
+                            revision=1,
+                            included=True,
+                            origin="manual",
+                        )
+                        for i in range(273)
+                    ]
+                )
+            payload = {
+                "mode": "initial",
+                "courseIds": courses,
+                "basePlanVersionId": None,
+                "consentId": consent,
+                "idempotencyKey": "large_plan",
+            }
+            receipt = _assert_status(
+                await owner.post("/api/plan-drafts", headers=headers, json=payload), 202
+            )
+            queue = PostgresMaterialJobs(runtime.sessions)
+            ctx = await queue.claim("planning-worker")
+            assert ctx.job_id == receipt["jobId"]
+            await execute_plan_job(
+                queue, ctx, PostgresPlanProcessing(queue), OutOfScopePlanner(), TestEmbedding()
+            )
+            job = _assert_status(await owner.get(f"/api/jobs/{ctx.job_id}"), 200)
+            assert job["status"] == "succeeded", job
+            path = f"/api/plan-drafts/{job['result']['draftId']}"
+            draft = _assert_status(await owner.get(path), 200)
+            assert not draft["canConfirm"] and draft["unscheduledTasks"]
+            tasks = draft["tasks"] + draft["unscheduledTasks"]
+            ids = [key for task in tasks for key in task["knowledgePointIds"]]
+            assert len(ids) == len(set(ids)) == 277 and "p41" not in ids
+            assert {task["courseId"] for task in tasks} == set(courses)
+            assert (await other.get(path)).status_code == 404
+            assert _assert_status(await owner.get("/api/plans/current"), 200) == {"plan": None}
+
+    asyncio.run(exercise())
 
 
 def test_two_course_plan_drafts_replan_and_progress(database_url, tmp_path):

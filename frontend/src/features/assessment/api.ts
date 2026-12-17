@@ -108,6 +108,18 @@ export async function saveSelfAssessment(
   );
 }
 
+export async function retakeAssessment(
+  assessmentId: string,
+  idempotencyKey: string,
+) {
+  const csrfToken = await ensureCsrfToken();
+  return apiClient.postJson<Schema["AssessmentSummary"]>(
+    `/assessments/${encodeURIComponent(assessmentId)}/retakes`,
+    { idempotencyKey } satisfies Schema["IdempotentRequest"],
+    csrfToken,
+  );
+}
+
 export function previewDeleteSubmission(
   assessmentId: string,
   submissionId: string,

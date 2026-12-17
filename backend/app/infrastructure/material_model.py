@@ -107,7 +107,7 @@ class MaterialModel:
             "stream": False,
         }
         if (
-            schema_type is KnowledgeOutput
+            schema_type in {KnowledgeOutput, PlanningOutput}
             and urlsplit(endpoint).hostname == "api.deepseek.com"
             and model_id in {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4.1-flash"}
         ):
@@ -190,6 +190,14 @@ class MaterialModel:
                     True,
                     details={"reason": "knowledge_truncated"},
                 )
+            if choice["finish_reason"] == "length" and schema_type is PlanningOutput:
+                logger.warning("planning_output_truncated output_tokens=%d", usage.output_tokens)
+                raise ContractError(
+                    "MODEL_OUTPUT_INVALID",
+                    "学习计划候选超出输出长度。",
+                    True,
+                    details={"reason": "planning_truncated"},
+                )
             message = choice["message"]
             if (
                 choice["finish_reason"] != "stop"
@@ -198,7 +206,15 @@ class MaterialModel:
             ):
                 raise ValueError("Incomplete model output")
             output = schema_type.model_validate_json(message["content"], strict=True)
-        except (ValueError, ValidationError, TypeError, KeyError, AttributeError):
+        except (ValueError, TypeError, KeyError, AttributeError) as error:
+            # Only a completed, non-refused response reached DTO validation.
+            if schema_type is PlanningOutput and isinstance(error, ValidationError):
+                raise ContractError(
+                    "MODEL_OUTPUT_INVALID",
+                    "规划候选结构无效。",
+                    True,
+                    details={"reason": "planning_invalid_structure"},
+                ) from None
             raise ContractError(
                 "MODEL_OUTPUT_INVALID", "模型输出不符合当前任务契约。", True
             ) from None

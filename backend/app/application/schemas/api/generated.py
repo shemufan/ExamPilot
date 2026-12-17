@@ -1668,3 +1668,12 @@ class Api64HeaderParams(ApiRequest):
     if_match: Annotated[str, Field(pattern='^"[1-9][0-9]*"$')] = Field(
         default=..., alias="If-Match"
     )
+
+
+class Api66PathParams(ApiRequest):
+    assessment_id: Identifier = Field(default=..., alias="assessmentId")
+
+
+class Api66HeaderParams(ApiRequest):
+    origin: str = Field(default=..., alias="Origin")
+    x_csrf_token: Annotated[str, Field(min_length=1)] = Field(alias="X-CSRF-Token")

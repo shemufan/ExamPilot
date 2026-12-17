@@ -208,7 +208,7 @@ onMounted(() => {
       </article>
       <article class="ep-card">
         <h2>必做任务完成情况</h2>
-        <ul class="ep-list progress-mastery-list">
+        <ul class="ep-list progress-mastery-list ep-scroll-list">
           <li
             v-for="(row, index) in display"
             :key="row.courseId"

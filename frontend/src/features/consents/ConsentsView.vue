@@ -324,7 +324,7 @@ async function revoke(id: string) {
               >创建课程</RouterLink
             >
           </div>
-          <ul v-else class="ep-list consent-course-list">
+          <ul v-else class="ep-list consent-course-list ep-scroll-list">
             <li v-for="course in courses" :key="course.id">
               <label class="consent-course-option">
                 <input
@@ -429,7 +429,7 @@ async function revoke(id: string) {
         <p v-else-if="!filteredConsents.length" class="ep-empty">
           暂无生效中的授权
         </p>
-        <ul v-else class="ep-list consent-record-list">
+        <ul v-else class="ep-list consent-record-list ep-scroll-list">
           <li
             v-for="item in filteredConsents"
             :key="item.id"
@@ -550,9 +550,7 @@ async function revoke(id: string) {
 }
 @media (max-width: 760px) {
   .consent-record-list {
-    max-height: none;
-    overflow-y: visible;
-    padding-right: 0;
+    max-height: 52dvh;
   }
 }
 .consent-record-row {

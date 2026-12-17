@@ -6,6 +6,7 @@ from backend.tests.fakes.agent_ports import FakeModelPort
 from backend.tests.fakes.workflow_ports import (
     FakeCheckpointStore,
     FakeWorkflowPorts,
+    SequenceModel,
     job_context,
     model_response,
 )
@@ -111,6 +112,60 @@ def test_general_question_without_material_can_return_uncited_explanation():
 
     assert result.status == "succeeded", result
     ports.publication.publish_question_result.assert_awaited_once_with(ctx, input, output)
+    assert json.loads(ports.model.calls[0][1].messages[-1].content) == {
+        "question": request.question
+    }
+
+
+def no_match():
+    return model_response(
+        QuestionOutput(schema_version="1.0", answer_parts=[], limitations=["课程片段未提及。"])
+    )
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [("今天天气怎么样", "你想了解哪个城市的天气？"), ("同济大学是什么学校", "同济大学位于上海。")],
+)
+def test_irrelevant_hits_retry_question_only_and_cache_general_answer(question, answer):
+    ctx, request, original, ports = setup_question(question, [EVIDENCE])
+    general = QuestionOutput(
+        schema_version="1.0",
+        answer_parts=[{"type": "general_explanation", "text": answer, "source_chunk_ids": []}],
+        limitations=[],
+    )
+    ports.model = SequenceModel([no_match(), model_response(general)])
+    assert asyncio.run(run_workflow(ctx, request, ports)).status == "succeeded"
+    ports.publication.publish_question_result.assert_awaited_once_with(ctx, original, general)
+    (_, first), (_, second) = ports.model.calls
+    assert json.loads(first.messages[-1].content)["evidence_chunks"]
+    assert json.loads(second.messages[-1].content) == {"question": question}
+    assert second.allowed_tools == []
+    assert "实时天气" in second.messages[0].content
+    assert asyncio.run(run_workflow(ctx, request, ports)).status == "succeeded"
+    assert len(ports.model.calls) == 2
+
+
+def test_general_retry_cannot_reuse_citations_from_irrelevant_hits():
+    ctx, request, _, ports = setup_question("同济大学是什么学校", [EVIDENCE])
+    invalid = QuestionOutput(
+        schema_version="1.0",
+        answer_parts=[
+            {"type": "course_evidence", "text": "无关引用", "source_chunk_ids": ["chunk_01"]}
+        ],
+        limitations=[],
+    )
+    ports.model = SequenceModel([no_match(), model_response(invalid)])
+    result = asyncio.run(run_workflow(ctx, request, ports))
+    assert result.error.code == "INVALID_SOURCE"
+    ports.publication.publish_question_result.assert_not_awaited()
+
+
+def test_unsupported_course_fact_never_falls_back_to_general_knowledge():
+    ctx, request, _, ports = setup_question("本门课程的考试时间？", [EVIDENCE])
+    ports.model = SequenceModel([no_match()])
+    assert asyncio.run(run_workflow(ctx, request, ports)).status == "succeeded"
+    assert len(ports.model.calls) == 1
 
 
 def test_course_question_preserves_verbatim_highlights_and_filters_unmatched():

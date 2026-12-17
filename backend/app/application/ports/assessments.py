@@ -6,6 +6,7 @@ from app.application.schemas.api.generated import (
     AssessmentCreateRequest,
     AssessmentList,
     AssessmentResult,
+    AssessmentSummary,
     DeletePreview,
     DeleteResponse,
     JobReceipt,
@@ -61,3 +62,7 @@ class AssessmentRepository(Protocol):
     async def delete(
         self, auth: AssessmentWrite, assessment_id: str, submission_id: str, token: str, key: str
     ) -> DeleteResponse: ...
+
+    async def retake(
+        self, auth: AssessmentWrite, assessment_id: str, key: str
+    ) -> AssessmentSummary: ...
