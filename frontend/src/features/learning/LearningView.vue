@@ -1292,12 +1292,20 @@ const pageOptions = computed(() =>
     label: `第 ${item.page} 页`,
   })),
 );
+const zoomOptions = [90, 100, 110, 120, 130, 140].map((value) => ({
+  value,
+  label: `${value}%`,
+}));
+function selectScale(value: number) {
+  scale.value = value;
+  fit.value = "custom";
+}
 </script>
 
 <template>
   <section aria-labelledby="reader-title">
-    <header class="ep-page-head">
-      <div>
+    <header class="ep-page-head reader-header">
+      <div class="reader-head-main">
         <h1 id="reader-title">
           {{
             summaryVisible && activeMaterial
@@ -1305,6 +1313,24 @@ const pageOptions = computed(() =>
               : "在线学习"
           }}
         </h1>
+        <div
+          v-if="!summaryVisible && page && activeMaterial"
+          class="reader-head-progress"
+        >
+          <span class="reader-mode-dot" :data-mode="activeMode"></span>
+          <span class="reader-mode-label">{{
+            studyModes[activeMode].label
+          }}</span>
+          <span class="reader-progress-text"
+            >{{ pageIndex + 1 }} / {{ pages.length }}</span
+          >
+          <progress
+            class="ep-meter reader-head-meter"
+            aria-label="阅读位置"
+            :value="pageIndex + 1"
+            :max="pages.length"
+          />
+        </div>
       </div>
       <button
         v-if="summaryVisible"
@@ -1336,6 +1362,36 @@ const pageOptions = computed(() =>
             @change="changeMaterial(String($event))"
           />
         </label>
+        <div
+          v-if="page && activeMaterial"
+          class="ep-actions reader-pane-toggles"
+        >
+          <button
+            type="button"
+            class="ep-btn-sm reader-toggle-btn"
+            :aria-pressed="outlineOpen"
+            @click="outlineOpen = !outlineOpen"
+          >
+            {{ outlineOpen ? "收起目录" : "展开目录" }}
+          </button>
+          <button
+            type="button"
+            class="ep-btn-sm reader-toggle-btn"
+            :aria-expanded="companionVisible"
+            aria-controls="reader-companion"
+            @click="companionVisible = !companionVisible"
+          >
+            {{ companionVisible ? "收起侧栏" : "展开侧栏" }}
+          </button>
+          <button
+            v-if="backStack.length"
+            type="button"
+            class="ep-btn-sm"
+            @click="returnLocation"
+          >
+            返回第 {{ backStack.at(-1)?.page }} 页
+          </button>
+        </div>
       </div>
     </header>
     <ReadingTask
@@ -1504,90 +1560,6 @@ const pageOptions = computed(() =>
       </article>
     </template>
     <template v-else-if="page && activeMaterial">
-      <div class="ep-actions reading-tools">
-        <button :aria-pressed="outlineOpen" @click="outlineOpen = !outlineOpen">
-          {{ outlineOpen ? "收起目录" : "展开目录" }}
-        </button>
-        <button v-if="backStack.length" @click="returnLocation">
-          返回第 {{ backStack.at(-1)?.page }} 页
-        </button>
-        <template v-if="!mockEnabled">
-          <button :aria-pressed="fit === 'width'" @click="fit = 'width'">
-            适合宽度
-          </button>
-          <button :aria-pressed="fit === 'page'" @click="fit = 'page'">
-            整页
-          </button>
-        </template>
-        <input
-          type="search"
-          v-model="pageSearch"
-          class="ep-control"
-          placeholder="搜索本份资料"
-          aria-label="搜索本份资料"
-          @keydown.enter.prevent="
-            foundPages[0] && searchPage(foundPages[0].page)
-          "
-        />
-        <small v-if="pageSearch.trim()">{{
-          foundPages.length
-            ? "匹配 " + foundPages.length + " 页"
-            : "已识别正文中无匹配"
-        }}</small>
-        <template v-if="foundPages.length">
-          <button
-            v-if="foundPages.length > 1"
-            type="button"
-            class="ep-btn-sm"
-            @click="stepSearchHit(-1)"
-          >
-            上一页
-          </button>
-          <AppSelect
-            class="search-hit-select"
-            aria-label="搜索结果页"
-            placeholder="选择匹配页"
-            :model-value="
-              foundPages.some((p) => p.page === pageNumber)
-                ? String(pageNumber)
-                : ''
-            "
-            :options="foundPageOptions"
-            @change="searchPage(Number($event))"
-          />
-          <button
-            v-if="foundPages.length > 1"
-            type="button"
-            class="ep-btn-sm"
-            @click="stepSearchHit(1)"
-          >
-            下一页
-          </button>
-        </template>
-      </div>
-      <div class="ep-card reader-context">
-        <div class="ep-row">
-          <span class="reader-mode-dot" :data-mode="activeMode"></span
-          ><strong>{{ studyModes[activeMode].label }}</strong>
-        </div>
-        <div class="reader-progress">
-          <span>{{ pageIndex + 1 }} / {{ pages.length }}</span
-          ><progress
-            class="ep-meter"
-            aria-label="阅读位置"
-            :value="pageIndex + 1"
-            :max="pages.length"
-          />
-        </div>
-        <button
-          type="button"
-          :aria-expanded="companionVisible"
-          aria-controls="reader-companion"
-          @click="companionVisible = !companionVisible"
-        >
-          {{ companionVisible ? "收起侧栏" : "展开侧栏" }}
-        </button>
-      </div>
       <div
         class="reader-grid"
         :style="{ '--side-width': sidebarWidth + 'px' }"
@@ -1631,71 +1603,159 @@ const pageOptions = computed(() =>
           </ol>
         </nav>
         <article class="ep-card reader-pane">
-          <div class="ep-card-head reader-toolbar">
-            <span class="ep-row"
-              ><Reading class="ep-icon" aria-hidden="true" /><strong>{{
-                "正文 · 第 " + pageNumber + " 页"
-              }}</strong></span
-            >
-            <div class="ep-actions" role="group" aria-label="正文字号">
-              <button
-                type="button"
-                aria-label="减小字号"
-                :disabled="scale <= 90"
-                @click="
-                  fit = 'custom';
-                  scale -= 10;
-                "
+          <div class="reader-toolbar">
+            <div class="reader-toolbar-left">
+              <span class="ep-row reader-page-title"
+                ><Reading class="ep-icon" aria-hidden="true" /><strong>{{
+                  "第 " + pageNumber + " 页"
+                }}</strong
+                ><small
+                  v-if="pagePoints[0]"
+                  class="reader-page-point"
+                  :title="pagePoints[0].title"
+                  >{{ pagePoints[0].title }}</small
+                ></span
               >
-                A−</button
-              ><select
-                class="reader-zoom"
-                aria-label="正文缩放比例"
-                title="自动记住正文大小"
-                v-model.number="scale"
-                @change="fit = 'custom'"
+              <div class="reader-search-group">
+                <input
+                  type="search"
+                  v-model="pageSearch"
+                  class="ep-control reader-search-input"
+                  placeholder="搜索本份资料"
+                  aria-label="搜索本份资料"
+                  @keydown.enter.prevent="
+                    foundPages[0] && searchPage(foundPages[0].page)
+                  "
+                />
+                <small v-if="pageSearch.trim()" class="reader-search-meta">{{
+                  foundPages.length
+                    ? "匹配 " + foundPages.length + " 页"
+                    : "无匹配"
+                }}</small>
+                <template v-if="foundPages.length">
+                  <button
+                    v-if="foundPages.length > 1"
+                    type="button"
+                    class="ep-btn-sm"
+                    @click="stepSearchHit(-1)"
+                  >
+                    上一页
+                  </button>
+                  <AppSelect
+                    class="search-hit-select"
+                    aria-label="搜索结果页"
+                    placeholder="匹配页"
+                    :model-value="
+                      foundPages.some((p) => p.page === pageNumber)
+                        ? String(pageNumber)
+                        : ''
+                    "
+                    :options="foundPageOptions"
+                    @change="searchPage(Number($event))"
+                  />
+                  <button
+                    v-if="foundPages.length > 1"
+                    type="button"
+                    class="ep-btn-sm"
+                    @click="stepSearchHit(1)"
+                  >
+                    下一页
+                  </button>
+                </template>
+              </div>
+            </div>
+            <div class="reader-toolbar-right">
+              <div
+                class="ep-actions reader-zoom-group"
+                role="group"
+                aria-label="正文字号与缩放"
               >
-                <option
-                  v-for="n in [90, 100, 110, 120, 130, 140]"
-                  :key="n"
-                  :value="n"
+                <template v-if="!mockEnabled">
+                  <button
+                    type="button"
+                    class="reader-fit-btn"
+                    :aria-pressed="fit === 'width'"
+                    @click="fit = 'width'"
+                  >
+                    适合宽度
+                  </button>
+                  <button
+                    type="button"
+                    class="reader-fit-btn"
+                    :aria-pressed="fit === 'page'"
+                    @click="fit = 'page'"
+                  >
+                    整页
+                  </button>
+                </template>
+                <button
+                  type="button"
+                  aria-label="减小字号"
+                  :disabled="scale <= 90"
+                  @click="
+                    fit = 'custom';
+                    scale -= 10;
+                  "
                 >
-                  {{ n }}%
-                </option></select
-              ><button
-                type="button"
-                aria-label="增大字号"
-                :disabled="scale >= 140"
-                @click="
-                  fit = 'custom';
-                  scale += 10;
-                "
-              >
-                A+
-              </button>
-              <button
-                v-if="!mockEnabled && !pdfVisible"
-                type="button"
-                class="tone-indigo"
-                @click="pdfVisible = true"
-              >
-                预览原 PDF
-              </button>
-              <button
-                v-else-if="pdfVisible"
-                type="button"
-                @click="pdfVisible = false"
-              >
-                返回阅读
-              </button>
-              <a
-                v-if="!mockEnabled"
-                class="ep-button ep-btn-sm tone-indigo"
-                :href="getMaterialPdfUrl(materialId)"
-                target="_blank"
-                rel="noopener"
-                >新标签页打开 PDF</a
-              >
+                  A−
+                </button>
+                <AppSelect
+                  class="reader-zoom-select"
+                  aria-label="正文缩放比例"
+                  :model-value="scale"
+                  :options="zoomOptions"
+                  @change="selectScale(Number($event))"
+                />
+                <button
+                  type="button"
+                  aria-label="增大字号"
+                  :disabled="scale >= 140"
+                  @click="
+                    fit = 'custom';
+                    scale += 10;
+                  "
+                >
+                  A+
+                </button>
+              </div>
+              <div class="ep-actions reader-doc-actions">
+                <button
+                  v-if="!pickedText || !selection"
+                  type="button"
+                  class="tone-amber"
+                  :aria-pressed="mockEnabled ? marked && !selection : false"
+                  @mousedown.prevent
+                  @click="toggleMark"
+                >
+                  <Star class="ep-icon" aria-hidden="true" />{{
+                    !mockEnabled ? "记笔记" : marked ? "已标注" : "标注重点"
+                  }}
+                </button>
+                <button
+                  v-if="!mockEnabled && !pdfVisible"
+                  type="button"
+                  class="tone-indigo"
+                  @click="pdfVisible = true"
+                >
+                  预览原 PDF
+                </button>
+                <button
+                  v-else-if="pdfVisible"
+                  type="button"
+                  @click="pdfVisible = false"
+                >
+                  返回阅读
+                </button>
+                <a
+                  v-if="!mockEnabled"
+                  class="ep-button ep-btn-sm tone-indigo"
+                  :href="getMaterialPdfUrl(materialId)"
+                  target="_blank"
+                  rel="noopener"
+                  title="在新标签页打开原 PDF"
+                  >新标签打开</a
+                >
+              </div>
             </div>
           </div>
           <iframe
@@ -1709,6 +1769,7 @@ const pageOptions = computed(() =>
             ref="readerText"
             class="reader-paper"
             tabindex="0"
+            title="正文获焦时可按 ← / → 翻页"
             aria-label="当前页正文，使用左右方向键翻页"
             @keydown="handleReaderKeydown"
           >
@@ -1716,27 +1777,14 @@ const pageOptions = computed(() =>
               class="reader-sheet"
               :class="{ 'reader-original': !mockEnabled }"
             >
-              <div class="ep-card-head reader-sheet-meta">
-                <span>{{ selected?.name }}</span
-                ><span>P.{{ page.page }} / {{ pages.length }}</span>
-              </div>
-              <p class="ep-muted reader-shortcut">正文获焦时可按 ← / → 翻页</p>
-              <div class="ep-card-head reader-sheet-head">
+              <div v-if="mockEnabled" class="ep-card-head reader-sheet-head">
                 <h2>
                   {{ pagePoints[0]?.title ?? "第 " + page.page + " 页" }}
                 </h2>
-                <button
-                  type="button"
-                  class="tone-amber"
-                  v-if="!pickedText || !selection"
-                  :aria-pressed="mockEnabled ? marked && !selection : false"
-                  @mousedown.prevent
-                  @click="toggleMark"
+                <span class="reader-sheet-meta"
+                  >{{ selected?.name }} · P.{{ page.page }} /
+                  {{ pages.length }}</span
                 >
-                  <Star class="ep-icon" aria-hidden="true" />{{
-                    !mockEnabled ? "记笔记" : marked ? "已标注" : "标注重点"
-                  }}
-                </button>
               </div>
               <div
                 v-if="pickedText && !drawing"
@@ -1843,16 +1891,19 @@ const pageOptions = computed(() =>
             >
               <ArrowLeft class="ep-icon" aria-hidden="true" />上一页
             </button>
-            <label class="reader-page-jump"
-              >跳至
-              <AppSelect
-                class="reader-page-select"
-                :model-value="pageNumber"
-                :options="pageOptions"
-                aria-label="跳转页码"
-                @change="turnPage(Number($event))"
-              />
-            </label>
+            <div class="reader-pagination-center">
+              <label class="reader-page-jump"
+                >跳至
+                <AppSelect
+                  class="reader-page-select"
+                  :model-value="pageNumber"
+                  :options="pageOptions"
+                  aria-label="跳转页码"
+                  @change="turnPage(Number($event))"
+                />
+              </label>
+              <span class="reader-key-hint">可按 ← / → 翻页</span>
+            </div>
             <button
               type="button"
               :disabled="pageIndex >= pages.length - 1"
@@ -2423,14 +2474,19 @@ const pageOptions = computed(() =>
 </template>
 
 <style scoped>
-.reader-zoom {
-  width: 5.4em;
-  padding: 4px;
-  border: 1px solid var(--line);
-  background: var(--surface-elevated);
-  color: var(--ink);
-  border-radius: 6px;
-  font: inherit;
+.reader-zoom-select {
+  width: 82px;
+  min-width: 82px;
+}
+.reader-zoom-select :deep(.el-select__wrapper),
+.search-hit-select :deep(.el-select__wrapper) {
+  min-height: var(--control-sm);
+  padding: 2px 8px;
+  font-size: var(--text-caption);
+}
+.search-hit-select {
+  width: 98px;
+  min-width: 92px;
 }
 .region-controls {
   display: flex;
@@ -2492,51 +2548,73 @@ const pageOptions = computed(() =>
 .reader-empty-state .ep-actions {
   margin: 0;
 }
+.reader-header {
+  margin-bottom: 12px;
+  gap: 10px 14px;
+}
+.reader-head-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.reader-head-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+.reader-mode-label {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.reader-progress-text {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.reader-head-meter {
+  width: 68px;
+  min-width: 56px;
+}
 .reader-controls {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-5);
+  gap: 10px 14px;
 }
 .reader-controls label:not(.reader-material-select) {
-  width: clamp(195px, 16vw, 240px);
+  width: clamp(176px, 14vw, 224px);
 }
 .reader-controls .reader-material-select {
-  width: clamp(248px, 23vw, 380px);
+  width: clamp(210px, 19vw, 310px);
 }
-.reader-context {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(190px, 300px) auto;
-  align-items: center;
-  gap: 15px;
-  padding: 8px 13px;
-  margin-bottom: 12px;
+.reader-pane-toggles {
+  gap: 6px;
 }
-.reader-context small,
-.reader-context button,
-.reader-progress {
-  color: var(--muted);
-  font-size: var(--text-caption);
+.reader-toggle-btn[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--accent);
+  border-color: var(--soft-line);
 }
 .reader-mode-dot {
   width: 8px;
   height: 8px;
-  margin-inline: 4px;
   border-radius: 50%;
   background: var(--accent);
   box-shadow: var(--focus);
+  flex: none;
 }
 .reader-mode-dot[data-mode="fragment"] {
   background: #ac7229;
 }
 .reader-mode-dot[data-mode="sprint"] {
   background: #b04f50;
-}
-.reader-progress {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  white-space: nowrap;
 }
 .reader-grid {
   display: grid;
@@ -2603,9 +2681,68 @@ const pageOptions = computed(() =>
   padding: 0;
 }
 .reader-toolbar,
-.reader-pagination,
-.reader-finish {
-  padding: 10px 13px;
+.reader-finish,
+.reader-pagination {
+  padding: 8px 12px;
+}
+.reader-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  background: var(--surface-alt);
+}
+.reader-toolbar-left,
+.reader-toolbar-right,
+.reader-search-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.reader-page-title {
+  gap: 6px;
+  white-space: nowrap;
+}
+.reader-page-point {
+  max-width: min(22ch, 18vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.reader-search-input {
+  width: clamp(138px, 14vw, 196px);
+  min-height: var(--control-sm);
+  padding: 4px 10px;
+  font-size: var(--text-caption);
+}
+.reader-search-meta {
+  color: var(--muted);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+.reader-zoom-group,
+.reader-doc-actions {
+  gap: 6px;
+}
+.reader-fit-btn[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--accent);
+  border-color: var(--soft-line);
+}
+.reader-pagination-center {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.reader-key-hint {
+  color: var(--muted);
+  font-size: var(--text-caption);
+  white-space: nowrap;
 }
 .reader-page-jump {
   display: inline-flex;
@@ -2619,9 +2756,6 @@ const pageOptions = computed(() =>
   width: 124px;
   min-width: 124px;
 }
-.reader-toolbar {
-  background: var(--surface-alt);
-}
 .reader-toolbar strong {
   overflow-wrap: anywhere;
 }
@@ -2633,13 +2767,9 @@ const pageOptions = computed(() =>
 .reader-pdf {
   display: block;
   width: 100%;
-  min-height: min(65vh, 720px);
+  min-height: min(68vh, 760px);
   border: 1px solid var(--line);
   background: var(--surface);
-}
-.reader-shortcut {
-  margin-block: 6px;
-  font-size: var(--text-caption);
 }
 .reader-paper:focus-visible {
   outline: 2px solid var(--accent);
@@ -2950,9 +3080,6 @@ const pageOptions = computed(() =>
   }
 }
 @media (max-width: 650px) {
-  .reader-context {
-    grid-template-columns: 1fr;
-  }
   .reader-grid,
   .reader-grid.reader-expanded {
     grid-template-columns: 1fr;
@@ -2963,41 +3090,16 @@ const pageOptions = computed(() =>
   .reader-companion {
     grid-column: auto;
   }
+  .reader-key-hint,
+  .reader-page-point {
+    display: none;
+  }
 }
 .reader-original {
   max-width: none;
   padding: 0;
   min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-}
-.reader-original .reader-sheet-meta,
-.reader-original .reader-shortcut {
-  padding-inline: 16px;
-  margin: 0;
-  letter-spacing: normal;
-  overflow-wrap: anywhere;
-}
-.reader-original .reader-sheet-meta {
-  padding-top: 12px;
-  justify-content: start;
-  gap: 14px;
-}
-.reader-original .reader-shortcut {
-  padding-block: 4px 12px;
-}
-.reader-original .reader-sheet-head {
-  grid-column: 2;
-  grid-row: 1 / 3;
-  margin: 0;
-  padding: 8px 14px 8px 0;
-  justify-content: flex-end;
-}
-.reader-original .reader-sheet-head h2 {
-  font-size: var(--text-ui);
-  max-width: min(15ch, 14vw);
-  line-height: 1.5;
+  display: block;
 }
 .reader-original .pdf-stage {
   grid-column: 1/-1;
@@ -3009,30 +3111,6 @@ const pageOptions = computed(() =>
 .reader-original .pdf-stage:has(.pdf-host:empty) {
   text-align: center;
   padding-top: 60px;
-}
-@media (max-width: 1250px) {
-  .reader-original {
-    display: block;
-  }
-  .reader-original .reader-sheet-head {
-    justify-content: space-between;
-    padding: 0 16px 12px;
-  }
-  .reader-original .reader-sheet-head h2 {
-    max-width: none;
-  }
-}
-.reading-tools {
-  margin: 10px 0;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.reading-tools input {
-  max-width: 220px;
-}
-.reading-tools button[aria-pressed="true"] {
-  background: var(--soft);
-  color: var(--accent);
 }
 .area-list {
   max-height: 100px;
@@ -3053,9 +3131,6 @@ const pageOptions = computed(() =>
   }
   .reader-grid.reader-expanded[data-outline="false"] {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .reader-companion {
-    position: relative;
   }
   .resize-edge {
     position: absolute;

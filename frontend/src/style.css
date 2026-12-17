@@ -234,20 +234,27 @@ pre {
   border-radius: 2px;
   background: color-mix(in srgb, var(--accent-fill) 42%, white);
 }
-.ep-crumb {
+.ep-breadcrumb {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  white-space: nowrap;
+  gap: 8px;
+  margin-bottom: 14px;
   color: var(--muted);
-  margin-right: auto;
+  font-size: var(--text-ui);
+  line-height: 1.4;
 }
-.ep-crumb a {
-  color: var(--accent);
+.ep-breadcrumb a {
+  color: var(--muted);
   text-decoration: none;
+  transition: color var(--ease);
 }
-.ep-crumb strong {
+.ep-breadcrumb a:hover {
+  color: var(--accent);
+}
+.ep-breadcrumb strong {
   color: var(--ink);
+  font-weight: 600;
 }
 .ep-account .ep-icon {
   margin-left: auto;
@@ -1239,16 +1246,6 @@ pre {
   }
   .ep-mode button svg {
     display: none;
-  }
-}
-@media (max-width: 1100px) {
-  .ep-topbar:has(.ep-crumb) {
-    flex-wrap: wrap;
-  }
-  .ep-crumb {
-    order: 5;
-    flex-basis: 100%;
-    font-size: var(--text-ui);
   }
 }
 @media (max-width: 660px) {

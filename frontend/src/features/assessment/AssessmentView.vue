@@ -31,6 +31,7 @@ import ConsentAction from "../consents/ConsentAction.vue";
 import { activeMode } from "../../workspace/preferences";
 import { recordStudyActivity } from "../../workspace/readingPosition";
 import { browserState } from "../../workspace/storage";
+import { showToast } from "../../workspace/toast";
 import type { components } from "../../types/api.generated";
 import { notifyJobSubmitted, getJob, listKnowledge } from "../materials/data";
 import {
@@ -67,6 +68,17 @@ const remoteList = ref<Schema["AssessmentSummary"][]>([]);
 const remoteAssessment = ref<Schema["Assessment"] | null>(null);
 const remoteAnswers = ref<Record<string, Schema["OptionId"]>>({});
 const remoteResult = ref<Schema["AssessmentResult"] | null>(null);
+const resultPaper = ref<Schema["Assessment"] | null>(null);
+const resultQuestionsById = computed<
+  Record<string, Schema["Assessment"]["questions"][number]>
+>(() =>
+  Object.fromEntries(
+    (resultPaper.value?.questions ?? []).map((question) => [
+      question.id,
+      question,
+    ]),
+  ),
+);
 const remoteMastery = ref<Schema["Mastery"][]>([]);
 const knowledgeTitles = ref<Record<string, string>>({});
 const eligiblePointCount = ref<number | null>(null);
@@ -220,6 +232,7 @@ watch(
     assessmentConsentRecovery.value = false;
     remoteNotice.value = "";
     remoteResult.value = null;
+    resultPaper.value = null;
     remoteAssessment.value = null;
     remoteAnswers.value = {};
   },
@@ -454,6 +467,7 @@ async function openAssessment(id: string) {
   remoteError.value = "";
   remoteNotice.value = "";
   remoteResult.value = null;
+  resultPaper.value = null;
   try {
     const data = await getAssessment(id);
     if (
@@ -498,6 +512,7 @@ async function handleSubmitRemote() {
     );
     saveDraft(paper.courseId, paper.id, {});
     if (remoteAssessment.value?.id !== paper.id) return;
+    resultPaper.value = paper;
     remoteAssessment.value = null;
     previousScores.value = Object.fromEntries(
       remoteMastery.value.map((m) => [m.knowledgePointId, m.measuredScore]),
@@ -513,6 +528,7 @@ async function handleSubmitRemote() {
       at: Date.now(),
     });
     remoteNotice.value = "答卷已提交并更新测量指标，当前正式计划保持不变。";
+    showToast("答卷已提交并更新测量指标");
     reload.value++;
   } catch (cause) {
     remoteError.value = formatError(cause, "交卷失败。");
@@ -523,15 +539,23 @@ async function handleSubmitRemote() {
 
 async function openResult(id: string) {
   const courseId = selected.value?.id;
+  const seq = ++requestSequence;
   remoteError.value = "";
   remoteResult.value = null;
+  resultPaper.value = null;
   remoteAssessment.value = null;
   try {
     previousScores.value = {};
-    const data = await getAssessmentResult(id);
-    if (courseId === selected.value?.id) remoteResult.value = data;
+    const [data, paper] = await Promise.all([
+      getAssessmentResult(id),
+      getAssessment(id).catch(() => null),
+    ]);
+    if (seq === requestSequence && courseId === selected.value?.id) {
+      remoteResult.value = data;
+      resultPaper.value = paper;
+    }
   } catch (cause) {
-    if (courseId === selected.value?.id)
+    if (seq === requestSequence && courseId === selected.value?.id)
       remoteError.value = formatError(cause, "暂时无法查看结果。");
   }
 }
@@ -552,6 +576,7 @@ async function handleQuestionFeedback(questionId: string) {
     remoteResult.value = res.result;
     feedbackReasons.value[questionId] = "";
     remoteNotice.value = "已提交问题题反馈并重算有效得分。";
+    showToast("已提交题目反馈并重算得分");
   } catch (cause) {
     remoteError.value = formatError(cause, "反馈提交失败。");
   } finally {
@@ -668,11 +693,17 @@ async function deleteSelectedSubmission() {
     remoteList.value = remoteList.value.filter((item) => item.id !== paper.id);
     if (remoteResult.value?.assessmentId === paper.id) {
       remoteResult.value = null;
+      resultPaper.value = null;
       requestSequence++;
     }
-    remoteNotice.value = result.planImpact.reviewSuggested
-      ? "已删除答卷并更新测验指标，建议检查当前复习计划。"
-      : "已删除答卷并更新测验指标。";
+    remoteNotice.value = "已删除答卷并重算测量指标，当前正式计划保持不变。";
+    showToast("已删除答卷");
+    if (result.planImpact.reviewSuggested) {
+      const reasons = formatPlanImpactReasons(result.planImpact.reasons);
+      remoteNotice.value += reasons.length
+        ? reasons.join("、") + "，建议检查复习计划。"
+        : "建议检查复习计划。";
+    }
     reload.value++;
     deleteDialog.value?.close();
   } catch (cause) {
@@ -778,6 +809,7 @@ async function handleSaveAllSelfAssessments() {
       remoteNotice.value = shouldReviewPlan
         ? `已保存全部 ${saved} 项自评；建议检查计划${reasons.length ? `：${reasons.join("；")}` : "。"}`
         : `已保存全部 ${saved} 项自评。`;
+      showToast(`已保存 ${saved} 项自评`);
     }
   } finally {
     remoteBusy.value = false;
@@ -1317,48 +1349,134 @@ const assessmentKindOptions = [
           </h2>
           <ul class="ep-list ep-scroll-list" aria-label="逐题解析">
             <li
-              v-for="qr in remoteResult.questionResults"
+              v-for="(qr, idx) in remoteResult.questionResults"
               :key="qr.questionId"
-              class="ep-row-card ep-fields"
+              class="ep-row-card ep-fields review-answer"
+              :data-correct="
+                qr.isCorrect === null ? 'pending' : String(qr.isCorrect)
+              "
             >
-              <div>
-                已选 {{ qr.selectedOptionId }} · 正确 {{ qr.correctOptionId }} ·
-                <strong>{{
-                  qr.isCorrect === null
-                    ? "待复核/排除计分"
-                    : qr.isCorrect
-                      ? "正确"
-                      : "错误"
-                }}</strong>
+              <div class="ep-card-head review-q-head">
+                <div class="ep-row review-q-title">
+                  <span class="question-num">{{ idx + 1 }}</span>
+                  <strong>{{
+                    knowledgeTitles[qr.knowledgePointId] ?? "关联知识点"
+                  }}</strong>
+                </div>
+                <div class="ep-row review-q-status">
+                  <span class="review-q-choice">
+                    已选 <strong>{{ qr.selectedOptionId }}</strong> · 正确
+                    <strong>{{ qr.correctOptionId }}</strong>
+                  </span>
+                  <span
+                    class="ep-badge"
+                    :data-state="
+                      qr.isCorrect === true
+                        ? 'ready'
+                        : qr.isCorrect === false
+                          ? 'failed'
+                          : 'pending'
+                    "
+                  >
+                    {{
+                      qr.isCorrect === null
+                        ? "待复核/排除计分"
+                        : qr.isCorrect
+                          ? "正确"
+                          : "错误"
+                    }}
+                  </span>
+                </div>
               </div>
-              <KnowledgeText :text="qr.explanation" /><button
-                v-if="
-                  qr.isCorrect === false &&
-                  eligibleIds.includes(qr.knowledgePointId)
-                "
-                :disabled="remoteBusy || !!pendingJobId"
-                @click="prepareRetest([qr.knowledgePointId])"
+              <div
+                v-if="resultQuestionsById[qr.questionId]"
+                class="review-q-stem"
               >
-                复测该知识点
-              </button>
-              <div v-for="source in qr.sources" :key="source.chunkId">
-                <RouterLink
-                  v-if="source.valid"
-                  class="ep-button ep-btn-sm tone-teal"
-                  :to="{
-                    path: '/learning',
-                    query: {
-                      course: selected?.id,
-                      material: source.materialId,
-                      page: source.page,
-                      chunk: source.chunkId,
-                    },
-                  }"
-                  >{{ source.fileName }} · P.{{ source.page }}</RouterLink
+                <KnowledgeText
+                  :text="resultQuestionsById[qr.questionId].stem"
+                />
+              </div>
+              <ul
+                v-if="resultQuestionsById[qr.questionId]?.options.length"
+                class="ep-list review-options"
+              >
+                <li
+                  v-for="opt in resultQuestionsById[qr.questionId].options"
+                  :key="opt.id"
+                  class="review-option"
+                  :data-state="
+                    opt.id === qr.correctOptionId
+                      ? 'correct'
+                      : opt.id === qr.selectedOptionId && qr.isCorrect === false
+                        ? 'wrong'
+                        : undefined
+                  "
                 >
-                <span v-else class="ep-badge"
-                  >来源已失效 · P.{{ source.page }}</span
+                  <i class="option-key" aria-hidden="true">{{ opt.id }}</i>
+                  <span class="review-option-text">{{ opt.text }}</span>
+                  <span
+                    v-if="
+                      opt.id === qr.correctOptionId &&
+                      opt.id === qr.selectedOptionId
+                    "
+                    class="review-option-tag"
+                    >已选正确</span
+                  >
+                  <span
+                    v-else-if="opt.id === qr.correctOptionId"
+                    class="review-option-tag"
+                    >正确答案</span
+                  >
+                  <span
+                    v-else-if="opt.id === qr.selectedOptionId"
+                    class="review-option-tag"
+                    >你的选择</span
+                  >
+                </li>
+              </ul>
+              <div class="review-explanation">
+                <span class="review-explanation-label">解析</span>
+                <KnowledgeText :text="qr.explanation" />
+              </div>
+              <div
+                v-if="
+                  (qr.isCorrect === false &&
+                    eligibleIds.includes(qr.knowledgePointId)) ||
+                  qr.sources.length
+                "
+                class="ep-actions review-q-links"
+              >
+                <button
+                  v-if="
+                    qr.isCorrect === false &&
+                    eligibleIds.includes(qr.knowledgePointId)
+                  "
+                  type="button"
+                  class="ep-btn-sm tone-teal"
+                  :disabled="remoteBusy || !!pendingJobId"
+                  @click="prepareRetest([qr.knowledgePointId])"
                 >
+                  复测该知识点
+                </button>
+                <template v-for="source in qr.sources" :key="source.chunkId">
+                  <RouterLink
+                    v-if="source.valid"
+                    class="ep-button ep-btn-sm"
+                    :to="{
+                      path: '/learning',
+                      query: {
+                        course: selected?.id,
+                        material: source.materialId,
+                        page: source.page,
+                        chunk: source.chunkId,
+                      },
+                    }"
+                    >{{ source.fileName }} · P.{{ source.page }}</RouterLink
+                  >
+                  <span v-else class="ep-badge"
+                    >来源已失效 · P.{{ source.page }}</span
+                  >
+                </template>
               </div>
               <div v-if="qr.validity === 'valid'" class="ep-actions">
                 <input
@@ -2234,6 +2352,93 @@ const assessmentKindOptions = [
 }
 .review-answer[data-correct="true"] {
   border-color: var(--teal-line);
+}
+.review-answer[data-correct="pending"] {
+  border-color: var(--amber-line);
+}
+.review-q-head {
+  gap: 8px 12px;
+}
+.review-q-title {
+  gap: 8px;
+}
+.review-q-status {
+  gap: 8px;
+}
+.review-q-choice {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.review-q-choice strong {
+  color: var(--ink);
+}
+.review-q-stem {
+  font-size: var(--text-body);
+  font-weight: 550;
+  color: var(--ink);
+  line-height: 1.65;
+}
+.review-options {
+  margin-top: 2px;
+  gap: 6px;
+}
+.review-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-size: var(--text-ui);
+}
+.review-option[data-state="correct"] {
+  border-color: color-mix(in srgb, var(--positive) 45%, var(--line));
+  background: var(--positive-soft);
+}
+.review-option[data-state="correct"] .option-key {
+  background: var(--positive);
+  color: #ffffff;
+}
+.review-option[data-state="wrong"] {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: var(--danger-soft);
+}
+.review-option[data-state="wrong"] .option-key {
+  background: var(--danger);
+  color: #ffffff;
+}
+.review-option-text {
+  flex: 1;
+  min-width: 0;
+}
+.review-option-tag {
+  flex: none;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--muted);
+}
+.review-option[data-state="correct"] .review-option-tag {
+  color: var(--positive);
+}
+.review-option[data-state="wrong"] .review-option-tag {
+  color: var(--danger);
+}
+.review-explanation {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+}
+.review-explanation-label {
+  font-size: var(--text-caption);
+  font-weight: 650;
+  color: var(--muted);
+}
+.review-q-links {
+  gap: 8px;
 }
 @media (max-width: 925px) {
   .assessment-intro-grid,

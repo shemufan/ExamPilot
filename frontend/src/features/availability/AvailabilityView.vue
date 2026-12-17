@@ -15,6 +15,7 @@ import {
 } from "./data";
 
 import { useSession } from "../../workspace/session";
+import { showToast } from "../../workspace/toast";
 import {
   mergeWeeklySlots,
   readDraft,
@@ -440,6 +441,7 @@ async function submit(): Promise<boolean> {
     notice.value = hasUnsavedChanges.value
       ? "还有新的修改未保存。"
       : "可用时间已保存。";
+    if (!hasUnsavedChanges.value) showToast("可用时间已保存");
     if (response.planImpact.reviewSuggested) {
       impactReasons.value = formatPlanImpactReasons(
         response.planImpact.reasons,
@@ -464,7 +466,6 @@ import {
   Plus,
   RefreshLeft,
   Sort,
-  ArrowDown,
 } from "@element-plus/icons-vue";
 import TimeChoice from "./TimeChoice.vue";
 import { duration, type Step } from "./timeOptions";
@@ -506,19 +507,24 @@ function changeLimit(delta: number) {
     Math.max(15, Number(dailyLimitMinutes.value) + delta),
   );
 }
-function usePreset(event: Event) {
-  const select = event.target as HTMLSelectElement;
-  const preset = weeklyPresets[select.selectedIndex - 1];
-  select.selectedIndex = 0;
+const presetValue = ref("");
+const presetOptions = weeklyPresets.map((preset) => ({
+  value: preset.label,
+  label: preset.label,
+}));
+function handlePresetSelect(label: string) {
+  const preset = weeklyPresets.find((item) => item.label === label);
+  presetValue.value = "";
   if (preset) choosePreset(preset);
 }
 </script>
 
 <template>
   <section aria-labelledby="availability-title">
-    <nav class="crumb" aria-label="面包屑">
-      <RouterLink to="/settings">设置中心</RouterLink><span>/</span
-      ><span aria-current="page">学习可用时间</span>
+    <nav class="ep-breadcrumb" aria-label="面包屑">
+      <RouterLink to="/settings">设置中心</RouterLink>
+      <span aria-hidden="true">/</span>
+      <strong aria-current="page">学习可用时间</strong>
     </nav>
     <header class="ep-page-head">
       <div>
@@ -735,18 +741,14 @@ function usePreset(event: Event) {
             >
           </div>
           <div class="ep-actions">
-            <div class="preset">
-              <select
-                aria-label="快捷模板"
-                class="ep-control"
-                @change="usePreset"
-              >
-                <option disabled selected>快捷模板</option>
-                <option v-for="p in weeklyPresets" :key="p.label">
-                  {{ p.label }}
-                </option></select
-              ><ArrowDown class="ep-icon" />
-            </div>
+            <AppSelect
+              class="preset-select"
+              :model-value="presetValue"
+              :options="presetOptions"
+              placeholder="快捷模板"
+              aria-label="快捷模板"
+              @change="handlePresetSelect(String($event))"
+            />
             <button
               type="button"
               :disabled="weeklySlots.length < 2"
@@ -994,13 +996,6 @@ function usePreset(event: Event) {
 .time-dialog .ep-actions {
   justify-content: flex-end;
 }
-.crumb {
-  font-size: 13px;
-  display: flex;
-  gap: 10px;
-  color: var(--muted);
-  margin-bottom: 10px;
-}
 .availability-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1122,21 +1117,9 @@ h2 .ep-icon {
   background: var(--surface-alt);
   color: var(--muted);
 }
-.preset {
-  position: relative;
-}
-.preset select {
-  appearance: none;
-  padding-right: 32px;
-  cursor: pointer;
-}
-.preset svg {
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  width: 13px;
-  transform: translateY(-50%);
-  pointer-events: none;
+.preset-select {
+  width: 148px;
+  min-width: 132px;
 }
 .slots {
   margin-top: 18px;

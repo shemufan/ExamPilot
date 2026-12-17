@@ -7,6 +7,7 @@ import GuestAuth from "./GuestAuth.vue";
 import { formatUserError } from "../../workspace/jobPresentation";
 import { accountReturnPath } from "../../workspace/routes";
 import { useSession } from "../../workspace/session";
+import { showToast } from "../../workspace/toast";
 
 const route = useRoute();
 const router = useRouter();
@@ -76,6 +77,7 @@ async function submitNickname() {
     const updated = await updateNickname(newNickname.value.trim());
     newNickname.value = updated.nickname;
     notice.value = "昵称已更新。";
+    showToast("昵称已更新");
   } catch (cause) {
     error.value = formatError(cause, "昵称更新失败。");
   } finally {
@@ -138,7 +140,7 @@ async function handleLogout() {
     @retry="refreshSession"
     @clear-notice="notice = ''"
   />
-  <section v-else aria-labelledby="auth-title">
+  <section v-else class="auth-page" aria-labelledby="auth-title">
     <header class="ep-page-head">
       <div>
         <h1 id="auth-title">
@@ -271,9 +273,13 @@ async function handleLogout() {
 </template>
 
 <style scoped>
+.auth-page {
+  max-width: 680px;
+  margin: 0 auto;
+}
 .auth-card,
 .auth-profile-card {
-  max-width: 560px;
+  width: 100%;
   padding: var(--space-6);
 }
 
