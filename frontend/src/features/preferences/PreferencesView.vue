@@ -174,24 +174,35 @@ function adjust(days: number) {
     <dialog
       ref="leaveDialog"
       class="ep-dialog"
-      aria-label="尚未保存的设置"
+      aria-labelledby="preference-leave-title"
       @cancel.prevent="!saving && resolveChoice(false)"
     >
-      <h2>要保存偏好设置吗？</h2>
-      <p>离开后将丢弃未保存的更改。</p>
-      <p class="ep-error" role="alert" v-if="syncError">{{ syncError }}</p>
-      <div class="ep-actions">
-        <button :disabled="saving" @click="resolveChoice(false)">取消</button
-        ><button :disabled="saving" @click="resolveChoice(true)">
-          放弃修改</button
-        ><button
+      <header class="ep-dialog-header">
+        <h2 id="preference-leave-title">要保存偏好设置吗？</h2>
+        <p>未保存的更改会在离开后丢弃。</p>
+      </header>
+      <p v-if="syncError" class="ep-error" role="alert">{{ syncError }}</p>
+      <footer class="ep-dialog-actions">
+        <button type="button" :disabled="saving" @click="resolveChoice(false)">
+          取消
+        </button>
+        <button
+          type="button"
+          class="tone-danger"
+          :disabled="saving"
+          @click="resolveChoice(true)"
+        >
+          放弃修改
+        </button>
+        <button
+          type="button"
           class="primary"
           :disabled="saving || syncing"
           @click="saveAndLeave"
         >
           {{ saving ? "保存中…" : "保存并继续" }}
         </button>
-      </div>
+      </footer>
     </dialog>
     <form ref="form" @submit.prevent="save" class="ep-card" :inert="saving">
       <header>

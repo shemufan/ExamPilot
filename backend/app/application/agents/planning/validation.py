@@ -104,9 +104,25 @@ def validate_output(snapshot: PlanningInput, scope: PlanningScope, output: Plann
         else:
             _validate_new_task(task, scope)
 
-    if set(snapshot.required_knowledge_point_ids) - _covered_required_points(output.tasks):
-        raise ContractError("MODEL_OUTPUT_INVALID", "生成候选遗漏了仍需覆盖的必需知识点。")
+    required = set(snapshot.required_knowledge_point_ids)
+    missing = required - _covered_required_points(output.tasks)
+    if missing:
+        raise ContractError(
+            "MODEL_OUTPUT_INVALID",
+            "生成候选遗漏了仍需覆盖的必需知识点。",
+            details={
+                "reason": "planning_missing_coverage",
+                "expected": len(required),
+                "actual": len(required) - len(missing),
+            },
+        )
     validate_candidate_dependencies(tasks, scope.completed_keys, scope.predecessors)
+
+
+def validate_batch_coverage(output: PlanningOutput) -> None:
+    refs = [key for task in output.tasks for key in task.knowledge_point_ids]
+    if len(set(refs)) != len(refs):
+        raise ContractError("MODEL_OUTPUT_INVALID", "本批知识点被重复安排。")
 
 
 def _covered_required_points(tasks: Iterable[RemainingTask | TaskCandidate]) -> set[str]:
@@ -121,11 +137,16 @@ def _covered_required_points(tasks: Iterable[RemainingTask | TaskCandidate]) -> 
 def _validate_task_scope(
     task: RemainingTask | TaskCandidate, points: dict[str, KnowledgeRef], *, error_code: str
 ) -> None:
-    if any(
-        key not in points or points[key].course_id != task.course_id
-        for key in task.knowledge_point_ids
-    ):
-        raise ContractError(error_code, "任务包含未知或跨课程的知识点。")
+    if any(key not in points for key in task.knowledge_point_ids):
+        raise ContractError(
+            error_code, "任务引用了清单以外的知识点。", details={"reason": "planning_unknown_point"}
+        )
+    if any(points[key].course_id != task.course_id for key in task.knowledge_point_ids):
+        raise ContractError(
+            error_code,
+            "任务的课程与知识点所属课程不一致。",
+            details={"reason": "planning_wrong_course"},
+        )
 
 
 def _validate_preserved_task(task: TaskCandidate, original: RemainingTask) -> None:

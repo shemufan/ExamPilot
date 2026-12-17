@@ -1000,7 +1000,7 @@ onMounted(reloadAll);
       "
     />
 
-    <article v-if="resumeCard" class="ep-card home-resume">
+    <article v-if="resumeCard" class="ep-card home-resume ep-card-glow">
       <div class="home-resume-info">
         <div class="eyebrow">{{ resumeCard.eyebrow }}</div>
         <h2>{{ resumeCard.title }}</h2>
@@ -1121,7 +1121,7 @@ onMounted(reloadAll);
             !ready ? "等待数据" : planVersion ? "今日无安排" : "暂无今日任务"
           }}
         </p>
-        <ul v-else class="ep-list home-task-list">
+        <ul v-else class="ep-list home-task-list ep-scroll-list">
           <li
             v-for="task in todayTasks"
             :key="task.key"
@@ -1223,7 +1223,7 @@ onMounted(reloadAll);
           /></RouterLink>
         </header>
         <p v-if="!progress.length" class="ep-empty">暂无课程</p>
-        <ul v-else class="ep-list home-course-list">
+        <ul v-else class="ep-list home-course-list ep-scroll-list">
           <li v-for="course in progress" :key="course.id">
             <div>
               <div class="ep-card-head">
@@ -1289,7 +1289,7 @@ onMounted(reloadAll);
             }}</RouterLink>
           </template>
         </div>
-        <ul v-else class="ep-list home-review">
+        <ul v-else class="ep-list home-review ep-scroll-list">
           <li v-for="point in activeReview" :key="point.id">
             <div class="ep-card-head">
               <RouterLink
@@ -1757,7 +1757,9 @@ onMounted(reloadAll);
   justify-content: space-between;
   gap: 14px 20px;
   padding: 16px 20px;
-  border-inline-start: 3px solid var(--accent);
+}
+.home-resume + .home-mode {
+  margin-block-start: var(--space-4);
 }
 .home-resume-info {
   display: grid;

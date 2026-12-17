@@ -1044,6 +1044,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/assessments/{assessmentId}/retakes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * UC-03/18
+     * @description 从已交卷的试卷复制有效题目，返回独立测验。无可用题目时返回 INVALID_STATE。
+     */
+    post: operations["api66"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/preferences": {
     parameters: {
       query?: never;
@@ -4686,6 +4706,46 @@ export interface operations {
       409: components["responses"]["Error409"];
       422: components["responses"]["Error422"];
       429: components["responses"]["Error429"];
+      500: components["responses"]["Error500"];
+      503: components["responses"]["Error503"];
+    };
+  };
+  api66: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 必须与应用同源；由服务端校验。 */
+        Origin: components["parameters"]["Origin"];
+        /** @description 绑定当前会话，存于前端内存。 */
+        "X-CSRF-Token": components["parameters"]["CsrfToken"];
+      };
+      path: {
+        assessmentId: components["schemas"]["Identifier"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["IdempotentRequest"];
+      };
+    };
+    responses: {
+      /** @description 新建或继续尚未完成的原题重答，保留历史成绩。 */
+      200: {
+        headers: {
+          "X-Request-Id": components["headers"]["RequestId"];
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AssessmentSummary"];
+        };
+      };
+      400: components["responses"]["Error400"];
+      401: components["responses"]["Error401"];
+      403: components["responses"]["Error403"];
+      404: components["responses"]["Error404"];
+      409: components["responses"]["Error409"];
+      422: components["responses"]["Error422"];
       500: components["responses"]["Error500"];
       503: components["responses"]["Error503"];
     };

@@ -282,6 +282,62 @@ def test_course_question_does_not_publish_after_input_changes(database_url, tmp_
     asyncio.run(exercise())
 
 
+def test_irrelevant_material_returns_general_answer_without_citations(database_url, tmp_path):
+    class NoMatchAnswer(FixtureAnswer):
+        async def generate_structured(self, ctx, request):
+            response = await super().generate_structured(ctx, request)
+            payload = json.loads(request.messages[-1].content)
+            if self.calls == 1:
+                assert payload["evidence_chunks"]
+                output = QuestionOutput(
+                    schema_version="1.0", answer_parts=[], limitations=["讲义未提及。"]
+                )
+            else:
+                assert payload == {"question": "同济大学是什么学校？"}
+                output = QuestionOutput(
+                    schema_version="1.0",
+                    answer_parts=[
+                        {
+                            "type": "general_explanation",
+                            "text": "同济大学位于上海。",
+                            "source_chunk_ids": [],
+                        }
+                    ],
+                    limitations=[],
+                )
+            return response.model_copy(update={"output": output})
+
+    async def exercise():
+        async with _setup(database_url, tmp_path) as setup:
+            runtime, owner, other, headers, _, course_id, _ = setup
+            await _seed_sources(runtime, course_id)
+            consent = await _consent(owner, headers, course_id)
+            receipt = await _submit(
+                owner, headers, course_id, consent, question="同济大学是什么学校？"
+            )
+            queue = PostgresMaterialJobs(runtime.sessions)
+            ctx = await queue.claim("general-answer-test")
+            assert ctx.job_id == receipt["jobId"]
+            model = NoMatchAnswer(queue)
+            await execute_course_question_job(
+                queue, ctx, PostgresCourseQuestionProcessing(queue, TestEmbedding()), model
+            )
+            job = (await owner.get(f"/api/jobs/{ctx.job_id}")).json()
+            assert job["status"] == "succeeded" and model.calls == 2
+            path = f"/api/course-questions/{job['resourceId']}"
+            result = (await owner.get(path)).json()
+            assert result["limitations"] == []
+            assert result["answerParts"] == [
+                {"type": "general_explanation", "text": "同济大学位于上海。", "sources": []}
+            ]
+            assert (await other.get(path)).status_code == 404
+            async with runtime.sessions() as database:
+                row = await database.get(JobRow, ctx.job_id)
+                assert row.spent_micros == 2
+
+    asyncio.run(exercise())
+
+
 def test_course_question_retry_preserves_budget_and_enables_general_answer(database_url, tmp_path):
     async def exercise():
         async with _setup(database_url, tmp_path) as setup:

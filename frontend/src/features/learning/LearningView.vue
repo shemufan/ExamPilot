@@ -1385,7 +1385,7 @@ const pageOptions = computed(() =>
                 activeMaterial.fileName
               }}
             </div>
-            <ul class="ep-list map-branches">
+            <ul class="ep-list map-branches ep-scroll-list">
               <li
                 v-for="[chapter, group] in chapters"
                 :key="chapter"
@@ -1458,7 +1458,7 @@ const pageOptions = computed(() =>
         <h2>我的笔记回顾</h2>
         <template v-if="mockEnabled">
           <p v-if="!markedPages.length" class="ep-empty">暂无重点标注。</p>
-          <ul v-else class="ep-grid ep-list">
+          <ul v-else class="ep-grid ep-list ep-scroll-list">
             <li
               v-for="item in markedPages"
               :key="item.page"
@@ -1485,7 +1485,7 @@ const pageOptions = computed(() =>
           >
             暂无笔记。
           </p>
-          <ul v-if="noteList.length" class="ep-grid ep-list">
+          <ul v-if="noteList.length" class="ep-grid ep-list ep-scroll-list">
             <li
               v-for="note in noteList"
               :key="note.id"
@@ -1817,18 +1817,23 @@ const pageOptions = computed(() =>
                   page.text || "本页暂无可提取文本。"
                 }}</template>
               </div>
-              <div v-if="pageIndex === pages.length - 1" class="reader-finish">
-                <CircleCheck class="ep-icon" aria-hidden="true" />
-                <strong>已到末页</strong>
-                <button
-                  class="primary"
-                  type="button"
-                  @click="summaryVisible = true"
-                >
-                  学习总结
-                </button>
-              </div>
             </div>
+          </div>
+          <div
+            v-if="page && pageIndex === pages.length - 1"
+            class="reader-finish"
+          >
+            <div class="reader-finish-status">
+              <CircleCheck class="ep-icon" aria-hidden="true" />
+              <strong>已到末页</strong>
+            </div>
+            <button
+              class="primary"
+              type="button"
+              @click="summaryVisible = true"
+            >
+              学习总结
+            </button>
           </div>
           <div class="ep-card-head reader-pagination">
             <button
@@ -2598,7 +2603,8 @@ const pageOptions = computed(() =>
   padding: 0;
 }
 .reader-toolbar,
-.reader-pagination {
+.reader-pagination,
+.reader-finish {
   padding: 10px 13px;
 }
 .reader-page-jump {
@@ -2684,13 +2690,21 @@ const pageOptions = computed(() =>
   color: var(--ink);
 }
 .reader-finish {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
   align-items: center;
   gap: var(--space-2);
-  margin-top: 20px;
-  padding-top: 15px;
-  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--surface-alt);
+}
+.reader-finish-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.reader-finish-status .ep-icon {
+  color: var(--accent);
 }
 .reader-companion {
   padding: var(--space-3);
@@ -2714,7 +2728,7 @@ const pageOptions = computed(() =>
 .reader-note-quote {
   margin: 0;
   padding: 6px 10px;
-  border-inline-start: 2px solid var(--accent);
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--muted);
   font-size: var(--text-caption);
@@ -2985,10 +2999,8 @@ const pageOptions = computed(() =>
   max-width: min(15ch, 14vw);
   line-height: 1.5;
 }
-.reader-original :is(.pdf-stage, .reader-finish) {
-  grid-column: 1/-1;
-}
 .reader-original .pdf-stage {
+  grid-column: 1/-1;
   min-height: 260px;
 }
 .reader-original .pdf-stage p {

@@ -8,9 +8,11 @@ from app.application.schemas.api.generated import (
     AssessmentCreateRequest,
     AssessmentList,
     AssessmentResult,
+    AssessmentSummary,
     DeletePreview,
     DeleteResponse,
     ErrorResponse,
+    IdempotentRequest,
     JobReceipt,
     MasteryList,
     MasteryMutationResponse,
@@ -202,3 +204,15 @@ async def delete_submission(
     return await service.delete(
         auth, assessment_id, submission_id, headers.delete_token, headers.idempotency_key
     )
+
+
+@router.post(
+    "/assessments/{assessmentId}/retakes",
+    operation_id="api66",
+    response_model=AssessmentSummary,
+    **_JSON_WRITE,
+)
+async def retake_assessment(
+    assessment_id: AssessmentId, payload: IdempotentRequest, auth: WriteAuth, service: Service
+) -> AssessmentSummary:
+    return await service.retake(auth, assessment_id, payload.idempotency_key)

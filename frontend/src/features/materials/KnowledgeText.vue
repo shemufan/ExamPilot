@@ -62,7 +62,8 @@ const content = computed(() => renderDescription(props.text));
   padding-block: 4px;
 }
 .knowledge-text :deep(blockquote) {
-  border-left: 3px solid var(--line);
-  padding-left: 0.7em;
+  padding-inline: 0.7em;
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
 }
 </style>

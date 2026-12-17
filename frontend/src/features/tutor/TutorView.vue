@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import {
   ChatDotRound,
-  CircleCheck,
   Document,
   Position,
   User,
@@ -14,11 +13,10 @@ import AppSelect from "../../components/AppSelect.vue";
 import AnswerText from "./AnswerText.vue";
 import TextHighlight from "../../components/TextHighlight.vue";
 import type { components } from "../../types/api.generated";
+import { useSession } from "../../workspace/session";
 import { useCourses } from "../../workspace/courses";
 import { formatUserError } from "../../workspace/jobPresentation";
 import { findActiveConsent } from "../consents/data";
-import { useRouter } from "vue-router";
-import { useDraftGuard } from "../../workspace/useDraftGuard";
 import ConsentAction from "../consents/ConsentAction.vue";
 import {
   cancelJob,
@@ -30,7 +28,6 @@ import {
   searchCourseSources,
 } from "../materials/data";
 import { createCourseQuestion, getCourseQuestion } from "./api";
-import { useSession } from "../../workspace/session";
 import {
   useSavedTurns,
   mapSourceRefs,
@@ -41,23 +38,51 @@ import {
 } from "./savedTurns";
 import { findEvidenceMatch } from "./search";
 
+const { user } = useSession();
 type Schema = components["schemas"];
 
 const {
   courses,
-  selected,
+  selected: workspaceCourse,
   refresh,
   error: courseError,
   loading,
 } = useCourses();
-const tutorMode = ref<"search" | "qa">("search");
-const query = ref("");
-const tutorRouter = useRouter();
-const qaConsent = ref<InstanceType<typeof ConsentAction>>();
-useDraftGuard(
-  () => !!query.value.trim(),
-  "当前问题还未发送，确定放弃并离开吗？",
+// An assistant course change must not switch the page or reset an in-progress assessment.
+const chosenCourse = ref("");
+const selected = computed(
+  () =>
+    courses.value.find((course) => course.id === chosenCourse.value) ??
+    workspaceCourse.value,
 );
+const tutorMode = ref<"search" | "qa">(mockEnabled ? "search" : "qa");
+const query = ref("");
+const submitLabel = computed(() =>
+  tutorMode.value === "qa" ? "发起问答" : "查找依据",
+);
+function handleComposeKey(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229 || event.shiftKey) return;
+  event.preventDefault();
+  void ask();
+}
+function selectTutorCourse(courseId: string) {
+  if (courseId === selected.value?.id) return;
+  if (
+    query.value.trim() &&
+    !window.confirm("切换答疑课程会清空未发送的问题，继续吗？")
+  )
+    return;
+  chosenCourse.value = courseId;
+}
+
+function guardUnsentQuestion(event: BeforeUnloadEvent) {
+  if (query.value.trim()) event.preventDefault();
+}
+onMounted(() => window.addEventListener("beforeunload", guardUnsentQuestion));
+onUnmounted(() =>
+  window.removeEventListener("beforeunload", guardUnsentQuestion),
+);
+const qaConsent = ref<InstanceType<typeof ConsentAction>>();
 const promptExample = computed(() => {
   const course = selected.value?.name ?? "";
   const ask = tutorMode.value === "qa";
@@ -77,9 +102,14 @@ const suggestions = computed(() => {
   if (selected.value?.id === "cn") return ["滑动窗口", "拥塞控制", "累计确认"];
   return [];
 });
+const currentQuestion = ref<HTMLElement>();
 async function keepLatestVisible() {
   await nextTick();
-  messages.value?.scrollTo({ top: messages.value.scrollHeight });
+  const log = messages.value;
+  const question = currentQuestion.value;
+  if (!log || !question) return;
+  // Scroll only the conversation, leaving the study page in place.
+  log.scrollTop = Math.max(0, question.offsetTop - 14);
 }
 const submitted = ref("");
 const submittedMode = ref<"search" | "qa">("search");
@@ -96,7 +126,6 @@ const currentTurn = computed<HistoryTurn>(() => ({
   answerParts: answerParts.value,
   limitations: limitations.value,
 }));
-const { user } = useSession();
 const {
   saved,
   warning,
@@ -154,11 +183,7 @@ function viewTurn(turn: HistoryTurn) {
     limitations.value = turn.limitations;
   }
   library.value?.close();
-  void nextTick(() =>
-    messages.value
-      ?.querySelector<HTMLElement>(".current-question")
-      ?.scrollIntoView({ block: "nearest" }),
-  );
+  void keepLatestVisible();
 }
 function removeTurn(id: string) {
   if (saved.value.some((t) => t.id === id)) {
@@ -183,6 +208,19 @@ const error = ref("");
 const activeJob = ref<Schema["Job"] | null>(null);
 const activeQuestionId = ref("");
 const route = useRoute();
+watch(
+  [() => route.fullPath, courses],
+  () => {
+    const id = route.query.course;
+    if (
+      route.path === "/tutor" &&
+      typeof id === "string" &&
+      courses.value.some((course) => course.id === id)
+    )
+      chosenCourse.value = id;
+  },
+  { immediate: true },
+);
 const consentHint = ref(false);
 const qaConsentReady = ref<boolean | null>(null);
 let generation = 0;
@@ -206,7 +244,9 @@ function formatError(cause: unknown, fallback: string) {
   return formatUserError(cause, fallback);
 }
 
-onMounted(refresh);
+onMounted(() => {
+  if ((user.value || mockEnabled) && !courses.value.length) void refresh();
+});
 watch(
   () => selected.value?.id,
   () => {
@@ -338,6 +378,7 @@ watch(
   ([job, answer, course]) => {
     if (
       mockEnabled ||
+      route.path !== "/tutor" ||
       typeof job !== "string" ||
       answer !== "1" ||
       !course ||
@@ -447,6 +488,7 @@ async function ask(append = false) {
   error.value = "";
   submitted.value = text;
   submittedMode.value = mode;
+  if (!append) void keepLatestVisible();
   try {
     if (!mockEnabled && mode === "qa") {
       const consent = await findActiveConsent("course_question", [courseId]);
@@ -502,7 +544,7 @@ async function ask(append = false) {
       total.value = response.total;
       saveResult(currentTurn.value);
       busy.value = false;
-      void keepLatestVisible();
+      if (!append) void keepLatestVisible();
       return;
     }
 
@@ -558,52 +600,23 @@ function switchToSourceSearch() {
 </script>
 
 <template>
-  <section aria-labelledby="tutor-title">
-    <header class="ep-page-head">
-      <div>
-        <h1 id="tutor-title">AI 答疑</h1>
-      </div>
-      <label v-if="courses.length" class="ep-course-select"
-        >当前资料库
-        <AppSelect
-          :model-value="selected?.id ?? ''"
-          :options="courseOptions"
-          aria-label="当前资料库"
-          @change="
-            tutorRouter.replace({
-              path: '/tutor',
-              query: { course: String($event) },
-            })
-          "
-        />
-      </label>
-    </header>
+  <section class="tutor-body">
     <p v-if="courseError" class="ep-error" role="alert">
       {{ courseError }} <button type="button" @click="refresh">重试</button>
     </p>
     <p v-if="loading" class="ep-banner" role="status">正在加载课程…</p>
-    <div
-      class="tutor-layout"
-      :class="{ 'tutor-start': starting, 'without-sources': !evidence.length }"
-    >
+    <div class="tutor-layout" :class="{ 'tutor-start': starting }">
       <article class="ep-card tutor-panel">
         <header class="ep-card-head tutor-header">
-          <div class="ep-row">
-            <span class="ep-metric-icon"
-              ><ChatDotRound aria-hidden="true"
-            /></span>
-            <div>
-              <h2>{{ selected?.name ?? "请选择课程" }}</h2>
-              <small>{{
-                mockEnabled
-                  ? "示例资料检索"
-                  : tutorMode === "qa"
-                    ? "课程问答"
-                    : "课程原文检索"
-              }}</small>
-            </div>
-          </div>
-          <div class="ep-actions">
+          <AppSelect
+            v-if="courses.length"
+            :model-value="selected?.id ?? ''"
+            :options="courseOptions"
+            aria-label="答疑课程"
+            :disabled="busy"
+            @change="selectTutorCourse(String($event))"
+          />
+          <div class="ep-actions tutor-record-actions">
             <button
               type="button"
               class="ep-btn-sm auto-history"
@@ -613,7 +626,7 @@ function switchToSourceSearch() {
               @click="toggleAutoSave"
               title="开启后自动保存后续的检索结果和问答"
             >
-              自动保存记录<span aria-hidden="true"></span>
+              自动保存<span aria-hidden="true"></span>
             </button>
             <button
               type="button"
@@ -626,11 +639,11 @@ function switchToSourceSearch() {
             <button
               v-if="history.length || submitted"
               type="button"
-              class="ep-btn-sm tone-danger"
+              class="ep-btn-sm clear-chat"
               :disabled="busy"
               @click="clearConversation"
             >
-              清空会话
+              清空
             </button>
             <div
               v-if="!mockEnabled"
@@ -721,17 +734,20 @@ function switchToSourceSearch() {
           ref="messages"
           class="tutor-messages"
           role="log"
-          aria-label="资料检索记录"
+          aria-label="答疑与检索记录"
           tabindex="0"
         >
           <div v-if="starting" class="tutor-welcome">
+            <span class="welcome-icon"
+              ><ChatDotRound aria-hidden="true"
+            /></span>
             <h2>
               {{ tutorMode === "qa" ? "想弄懂哪个问题？" : "在讲义中查找原文" }}
             </h2>
             <p>
               {{
                 tutorMode === "qa"
-                  ? "围绕当前课程提问，结合回答中的引用回到原文核对。"
+                  ? "优先引用课程资料，也可以问通用问题。"
                   : "输入关键词或一句话，查看相关段落和所在页码。"
               }}
             </p>
@@ -740,7 +756,13 @@ function switchToSourceSearch() {
             <span class="ep-metric-icon"
               ><ChatDotRound aria-hidden="true"
             /></span>
-            <p class="tutor-bubble">
+            <p v-if="!mockEnabled && !user" class="tutor-bubble">
+              登录后即可检索课程资料、提问。
+              <RouterLink class="ep-button ep-btn-sm tone-indigo" to="/auth"
+                >登录 / 注册</RouterLink
+              >
+            </p>
+            <p v-else class="tutor-bubble">
               请先选择课程。
               <RouterLink class="ep-button ep-btn-sm tone-indigo" to="/courses"
                 >前往课程</RouterLink
@@ -757,7 +779,7 @@ function switchToSourceSearch() {
                 ><ChatDotRound aria-hidden="true"
               /></span>
               <div class="tutor-bubble">
-                <template v-if="turn.mode === 'qa' && turn.answerParts.length">
+                <template v-if="turn.mode === 'qa'">
                   <div
                     v-for="(part, partIndex) in turn.answerParts"
                     :key="partIndex"
@@ -776,7 +798,7 @@ function switchToSourceSearch() {
                       >{{
                         part.type === "course_evidence"
                           ? "课程资料依据"
-                          : "通用补充说明"
+                          : "AI 通用回答"
                       }}</span
                     >
                     <AnswerText :part="part" />
@@ -867,7 +889,7 @@ function switchToSourceSearch() {
             </div>
           </template>
           <template v-if="submitted">
-            <div class="tutor-user current-question">
+            <div ref="currentQuestion" class="tutor-user">
               <p>{{ submitted }}</p>
               <span class="ep-metric-icon"><User aria-hidden="true" /></span>
             </div>
@@ -960,7 +982,7 @@ function switchToSourceSearch() {
                       >{{
                         part.type === "course_evidence"
                           ? "课程资料依据"
-                          : "通用补充说明"
+                          : "AI 通用回答"
                       }}</span
                     >
                     <AnswerText :part="part" />
@@ -1095,11 +1117,17 @@ function switchToSourceSearch() {
               {{ term }}
             </button>
           </div>
-          <form class="ep-actions tutor-form" @submit.prevent="ask()">
-            <input
+          <form
+            class="ep-actions tutor-form assistant-glow"
+            @submit.prevent="ask()"
+          >
+            <textarea
               v-model="query"
               class="ep-control"
               aria-label="问题或检索词"
+              rows="1"
+              title="Enter 发送，Shift + Enter 换行"
+              @keydown.enter="handleComposeKey"
               maxlength="1000"
               :disabled="!selected"
               :placeholder="promptExample"
@@ -1107,64 +1135,15 @@ function switchToSourceSearch() {
             <button
               type="submit"
               class="primary"
+              :aria-label="submitLabel"
+              :title="submitLabel"
               :disabled="busy || !selected || !query.trim()"
             >
-              <Position class="ep-icon" aria-hidden="true" />{{
-                !mockEnabled && tutorMode === "qa" ? "发起问答" : "查找依据"
-              }}
+              <Position class="ep-icon" aria-hidden="true" />
             </button>
           </form>
         </div>
       </article>
-      <div v-if="evidence.length" class="tutor-sidebar">
-        <aside class="ep-card">
-          <h2>{{ submittedMode === "search" ? "检索来源" : "当前引用" }}</h2>
-          <p
-            v-if="evidence.some((item) => item.score !== undefined)"
-            class="ep-muted"
-          >
-            相关度越高，原文与检索词越匹配。
-          </p>
-          <ul class="ep-list tutor-sources">
-            <li v-for="item in evidence" :key="item.key" class="tutor-source">
-              <span class="tutor-pdf-badge" aria-hidden="true">PDF</span>
-              <RouterLink
-                v-if="item.valid"
-                :to="{
-                  path: '/learning',
-                  query: {
-                    course: selected?.id,
-                    material: item.materialId,
-                    page: item.page,
-                    ...(mockEnabled ? {} : { chunk: item.key }),
-                  },
-                }"
-                ><strong>{{ item.fileName }}</strong
-                ><small>第 {{ item.page }} 页</small></RouterLink
-              >
-              <span v-else>{{ item.fileName }} · 来源已失效</span
-              ><CircleCheck
-                v-if="item.valid"
-                class="ep-icon source-valid"
-                aria-label="来源有效"
-              />
-            </li>
-          </ul>
-        </aside>
-        <aside class="ep-card">
-          <div class="ep-actions">
-            <RouterLink class="ep-button tone-teal" to="/materials"
-              >课程资料</RouterLink
-            >
-            <RouterLink
-              v-if="!mockEnabled"
-              class="ep-button tone-amber"
-              to="/consents"
-              >模型授权</RouterLink
-            >
-          </div>
-        </aside>
-      </div>
     </div>
   </section>
 </template>
@@ -1195,10 +1174,6 @@ function switchToSourceSearch() {
 }
 .auto-history[aria-checked="true"] span::before {
   transform: translateX(11px);
-}
-.tutor-header {
-  flex-wrap: wrap;
-  gap: 10px;
 }
 .turn-tools {
   display: flex;
@@ -1244,89 +1219,105 @@ function switchToSourceSearch() {
   font-weight: 400;
 }
 
-.tutor-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  gap: var(--space-4);
-  align-items: start;
-}
-.tutor-layout .ep-card {
-  margin: 0;
-}
-.tutor-sidebar {
-  display: grid;
-  gap: var(--space-4);
-}
+.tutor-body,
+.tutor-layout,
 .tutor-panel {
-  padding: 0;
-  overflow: hidden;
-  min-height: 600px;
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.tutor-body {
+  overflow: auto;
+}
+.tutor-layout .tutor-panel.ep-card {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 0;
 }
 .tutor-header {
-  min-height: 66px;
-  padding: 12px 18px;
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 54px;
+  padding: 10px 12px;
 }
-.tutor-mode-tabs {
-  flex: none;
+.tutor-header :deep(.ep-select) {
+  flex: 1;
+  min-width: 110px;
+  max-width: 100%;
+}
+.tutor-header .ep-actions {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tutor-header .tutor-record-actions {
+  width: 100%;
+}
+.tutor-header .ep-tabs button,
+.tutor-header .clear-chat {
+  font-size: 13px;
+  min-height: 30px;
+  padding: 5px 8px;
+}
+.tutor-header .clear-chat {
+  color: var(--muted);
+  border: none;
 }
 .tutor-consent-bar {
   margin-bottom: 10px;
-  padding: 8px 12px;
-  font-size: var(--text-ui);
+  padding: 8px 10px;
+  font-size: 13px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
-.tutor-header small,
-.tutor-source small {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--muted);
-  font-size: var(--text-caption);
-}
-.tutor-layout.without-sources {
-  grid-template-columns: minmax(0, 1fr);
-}
-.tutor-start .tutor-panel {
-  min-height: clamp(360px, 53vh, 530px);
+.tutor-consent-bar :deep(button) {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 13px;
 }
 .tutor-start .tutor-messages {
-  border-block: none;
-  min-height: 0;
-  background: var(--surface);
   display: grid;
-  align-items: end;
-  justify-content: center;
-  padding: 32px 18px 12px;
+  place-items: center;
   text-align: center;
 }
+.welcome-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 17px;
+  color: var(--accent);
+  background: var(--soft);
+  margin-bottom: 14px;
+}
+.welcome-icon svg {
+  width: 28px;
+}
 .tutor-welcome h2 {
-  font-size: clamp(21px, 1.8vw, 26px);
+  font-size: 18px;
   letter-spacing: -0.02em;
 }
 .tutor-welcome p {
+  font-size: 13px;
   color: var(--muted);
   line-height: 1.7;
   margin: 10px 0;
 }
-.tutor-start .tutor-compose {
-  width: min(100%, 720px);
-  margin: 0 auto auto;
-  padding-bottom: clamp(56px, 12vh, 136px);
-}
-.tutor-start .tutor-form {
-  padding: 10px;
-  border-color: var(--line);
-  box-shadow: var(--shadow);
-}
 .tutor-messages {
+  position: relative;
   flex: 1;
-  min-height: 360px;
-  max-height: 560px;
+  min-height: 90px;
+  overscroll-behavior: contain;
   overflow: auto;
   scrollbar-width: thin;
   border-block: 1px solid var(--line-soft);
-  padding: var(--space-6);
+  padding: 14px;
   background: var(--surface-alt);
 }
 .tutor-message,
@@ -1367,16 +1358,14 @@ function switchToSourceSearch() {
 .tutor-excerpt.is-course-evidence {
   padding: 10px 12px;
   border: 1px solid var(--teal-line);
-  border-inline-start: 3px solid var(--teal);
-  border-radius: var(--radius-control);
+  border-radius: 12px;
   background: color-mix(in srgb, var(--teal) 5%, var(--surface));
 }
 .tutor-excerpt.is-general-explanation {
   padding: 10px 12px;
-  border: 1px dashed var(--line);
-  border-inline-start: 3px solid var(--indigo);
-  border-radius: var(--radius-control);
-  background: var(--surface-alt);
+  border: 1px solid var(--soft-line);
+  border-radius: 12px;
+  background: var(--soft);
 }
 .tutor-excerpt + .tutor-excerpt {
   margin-top: 10px;
@@ -1411,65 +1400,9 @@ function switchToSourceSearch() {
   color: var(--warning);
   font-size: var(--text-caption);
 }
-.tutor-sources {
-  gap: 0;
-  margin-top: 12px;
-  border-top: 1px solid var(--line-soft);
-}
-.tutor-source {
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) auto;
-  gap: 9px;
-  align-items: center;
-  min-height: 58px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line-soft);
-}
-.tutor-source:last-child {
-  border-bottom: 0;
-}
-.tutor-pdf-badge {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-control);
-  display: grid;
-  place-items: center;
-  background: var(--danger-soft);
-  color: var(--danger);
-  font-size: 9px;
-  font-weight: 800;
-}
-.tutor-source a {
-  text-decoration: none;
-  min-width: 0;
-}
-.tutor-source strong {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-caption);
-}
-.source-valid {
-  color: var(--positive);
-}
-.tutor-guardrails {
-  gap: var(--space-2);
-  margin-top: 12px;
-}
-.tutor-guardrails li {
-  padding: 10px 12px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--line-soft);
-  background: var(--surface-alt);
-  color: var(--muted);
-  font-size: var(--text-caption);
-}
-.tutor-materials-link {
-  margin-top: 12px;
-}
 .tutor-compose {
-  padding: 12px 18px 16px;
+  flex-shrink: 0;
+  padding: 14px;
   background: var(--surface);
 }
 .tutor-suggestions {
@@ -1483,35 +1416,73 @@ function switchToSourceSearch() {
   color: var(--muted);
 }
 .tutor-form {
-  transition:
-    border-color var(--ease),
-    box-shadow var(--ease);
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
+  transition: box-shadow var(--ease);
+  padding: 9px 10px 9px 17px;
+  border: 0;
+  border-radius: 27px;
   background: var(--surface-elevated);
   flex-wrap: nowrap;
+  align-items: flex-end;
+  gap: 8px;
+  box-shadow:
+    -3px 0 13px rgb(72 171 255 / 13%),
+    3px 0 13px rgb(176 111 250 / 16%);
 }
-.tutor-form input {
+.tutor-form textarea.ep-control {
   flex: 1;
+  field-sizing: content;
+  resize: none;
   border: 0;
   background: transparent;
-  min-height: 34px;
-  padding-inline: 8px;
-}
-.tutor-form input:focus-visible {
-  outline: 0;
+  min-height: 38px;
+  max-height: min(120px, 22dvh);
+  line-height: 22px;
+  padding: 8px 0;
+  min-width: 0;
+  width: 0;
+  font-size: 14px;
+  box-shadow: none;
+  outline: none;
 }
 .tutor-form:focus-within {
-  border-color: var(--soft-line);
-  box-shadow: var(--focus);
+  box-shadow:
+    -4px 0 16px rgb(72 171 255 / 30%),
+    4px 0 16px rgb(176 111 250 / 32%);
 }
 .turn-library-search {
   width: 100%;
 }
-@media (max-width: 890px) {
-  .tutor-layout {
-    grid-template-columns: minmax(0, 1fr);
+.tutor-messages .ep-metric-icon {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+}
+.tutor-messages .ep-metric-icon svg {
+  width: 16px;
+}
+.tutor-messages .tutor-bubble {
+  min-width: 0;
+  max-width: calc(100% - 35px);
+  padding: 10px;
+  font-size: 14px;
+}
+.tutor-form button.primary {
+  flex: 0 0 38px;
+  height: 38px;
+  min-height: 38px;
+  border-radius: 50%;
+  padding: 0;
+}
+.tutor-form button.primary:not(:disabled) {
+  background: linear-gradient(125deg, #2854be, #6945ca);
+}
+.tutor-form button .ep-icon {
+  width: 18px;
+  height: 18px;
+}
+@media (max-height: 480px) {
+  .tutor-layout .tutor-panel.ep-card {
+    overflow-y: auto;
   }
 }
 </style>

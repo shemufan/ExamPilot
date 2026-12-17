@@ -178,7 +178,7 @@ async def _paper(runtime, client, headers, course_id, payload):
     )
 
 
-def test_assessment_worker_submission_feedback_and_deletion(database_url, tmp_path):
+def test_assessment_worker_submission_feedback_and_retake(database_url, tmp_path):
     async def exercise():
         async with _setup(database_url, tmp_path) as setup:
             runtime, owner, other, headers, other_headers, course_id, _ = setup
@@ -312,6 +312,58 @@ def test_assessment_worker_submission_feedback_and_deletion(database_url, tmp_pa
             )
             assert same_answers.json()["score"] is None
 
+            # The only question in this paper was flagged and must not be reissued.
+            retry_body = {"idempotencyKey": "attempt1"}
+            blocked = await owner.post(f"{retest}/retakes", headers=headers, json=retry_body)
+            assert blocked.status_code == 409
+            assert (await owner.get(retest)).status_code == 200
+
+            current = (await owner.get(f"{course_path}/mastery")).json()["items"][0]
+            cleared = await owner.put(
+                self_url,
+                headers=headers,
+                json={"revision": current["revision"], "score": None},
+            )
+            assert cleared.json()["mastery"]["planningBasis"] == "measurement"
+            assert cleared.json()["mastery"]["planningScore"] == 100
+
+            again = f"{path}/retakes"
+            assert (
+                await other.post(again, headers=other_headers, json=retry_body)
+            ).status_code == 404
+            assert (await owner.post(again, json=retry_body)).status_code == 403
+            created, duplicate = await asyncio.gather(
+                owner.post(again, headers=headers, json=retry_body),
+                owner.post(again, headers=headers, json={"idempotencyKey": "attempt2"}),
+            )
+            assert created.status_code == 200, created.text
+            assert created.json() == duplicate.json()
+            assert created.json()["submissionId"] is None
+            retry_path = f"/api/assessments/{created.json()['id']}"
+            assert retry_path != path
+            paper = (await owner.get(retry_path)).json()
+            assert paper["status"] == "ready"
+            assert [q["stem"] for q in paper["questions"]] == [q["stem"] for q in questions]
+            assert all("correctOptionId" not in q for q in paper["questions"])
+            assert (
+                await owner.post(f"{retry_path}/retakes", headers=headers, json=retry_body)
+            ).status_code == 409
+            answer = {
+                "answers": [{"questionId": q["id"], "optionId": "A"} for q in paper["questions"]],
+                "idempotencyKey": "new_submission",
+            }
+            retry_result = await owner.post(
+                f"{retry_path}/submissions", headers=headers, json=answer
+            )
+            assert retry_result.status_code == 200, retry_result.text
+            assert retry_result.json()["submissionId"] != first.json()["submissionId"]
+            assert (await owner.get(f"{path}/results")).json()["submissionId"] == first.json()[
+                "submissionId"
+            ]
+            assert (
+                await owner.post(again, headers=headers, json=retry_body)
+            ).json() == created.json()
+
             rejected = await owner.delete(
                 submission_url,
                 headers={
@@ -342,15 +394,6 @@ def test_assessment_worker_submission_feedback_and_deletion(database_url, tmp_pa
                 await owner.post(f"{retest}/submissions", headers=headers, json=body2)
             ).status_code == 409
 
-            current = (await owner.get(f"{course_path}/mastery")).json()["items"][0]
-            cleared = await owner.put(
-                self_url,
-                headers=headers,
-                json={"revision": current["revision"], "score": None},
-            )
-            assert cleared.json()["mastery"]["planningBasis"] == "measurement"
-            assert cleared.json()["mastery"]["planningScore"] == 100
-
             affected, affected_questions, _ = await _paper(
                 runtime,
                 owner,
@@ -380,9 +423,14 @@ def test_assessment_worker_submission_feedback_and_deletion(database_url, tmp_pa
             assert result.json()["questionResults"][0]["validity"] == "invalid"
             assert result.json()["questionResults"][0]["sources"][0]["valid"] is False
 
+            invalid_retry = await owner.post(
+                f"{affected}/retakes", headers=headers, json=retry_body
+            )
+            assert invalid_retry.status_code == 409
+
             course_preview = (await owner.get(f"{course_path}/delete-preview")).json()
-            assert course_preview["counts"]["assessments"] == 3
-            assert course_preview["counts"]["submissions"] == 2
+            assert course_preview["counts"]["assessments"] == 4
+            assert course_preview["counts"]["submissions"] == 3
             deleted_course = await owner.delete(
                 course_path,
                 headers={

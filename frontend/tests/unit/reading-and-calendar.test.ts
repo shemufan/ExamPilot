@@ -7,6 +7,8 @@ import {
   examEvents,
   firstStudyDay,
   pendingFirst,
+  taskPageForIndex,
+  taskRecordPage,
 } from "../../src/features/plan/calendarDisplay";
 describe("PDF 框选", () => {
   it("反向拖动和越界拖动使用页内相对位置", () => {
@@ -47,6 +49,34 @@ describe("复习日历", () => {
     const sorted = pendingFirst(rows, (t) => t.done);
     expect(sorted).toEqual([rows[1], rows[2], rows[0]]);
     expect(rows[0].done).toBe(true);
+  });
+  it("61 项任务按每页 10 项分页，最后一页仅一项", () => {
+    const tasks = Array.from({ length: 61 }, (_, i) => i + 1);
+    const pages = Array.from({ length: 7 }, (_, i) =>
+      taskRecordPage(tasks, i + 1),
+    );
+    expect(pages.map((p) => p.items.length)).toEqual([
+      10, 10, 10, 10, 10, 10, 1,
+    ]);
+    expect(pages.flatMap((p) => p.items)).toEqual(tasks);
+    expect(pages[6]).toEqual({ page: 7, pages: 7, total: 61, items: [61] });
+  });
+  it("按筛选排序后的索引定位任务，末页清空时退回有效页", () => {
+    const source = Array.from({ length: 12 }, (_, i) => ({
+      key: i,
+      done: i === 0,
+    }));
+    const pending = pendingFirst(source, (t) => t.done).filter((t) => !t.done);
+    expect(taskPageForIndex(pending.findIndex((t) => t.key === 10))).toBe(1);
+    const target = taskPageForIndex(pending.findIndex((t) => t.key === 11));
+    expect(taskRecordPage(pending, target).items).toEqual([source[11]]);
+    expect(taskRecordPage(pending.slice(0, 10), target).page).toBe(1);
+    expect(taskRecordPage([], target)).toEqual({
+      page: 1,
+      pages: 1,
+      total: 0,
+      items: [],
+    });
   });
   it("每门有考试时间的课程显示一个一小时标记，支持跨日", () => {
     const events = examEvents([

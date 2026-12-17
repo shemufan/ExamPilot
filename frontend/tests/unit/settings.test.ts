@@ -17,6 +17,7 @@ describe("设置中心", () => {
     const links = [
       ...navigationGroups.flatMap((group) => group.paths),
       ...settingsSections.map((s) => s.path),
+      "/tutor", // 浮动助手与旧链接入口
       "/auth",
       "/settings",
     ];

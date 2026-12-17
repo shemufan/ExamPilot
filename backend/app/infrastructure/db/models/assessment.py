@@ -55,7 +55,10 @@ class AssessmentRow(Base):
     )
 
     id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
-    job_id: Mapped[str] = mapped_column(
+    retake_of_id: Mapped[str | None] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("assessments.id", ondelete="CASCADE"), index=True
+    )
+    job_id: Mapped[str | None] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("jobs.id", ondelete="CASCADE"), unique=True
     )
     course_id: Mapped[str] = mapped_column(

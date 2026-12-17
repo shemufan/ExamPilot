@@ -3,7 +3,6 @@ import {
   Aim,
   Bell,
   Calendar,
-  ChatDotRound,
   Collection,
   DataAnalysis,
   Document,
@@ -17,7 +16,8 @@ import {
   Setting,
   User,
 } from "@element-plus/icons-vue";
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import TutorAssistant from "../features/tutor/TutorAssistant.vue";
 import { useRoute, useRouter } from "vue-router";
 import { apiClient, mockEnabled } from "../api";
 import brandLogo from "../assets/logo.png";
@@ -44,7 +44,6 @@ const icons = {
   "/learning": Reading,
   "/plan": Calendar,
   "/progress": DataAnalysis,
-  "/tutor": ChatDotRound,
 };
 const destinations = [
   { path: "/", label: "学习概览" },
@@ -238,6 +237,7 @@ const matches = computed(() => {
 
 watch(matches, () => {
   searchActiveIndex.value = 0;
+  searchBox.value?.querySelector(".ep-search-results")?.scrollTo(0, 0);
 });
 
 function navigate(target: { path: string; courseId?: string }) {
@@ -260,6 +260,11 @@ function moveSearchSelection(step: number) {
   searchActiveIndex.value =
     (searchActiveIndex.value + step + matches.value.length) %
     matches.value.length;
+  void nextTick(() =>
+    searchBox.value
+      ?.querySelector('[data-active="true"]')
+      ?.scrollIntoView({ block: "nearest" }),
+  );
 }
 function submitSearch() {
   const target = matches.value[searchActiveIndex.value] ?? matches.value[0];
@@ -598,6 +603,7 @@ onUnmounted(() => {
         <LinkedJobStatus v-if="showWorkspace" /><slot />
       </main>
     </div>
+    <TutorAssistant v-if="showWorkspace" :key="user?.id ?? 'demo'" />
   </div>
 </template>
 

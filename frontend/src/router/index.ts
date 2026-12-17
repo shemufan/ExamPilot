@@ -2,7 +2,6 @@ import { createRouter, createWebHistory } from "vue-router";
 import { watch } from "vue";
 import { mockEnabled } from "../api";
 import HealthView from "../views/HealthView.vue";
-import WorkspaceHome from "../views/WorkspaceHome.vue";
 import { requiresAccount, workspaceRoutes } from "../workspace/routes";
 import { useSession } from "../workspace/session";
 
@@ -14,7 +13,11 @@ export const router = createRouter({
     if (to.path !== from.path) return { top: 0 };
   },
   routes: [
-    { path: "/", name: "workspace", component: WorkspaceHome },
+    {
+      path: "/",
+      name: "workspace",
+      component: () => import("../views/WorkspaceHome.vue"),
+    },
     { path: "/health", name: "engineering-health", component: HealthView },
     ...workspaceRoutes,
     { path: "/:pathMatch(.*)*", redirect: "/" },

@@ -70,12 +70,13 @@ function updatedPoint(p: Schema["KnowledgePoint"], message: string) {
   pointNotice.value = message;
 }
 const knowledgeDialog = ref<HTMLDialogElement>();
+const knowledgeSearchTarget = ref<HTMLElement>();
 function focusEditor() {
-  nextTick(() => {
-    if (!knowledgeDialog.value?.open) knowledgeDialog.value?.showModal();
-    const form = document.getElementById("knowledge-editor");
-    form?.scrollIntoView({ block: "center" });
-    form?.querySelector("input")?.focus({ preventScroll: true });
+  void nextTick(() => {
+    const dialog = knowledgeDialog.value;
+    if (!knowledgeFormOpen.value || !dialog || dialog.open) return;
+    dialog.showModal();
+    dialog.querySelector("input")?.focus({ preventScroll: true });
   });
 }
 function closeEditor() {
@@ -1079,7 +1080,11 @@ const statuses = {
               清空已选
             </button>
           </div>
-          <ul v-if="files.length" class="ep-list" aria-label="待上传文件">
+          <ul
+            v-if="files.length"
+            class="ep-list ep-scroll-list"
+            aria-label="待上传文件"
+          >
             <li
               v-for="(file, index) in files"
               :key="file.name + '-' + index"
@@ -1536,7 +1541,7 @@ const statuses = {
       </div>
     </article>
     <dialog
-      class="knowledge-dialog ep-card"
+      class="knowledge-dialog ep-dialog"
       ref="knowledgeDialog"
       aria-labelledby="kp-title"
       @cancel.prevent="!opBusy && toggleEditor()"
@@ -1637,9 +1642,13 @@ const statuses = {
           </div>
         </div>
       </form>
-      <div id="kp-search-target"></div>
+      <div ref="knowledgeSearchTarget"></div>
     </dialog>
-    <Teleport to="#kp-search-target" :disabled="!knowledgeFormOpen">
+    <Teleport
+      v-if="knowledgeSearchTarget"
+      :to="knowledgeSearchTarget"
+      :disabled="!knowledgeFormOpen"
+    >
       <article
         v-if="!mockEnabled && selected"
         class="ep-card ep-fields materials-search"
@@ -2146,9 +2155,14 @@ a.source-pill:hover {
     grid-template-columns: 1fr;
     height: auto;
   }
-  .knowledge-scroll-body {
-    overflow: visible;
-    padding-right: 0;
+}
+@media (max-width: 970px), (max-height: 619px) {
+  .knowledge-scroll-body,
+  .materials-doc-list {
+    flex: 0 1 auto;
+    max-height: min(60dvh, 32rem);
+    overflow-y: auto;
+    scrollbar-width: thin;
   }
 }
 

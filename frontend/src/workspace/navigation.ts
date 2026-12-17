@@ -2,7 +2,7 @@ export const navigationGroups = [
   { title: "工作台", paths: ["/", "/plan"] },
   {
     title: "学习空间",
-    paths: ["/courses", "/materials", "/learning", "/tutor"],
+    paths: ["/courses", "/materials", "/learning"],
   },
   { title: "测评分析", paths: ["/assessment", "/progress"] },
 ] as const;

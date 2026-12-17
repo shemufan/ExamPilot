@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRoute } from "vue-router";
 import { mockEnabled } from "../../api";
 import AppSelect from "../../components/AppSelect.vue";
@@ -355,6 +355,9 @@ function discardOlderDraft() {
 }
 onMounted(load);
 
+const weeklyList = ref<HTMLElement>();
+const overrideList = ref<HTMLElement>();
+
 function addWeeklySlot() {
   const free = weekdayNames.findIndex(
     (_, idx) => !weeklySlots.value.some((slot) => slot.weekday === idx + 1),
@@ -364,6 +367,9 @@ function addWeeklySlot() {
     start: "19:00",
     end: "21:00",
   });
+  void nextTick(() =>
+    weeklyList.value?.lastElementChild?.scrollIntoView({ block: "nearest" }),
+  );
 }
 
 function removeWeeklySlot(index: number) {
@@ -388,6 +394,9 @@ function addOverride() {
     slots: [],
     dailyLimitMinutes: null,
   });
+  void nextTick(() =>
+    overrideList.value?.lastElementChild?.scrollIntoView({ block: "nearest" }),
+  );
 }
 
 function removeOverride(index: number) {
@@ -399,6 +408,11 @@ function addOverrideSlot(overrideIndex: number) {
     start: "09:00",
     end: "11:00",
   });
+  void nextTick(() =>
+    overrideList.value?.children[
+      overrideIndex
+    ]?.lastElementChild?.scrollIntoView({ block: "nearest" }),
+  );
 }
 
 function removeOverrideSlot(overrideIndex: number, slotIndex: number) {
@@ -742,7 +756,11 @@ function usePreset(event: Event) {
             </button>
           </div>
         </header>
-        <div v-if="weeklySlots.length" class="slots">
+        <div
+          v-if="weeklySlots.length"
+          ref="weeklyList"
+          class="slots ep-scroll-list"
+        >
           <div class="slot-row headings" aria-hidden="true">
             <span>星期</span><span>开始时间</span><span /><span>结束时间</span
             ><span>时长</span>
@@ -826,80 +844,90 @@ function usePreset(event: Event) {
             <Plus class="ep-icon" />添加特殊日期
           </button>
         </header>
-        <div v-for="(day, i) in dateOverrides" :key="i" class="exception">
-          <div class="exception-head">
-            <input
-              type="date"
-              class="ep-control"
-              :aria-label="'特殊日期' + (i + 1)"
-              v-model="day.date"
-              required
-            />
-            <span v-if="!day.slots.length" class="rest">全天休息</span>
-            <button
-              class="text-action"
-              type="button"
-              :disabled="day.slots.length >= 12"
-              @click="addOverrideSlot(i)"
-            >
-              <Plus class="ep-icon" />添加时段
-            </button>
-            <label
-              >当日上限<input
-                type="number"
+        <div
+          v-if="dateOverrides.length"
+          ref="overrideList"
+          class="ep-scroll-list"
+        >
+          <div v-for="(day, i) in dateOverrides" :key="i" class="exception">
+            <div class="exception-head">
+              <input
+                type="date"
                 class="ep-control"
-                placeholder="沿用默认"
-                min="15"
-                max="720"
-                :value="day.dailyLimitMinutes ?? ''"
-                @input="
-                  day.dailyLimitMinutes = Number.isNaN(
-                    ($event.target as HTMLInputElement).valueAsNumber,
-                  )
-                    ? null
-                    : ($event.target as HTMLInputElement).valueAsNumber
-                "
-              />分钟</label
+                :aria-label="'特殊日期' + (i + 1)"
+                v-model="day.date"
+                required
+              />
+              <span v-if="!day.slots.length" class="rest">全天休息</span>
+              <button
+                class="text-action"
+                type="button"
+                :disabled="day.slots.length >= 12"
+                @click="addOverrideSlot(i)"
+              >
+                <Plus class="ep-icon" />添加时段
+              </button>
+              <label
+                >当日上限<input
+                  type="number"
+                  class="ep-control"
+                  placeholder="沿用默认"
+                  min="15"
+                  max="720"
+                  :value="day.dailyLimitMinutes ?? ''"
+                  @input="
+                    day.dailyLimitMinutes = Number.isNaN(
+                      ($event.target as HTMLInputElement).valueAsNumber,
+                    )
+                      ? null
+                      : ($event.target as HTMLInputElement).valueAsNumber
+                  "
+                />分钟</label
+              >
+              <button
+                type="button"
+                class="remove"
+                :aria-label="'删除特殊日期' + (i + 1)"
+                @click="removeOverride(i)"
+              >
+                <Delete class="ep-icon" />
+              </button>
+            </div>
+            <div
+              class="slot-row special"
+              v-for="(slot, j) in day.slots"
+              :key="j"
             >
-            <button
-              type="button"
-              class="remove"
-              :aria-label="'删除特殊日期' + (i + 1)"
-              @click="removeOverride(i)"
-            >
-              <Delete class="ep-icon" />
-            </button>
-          </div>
-          <div class="slot-row special" v-for="(slot, j) in day.slots" :key="j">
-            <span class="slot-index">时段 {{ j + 1 }}</span>
-            <TimeChoice
-              v-model="slot.start"
-              :step="step"
-              :label="day.date + '时段' + (j + 1) + '开始时间'"
-            /><span class="sep">至</span>
-            <TimeChoice
-              v-model="slot.end"
-              :step="step"
-              end
-              :label="day.date + '时段' + (j + 1) + '结束时间'"
-            />
-            <span class="duration">{{
-              duration(
-                parseSlotMinutes(slot.end) - parseSlotMinutes(slot.start),
-              )
-            }}</span>
-            <button
-              type="button"
-              class="remove"
-              :aria-label="'删除' + day.date + '时段' + (j + 1)"
-              @click="removeOverrideSlot(i, j)"
-            >
-              <Delete class="ep-icon" />
-            </button>
+              <span class="slot-index">时段 {{ j + 1 }}</span>
+              <TimeChoice
+                v-model="slot.start"
+                :step="step"
+                :label="day.date + '时段' + (j + 1) + '开始时间'"
+              /><span class="sep">至</span>
+              <TimeChoice
+                v-model="slot.end"
+                :step="step"
+                end
+                :label="day.date + '时段' + (j + 1) + '结束时间'"
+              />
+              <span class="duration">{{
+                duration(
+                  parseSlotMinutes(slot.end) - parseSlotMinutes(slot.start),
+                )
+              }}</span>
+              <button
+                type="button"
+                class="remove"
+                :aria-label="'删除' + day.date + '时段' + (j + 1)"
+                @click="removeOverrideSlot(i, j)"
+              >
+                <Delete class="ep-icon" />
+              </button>
+            </div>
           </div>
         </div>
       </section>
-      <ul v-if="issues.length" class="ep-error" role="alert">
+      <ul v-if="issues.length" class="ep-error ep-scroll-list" role="alert">
         <li v-for="issue in issues" :key="issue">{{ issue }}</li>
       </ul>
       <p v-if="cacheFailed" class="ep-error" role="alert">

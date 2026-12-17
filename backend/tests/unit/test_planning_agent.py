@@ -264,6 +264,40 @@ def test_contract_examples_and_single_tool_free_model_call(request, mode):
     tools.resolve_source.assert_not_called()
 
 
+def test_large_scope_reserves_more_model_output_and_keeps_full_coverage(initial):
+    snapshot, expected = initial
+    course = snapshot.courses[0]
+    seed = course.knowledge_points[0]
+    ids = [f"point_{index}" for index in range(277)]
+    points = [seed.model_copy(update={"knowledge_point_id": key}) for key in ids]
+    snapshot = snapshot.model_copy(
+        update={
+            "courses": [course.model_copy(update={"knowledge_points": points})],
+            "required_knowledge_point_ids": ids,
+            "mastery": [
+                snapshot.mastery[0].model_copy(update={"knowledge_point_id": key}) for key in ids
+            ],
+        }
+    )
+    task = expected.tasks[0]
+    tasks = [
+        task.model_copy(
+            update={
+                "local_key": f"review_{start}",
+                "course_id": course.course_id,
+                "knowledge_point_ids": ids[start : start + 10],
+                "dependency_keys": [],
+            }
+        )
+        for start in range(0, len(ids), 10)
+    ]
+    fake = fake_for(expected.model_copy(update={"tasks": tasks}))
+    plan = run_plan(snapshot, fake)
+    request = fake.calls[0][1]
+    assert (request.max_output_tokens, request.timeout_seconds) == (16384, 60)
+    assert {key for task in plan.tasks for key in task.knowledge_point_ids} == set(ids)
+
+
 def test_time_shortfall_does_not_let_model_delete_required_work(initial):
     snapshot, expected = initial
     snapshot = snapshot.model_copy(update={"availability": [], "daily_limits": []})

@@ -430,7 +430,7 @@ async function executeDelete() {
       <article class="ep-card">
         <h2>考试时间线</h2>
         <p v-if="!examTimeline.length" class="ep-empty">暂无考试日期</p>
-        <ol v-else class="ep-list course-timeline">
+        <ol v-else class="ep-list course-timeline ep-scroll-list">
           <li
             v-for="(course, index) in examTimeline"
             :key="course.id"
@@ -640,10 +640,6 @@ async function executeDelete() {
   color: var(--ink);
   font-size: var(--text-ui);
   font-variant-numeric: tabular-nums;
-}
-#create-course,
-.course-form {
-  padding: var(--space-5);
 }
 .course-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
