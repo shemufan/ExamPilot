@@ -405,6 +405,9 @@ const historyRows = computed(() =>
 const moveTasks = computed(
   () => remote.value?.tasks.filter((t) => t.status !== "completed") ?? [],
 );
+const moveTaskOptions = computed(() =>
+  moveTasks.value.map((task) => ({ value: task.taskKey, label: task.title })),
+);
 const moveKey = ref(""),
   moveDay = ref(""),
   moveTime = ref("");
@@ -427,6 +430,10 @@ function resetMove() {
   if (!task) return;
   moveDay.value = shanghaiDateFormat.format(new Date(task.startAt));
   moveTime.value = shanghaiTimeFormat.format(new Date(task.startAt));
+}
+function handleMoveTaskChange(nextKey: string) {
+  moveKey.value = nextKey;
+  resetMove();
 }
 async function openPanel(kind: Panel) {
   subset.value = "all";
@@ -1335,7 +1342,12 @@ const draftSummary = computed(() => {
         </button>
       </div>
     </header>
-    <dialog ref="quickDialog" class="task-popover" aria-label="任务详情">
+    <dialog
+      ref="quickDialog"
+      class="ep-dialog task-popover"
+      aria-label="任务详情"
+      @click.self="quickDialog?.close()"
+    >
       <div v-if="quickTask" class="ep-fields">
         <header class="ep-card-head">
           <h3>{{ quickTask.title }}</h3>
@@ -1534,22 +1546,17 @@ const draftSummary = computed(() => {
         @submit.prevent="previewMove"
       >
         <template v-if="moveTasks.length">
-          <label
-            >复习任务<select
-              v-model="moveKey"
-              required
+          <div class="move-task-field">
+            <span class="move-task-label">复习任务</span>
+            <AppSelect
+              :model-value="moveKey"
+              :options="moveTaskOptions"
               :disabled="busy"
-              @change="resetMove"
-            >
-              <option
-                v-for="task in moveTasks"
-                :key="task.taskKey"
-                :value="task.taskKey"
-              >
-                {{ task.title }}
-              </option>
-            </select></label
-          >
+              :teleported="false"
+              aria-label="复习任务"
+              @change="handleMoveTaskChange(String($event))"
+            />
+          </div>
           <small v-if="moveTask" class="ep-muted"
             >原安排 {{ shanghaiDateFormat.format(new Date(moveTask.startAt)) }}
             {{ shanghaiTimeFormat.format(new Date(moveTask.startAt)) }} –
@@ -3221,7 +3228,6 @@ const draftSummary = computed(() => {
   border-top: 1px solid var(--line);
   padding-top: 16px;
 }
-.plan-panel select,
 .plan-panel input:not([type="checkbox"]) {
   width: 100%;
   min-width: 0;
@@ -3235,6 +3241,14 @@ const draftSummary = computed(() => {
   border: 1px solid var(--line);
   font: inherit;
   text-overflow: ellipsis;
+}
+.move-task-field {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.move-task-label {
+  font-weight: 600;
 }
 .move-fields {
   display: grid;
@@ -3305,15 +3319,8 @@ const draftSummary = computed(() => {
 }
 .task-popover {
   margin: auto;
-  width: min(450px, 90vw);
-  border: 1px solid var(--line);
+  width: min(460px, calc(100vw - 32px));
   padding: 22px;
-  background: var(--surface);
-  color: var(--ink);
-  border-radius: 12px;
-}
-.task-popover::backdrop {
-  background: rgb(0 0 0 / 0.28);
 }
 .task-issue {
   display: inline-flex;

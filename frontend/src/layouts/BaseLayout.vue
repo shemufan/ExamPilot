@@ -21,6 +21,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { apiClient, mockEnabled } from "../api";
 import brandLogo from "../assets/logo.png";
+import AppToast from "../components/AppToast.vue";
 import StudyModeSwitch from "../components/StudyModeSwitch.vue";
 import LinkedJobStatus from "../components/LinkedJobStatus.vue";
 import { navigationGroups, settingsSections } from "../workspace/navigation";
@@ -446,22 +447,6 @@ onUnmounted(() => {
           </span>
           <span>ExamPilot</span>
         </RouterLink>
-        <nav
-          v-if="
-            inSettings &&
-            !['/availability', '/preferences'].includes(route.path)
-          "
-          class="ep-crumb"
-          aria-label="面包屑"
-        >
-          <RouterLink v-if="settingsSection" to="/settings"
-            >设置中心</RouterLink
-          >
-          <span v-else>设置</span><span aria-hidden="true">/</span>
-          <strong aria-current="page">{{
-            settingsSection?.label ?? "设置中心"
-          }}</strong>
-        </nav>
         <div
           ref="searchBox"
           class="ep-search"
@@ -598,6 +583,7 @@ onUnmounted(() => {
         <LinkedJobStatus v-if="showWorkspace" /><slot />
       </main>
     </div>
+    <AppToast />
   </div>
 </template>
 

@@ -479,6 +479,7 @@ const resumeCard = computed<{
   eyebrow: string;
   title: string;
   meta: string;
+  urgent: boolean;
   actions: ResumeAction[];
 } | null>(() => {
   if (!mockEnabled && !user.value) return null;
@@ -494,6 +495,7 @@ const resumeCard = computed<{
       eyebrow: "继续上次学习 · 任务进行中",
       title: `${courseNameOf(activeTask.courseId)} · ${activeTask.title}`,
       meta: `预计 ${activeTask.minutes} 分钟 · ${timeFormat.format(new Date(activeTask.start))}`,
+      urgent: true,
       actions: [
         {
           label: "继续任务",
@@ -516,6 +518,7 @@ const resumeCard = computed<{
       eyebrow: "继续上次学习 · 测验未提交",
       title: `${courseNameOf(anyQuiz.course)} · 未完成测评`,
       meta: "已保留你的答题草稿，可随时继续作答并交卷",
+      urgent: true,
       actions: [
         {
           label: "继续答题",
@@ -536,6 +539,7 @@ const resumeCard = computed<{
       eyebrow: "继续上次学习 · 笔记草稿",
       title: `${courseNameOf(draftNote.courseId)} · ${draftNote.fileName.replace(/\.pdf$/i, "")}`,
       meta: `第 ${draftNote.page} 页 · 编辑于 ${formatRelativeTime(draftNote.at, now.value.getTime())}`,
+      urgent: true,
       actions: [
         {
           label: "恢复草稿",
@@ -568,6 +572,7 @@ const resumeCard = computed<{
       eyebrow: "继续上次学习 · 测验刚完成",
       title: `${courseNameOf(latest.courseId)} · ${latest.wrongCount} 道错题待复盘`,
       meta: `${latest.score !== null ? `得分 ${latest.score} 分 · ` : ""}提交于 ${formatRelativeTime(latest.at, now.value.getTime())}`,
+      urgent: true,
       actions: [
         {
           label: "查看错题",
@@ -598,6 +603,7 @@ const resumeCard = computed<{
       eyebrow: "继续上次学习",
       title: `${courseNameOf(latest.courseId)} · ${latest.fileName.replace(/\.pdf$/i, "")}`,
       meta: `${pageInfo}${when ? ` · 上次阅读于 ${when}` : ""}`,
+      urgent: false,
       actions: [
         {
           label: "继续阅读",
@@ -640,6 +646,7 @@ const resumeCard = computed<{
       eyebrow: "继续上次学习",
       title: `${selected.value.name} · ${reading.value.fileName.replace(/\.pdf$/i, "")}`,
       meta: `第 ${lastPage.value} / ${reading.value.pageCount} 页${when ? ` · 上次阅读于 ${when}` : ""}`,
+      urgent: false,
       actions: [
         {
           label: "继续阅读",
@@ -815,6 +822,121 @@ const modeLink = computed(() => {
       path: "/learning",
       query: { mode: activeMode.value, course: course.id },
     },
+  };
+});
+const canShowSecondaryAssessment = computed(
+  () =>
+    modeLink.value.to !== assessmentLink.value &&
+    Boolean(
+      pendingQuiz.value ||
+        (activeMode.value !== "focus" &&
+          reading.value &&
+          modeLink.value.label !== "选择是否诊断" &&
+          (mockEnabled ||
+            coursePoints.value.some(
+              (p) => p.included && p.eligibleForAssessment,
+            ))),
+    ),
+);
+const heroCard = computed<{
+  eyebrow: string;
+  modeBadge: string;
+  title: string;
+  meta: string;
+  urgent: boolean;
+  primaryAction: ResumeAction;
+  secondaryActions: ResumeAction[];
+} | null>(() => {
+  const resume = resumeCard.value;
+  const course = selected.value;
+  if (!resume && !course) return null;
+
+  if (resume?.urgent) {
+    const primaryAction = resume.actions[0] ?? {
+      label: modeLink.value.label,
+      to: modeLink.value.to,
+      primary: true,
+    };
+    const secondaryActions = [...resume.actions.slice(1)];
+    if (
+      course &&
+      activeMode.value !== "focus" &&
+      modeLink.value.label !== primaryAction.label &&
+      !secondaryActions.some((item) => item.label === modeLink.value.label)
+    ) {
+      secondaryActions.push({
+        label: modeLink.value.label,
+        to: modeLink.value.to,
+      });
+    }
+    return {
+      eyebrow: resume.eyebrow,
+      modeBadge: course ? modeCopy.value.label : "",
+      title: resume.title,
+      meta: resume.meta,
+      urgent: true,
+      primaryAction,
+      secondaryActions,
+    };
+  }
+
+  if (!course) return null;
+
+  const canRead = Boolean(
+    reading.value && modeLink.value.label !== "选择是否诊断",
+  );
+  if (activeMode.value === "focus" && resume && canRead) {
+    return {
+      eyebrow: `${course.name} · ${modeCopy.value.label}`,
+      modeBadge: "",
+      title: resume.title,
+      meta: resume.meta,
+      urgent: false,
+      primaryAction: resume.actions[0] ?? {
+        label: modeLink.value.label,
+        to: modeLink.value.to,
+        primary: true,
+      },
+      secondaryActions: resume.actions.slice(1),
+    };
+  }
+
+  const primaryAction: ResumeAction = {
+    label: modeLink.value.label,
+    to: modeLink.value.to,
+    primary: true,
+  };
+  const secondaryActions: ResumeAction[] = [];
+  if (canShowSecondaryAssessment.value) {
+    secondaryActions.push({
+      label: pendingQuiz.value
+        ? "继续未完成测验"
+        : activeMode.value === "fragment"
+          ? "快速测验"
+          : "按需诊断",
+      to: assessmentLink.value,
+    });
+  }
+  if (
+    resume &&
+    activeMode.value !== "focus" &&
+    resume.actions[0] &&
+    resume.actions[0].label !== primaryAction.label &&
+    !secondaryActions.some((item) => item.label === resume.actions[0]?.label)
+  ) {
+    secondaryActions.push({
+      label: resume.actions[0].label,
+      to: resume.actions[0].to,
+    });
+  }
+  return {
+    eyebrow: `${course.name} · ${modeCopy.value.label}`,
+    modeBadge: "",
+    title: canRead ? modeCopy.value.title : course.name,
+    meta: "",
+    urgent: false,
+    primaryAction,
+    secondaryActions,
   };
 });
 const activeJobs = computed(() => overview.value?.jobs ?? []);
@@ -1000,39 +1122,26 @@ onMounted(reloadAll);
       "
     />
 
-    <article v-if="resumeCard" class="ep-card home-resume">
-      <div class="home-resume-info">
-        <div class="eyebrow">{{ resumeCard.eyebrow }}</div>
-        <h2>{{ resumeCard.title }}</h2>
-        <p class="ep-muted">{{ resumeCard.meta }}</p>
-      </div>
-      <div class="ep-actions">
-        <RouterLink
-          v-for="act in resumeCard.actions"
-          :key="act.label"
-          class="ep-button ep-btn-sm"
-          :class="{ primary: act.primary }"
-          :to="act.to"
-          >{{ act.label }}</RouterLink
-        >
-      </div>
-    </article>
-
-    <article v-if="selected" class="home-mode" :data-mode="activeMode">
+    <article
+      v-if="heroCard"
+      class="home-mode"
+      :data-mode="activeMode"
+      :data-urgent="heroCard.urgent || undefined"
+    >
       <span class="ep-metric-icon"
         ><component :is="modeCopy.icon" aria-hidden="true"
       /></span>
       <div class="home-mode-body">
-        <div class="eyebrow">{{ selected.name }} · {{ modeCopy.label }}</div>
-        <h2>
-          {{
-            reading && modeLink.label !== "选择是否诊断"
-              ? modeCopy.title
-              : selected.name
-          }}
-        </h2>
+        <div class="home-mode-eyebrow">
+          <span class="eyebrow">{{ heroCard.eyebrow }}</span>
+          <span v-if="heroCard.modeBadge" class="ep-badge">{{
+            heroCard.modeBadge
+          }}</span>
+        </div>
+        <h2>{{ heroCard.title }}</h2>
+        <p v-if="heroCard.meta" class="home-mode-meta">{{ heroCard.meta }}</p>
         <div
-          v-if="activeMode === 'fragment'"
+          v-if="selected && activeMode === 'fragment'"
           class="fragment-duration-row"
           role="group"
           aria-label="现在有多少时间"
@@ -1052,7 +1161,10 @@ onMounted(reloadAll);
             fragmentPlan.subtitle
           }}</small>
         </div>
-        <p v-else-if="activeMode === 'sprint'">
+        <p
+          v-else-if="selected && activeMode === 'sprint'"
+          class="home-mode-meta"
+        >
           <template v-if="countdown !== null">
             {{ countdown === 0 ? "今天考试" : `距考试 ${countdown} 天` }} ·
           </template>
@@ -1061,32 +1173,19 @@ onMounted(reloadAll);
         </p>
       </div>
       <div class="home-mode-links">
-        <RouterLink class="ep-button primary home-primary" :to="modeLink.to"
+        <RouterLink
+          class="ep-button primary home-primary"
+          :to="heroCard.primaryAction.to"
           ><VideoPlay class="ep-icon" aria-hidden="true" />{{
-            modeLink.label
+            heroCard.primaryAction.label
           }}</RouterLink
         >
         <RouterLink
-          v-if="
-            modeLink.to !== assessmentLink &&
-            (pendingQuiz ||
-              (activeMode !== 'focus' &&
-                reading &&
-                modeLink.label !== '选择是否诊断' &&
-                (mockEnabled ||
-                  coursePoints.some(
-                    (p) => p.included && p.eligibleForAssessment,
-                  ))))
-          "
-          class="ep-button"
-          :to="assessmentLink"
-          >{{
-            pendingQuiz
-              ? "继续未完成测验"
-              : activeMode === "fragment"
-                ? "快速测验"
-                : "按需诊断"
-          }}</RouterLink
+          v-for="act in heroCard.secondaryActions"
+          :key="act.label"
+          class="ep-button ep-btn-sm"
+          :to="act.to"
+          >{{ act.label }}</RouterLink
         >
       </div>
     </article>
@@ -1116,11 +1215,23 @@ onMounted(reloadAll);
             >查看日历 <ArrowRight class="ep-icon" aria-hidden="true"
           /></RouterLink>
         </header>
-        <p v-if="!todayTasks.length" class="ep-empty">
-          {{
-            !ready ? "等待数据" : planVersion ? "今日无安排" : "暂无今日任务"
-          }}
-        </p>
+        <div v-if="!todayTasks.length" class="ep-empty home-empty-plan">
+          <p>
+            {{
+              !ready
+                ? "等待数据"
+                : planVersion
+                  ? "今日无安排，可前往日历查看后续复习任务"
+                  : "尚未发布复习计划，生成并确认后今日任务将显示在这里"
+            }}
+          </p>
+          <RouterLink
+            v-if="ready && !planVersion"
+            class="ep-button ep-btn-sm tone-teal"
+            to="/plan"
+            >前往生成复习计划 <ArrowRight class="ep-icon" aria-hidden="true"
+          /></RouterLink>
+        </div>
         <ul v-else class="ep-list home-task-list">
           <li
             v-for="task in todayTasks"
@@ -1376,6 +1487,15 @@ onMounted(reloadAll);
   border: 1px solid var(--soft-line);
   border-radius: var(--radius-panel);
 }
+.home-mode[data-urgent="true"] {
+  border-inline-start: 3px solid var(--accent);
+}
+.home-mode-eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .home-mode .ep-metric-icon {
   width: 44px;
   height: 44px;
@@ -1385,12 +1505,13 @@ onMounted(reloadAll);
   height: 23px;
 }
 .home-mode h2 {
-  font-size: 17px;
-  margin-top: 4px;
+  font-size: var(--text-heading);
+  margin: 2px 0 0;
   overflow-wrap: anywhere;
 }
-.home-mode p {
-  margin: 4px 0 0;
+.home-mode p,
+.home-mode-meta {
+  margin: 2px 0 0;
   color: var(--muted);
   font-size: var(--text-caption);
 }
@@ -1515,8 +1636,16 @@ onMounted(reloadAll);
 .home-panel .ep-empty {
   display: grid;
   align-content: center;
+  justify-items: center;
+  gap: 10px;
   min-height: 108px;
   margin: 0 18px 18px;
+}
+.home-empty-plan p {
+  margin: 0;
+}
+.home-empty-plan .ep-button {
+  margin-inline-start: 0;
 }
 .home-task-list {
   gap: 0;
@@ -1703,23 +1832,6 @@ onMounted(reloadAll);
     gap: 7px;
   }
 }
-@media (min-width: 1181px) {
-  .home-mode > div:first-of-type {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    flex-wrap: wrap;
-  }
-  .home-mode h2 {
-    margin: 0;
-    border-left: 1px solid var(--line);
-    padding-left: 16px;
-    font-weight: 500;
-  }
-  .home-mode p {
-    margin: 0;
-  }
-}
 @media (max-width: 680px) {
   .home-stat {
     padding: 14px;
@@ -1748,29 +1860,6 @@ onMounted(reloadAll);
     padding: 16px;
     flex-wrap: wrap;
   }
-}
-.home-resume {
-  margin-top: 16px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px 20px;
-  padding: 16px 20px;
-  border-inline-start: 3px solid var(--accent);
-}
-.home-resume-info {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-.home-resume-info h2 {
-  margin: 0;
-  font-size: var(--text-section);
-}
-.home-resume-info p {
-  margin: 0;
-  font-size: var(--text-caption);
 }
 .home-mode-body {
   display: grid;

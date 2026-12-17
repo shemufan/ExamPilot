@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Warning } from "@element-plus/icons-vue";
 import { computed, ref, watch } from "vue";
 import type { components } from "../../types/api.generated";
 import { getAssessment, getAssessmentResult } from "./api";
@@ -16,11 +17,13 @@ const props = defineProps<{
 defineEmits<{ retest: [ids: string[]] }>();
 
 const open = ref(false);
+const loaded = ref(false);
 const loading = ref(false);
 const failed = ref(0);
 const query = ref("");
 const filter = ref("all");
 const attempt = ref(0);
+const expandedIds = ref<Record<string, boolean>>({});
 const history = ref<
   { paper: S["Assessment"]; result: S["AssessmentResult"] }[]
 >([]);
@@ -29,6 +32,14 @@ const filterOptions = [
   { value: "pending", label: "知识点未复测" },
   { value: "done", label: "知识点已复测" },
 ];
+
+const submittedCount = computed(
+  () => props.records.filter((r) => r.submissionId).length,
+);
+
+function toggleExplain(questionId: string) {
+  expandedIds.value[questionId] = !expandedIds.value[questionId];
+}
 
 watch([open, () => props.records, attempt], async ([enabled], _, onCleanup) => {
   let live = true;
@@ -56,10 +67,13 @@ watch([open, () => props.records, attempt], async ([enabled], _, onCleanup) => {
       else failed.value++;
     }
   }
-  if (live) loading.value = false;
+  if (live) {
+    loading.value = false;
+    loaded.value = true;
+  }
 });
 
-const wrong = computed(() => {
+const allWrong = computed(() => {
   const seen = new Set<string>();
   return [...history.value]
     .sort(
@@ -83,16 +97,23 @@ const wrong = computed(() => {
         }
       }
       return items;
-    })
-    .filter(
-      ({ q, stem, retested }) =>
-        (filter.value === "all" || retested === (filter.value === "done")) &&
-        [props.titles[q.knowledgePointId], stem]
-          .join(" ")
-          .toLowerCase()
-          .includes(query.value.trim().toLowerCase()),
-    );
+    });
 });
+
+const pendingRetestCount = computed(
+  () => allWrong.value.filter((item) => !item.retested).length,
+);
+
+const wrong = computed(() =>
+  allWrong.value.filter(
+    ({ q, stem, retested }) =>
+      (filter.value === "all" || retested === (filter.value === "done")) &&
+      [props.titles[q.knowledgePointId], stem]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.value.trim().toLowerCase()),
+  ),
+);
 
 const scope = computed(() => [
   ...new Set(
@@ -108,7 +129,43 @@ const scope = computed(() => [
     class="ep-card wrong-book"
     @toggle="open = ($event.target as HTMLDetailsElement).open"
   >
-    <summary>本课程错题回顾与复测</summary>
+    <summary class="wrong-summary">
+      <span class="wrong-summary-main">
+        <span class="wrong-summary-icon" aria-hidden="true">
+          <Warning class="ep-icon" />
+        </span>
+        <span class="wrong-summary-title">本课程错题回顾与复测</span>
+        <span
+          class="ep-badge"
+          :data-state="
+            loading
+              ? 'pending'
+              : loaded
+                ? allWrong.length
+                  ? 'pending'
+                  : 'ready'
+                : undefined
+          "
+        >
+          <template v-if="loading">正在整理…</template>
+          <template v-else-if="loaded">
+            {{
+              allWrong.length
+                ? `共 ${allWrong.length} 道错题 · 待复测 ${pendingRetestCount}`
+                : "暂无错题"
+            }}
+          </template>
+          <template v-else>
+            {{
+              submittedCount
+                ? `来自 ${submittedCount} 份已交卷测评`
+                : "暂无已交卷测评"
+            }}
+          </template>
+        </span>
+      </span>
+      <span class="wrong-summary-toggle">{{ open ? "收起" : "展开查看" }}</span>
+    </summary>
     <div class="ep-actions">
       <input
         v-model="query"
@@ -142,21 +199,54 @@ const scope = computed(() => [
       <article
         v-for="{ q, stem, retested, at } in wrong"
         :key="q.questionId"
-        class="ep-row-card ep-fields"
+        class="ep-row-card ep-fields wrong-item"
       >
-        <strong>
-          {{ titles[q.knowledgePointId] ?? "原知识点已移除" }} ·
-          {{ retested ? "已复测" : "未复测" }} ·
-          {{ new Date(at).toLocaleDateString() }}
-        </strong>
+        <div class="ep-card-head">
+          <strong>{{ titles[q.knowledgePointId] ?? "原知识点已移除" }}</strong>
+          <div class="ep-row wrong-item-meta">
+            <span
+              class="ep-badge"
+              :data-state="retested ? 'ready' : 'pending'"
+              >{{ retested ? "已复测" : "未复测" }}</span
+            >
+            <small class="ep-muted">{{
+              new Date(at).toLocaleDateString()
+            }}</small>
+          </div>
+        </div>
         <KnowledgeText :text="stem" />
-        <small>
-          你的选择 {{ q.selectedOptionId }} · 正确答案 {{ q.correctOptionId }}
+        <small class="wrong-answer-summary">
+          你的选择 <strong>{{ q.selectedOptionId }}</strong> · 正确答案
+          <strong>{{ q.correctOptionId }}</strong>
         </small>
-        <details>
-          <summary>查看解析与出处</summary>
+        <div class="ep-actions wrong-item-actions">
+          <button
+            type="button"
+            class="ep-btn-sm"
+            :aria-expanded="Boolean(expandedIds[q.questionId])"
+            @click="toggleExplain(q.questionId)"
+          >
+            {{
+              expandedIds[q.questionId] ? "收起解析与出处" : "查看解析与出处"
+            }}
+          </button>
+          <button
+            v-if="eligible.includes(q.knowledgePointId)"
+            type="button"
+            class="ep-btn-sm tone-teal"
+            :disabled="disabled"
+            @click="$emit('retest', [q.knowledgePointId])"
+          >
+            复测这个知识点
+          </button>
+          <small v-else class="ep-muted">当前缺少有效出题来源。</small>
+        </div>
+        <div v-if="expandedIds[q.questionId]" class="wrong-explain-panel">
           <KnowledgeText :text="q.explanation" />
-          <div class="ep-actions">
+          <div
+            v-if="q.sources.some((s) => s.valid)"
+            class="ep-actions wrong-sources"
+          >
             <RouterLink
               v-for="src in q.sources.filter((s) => s.valid)"
               :key="src.chunkId"
@@ -171,20 +261,10 @@ const scope = computed(() => [
                 },
               }"
             >
-              {{ src.fileName }} · P{{ src.page }}
+              {{ src.fileName }} · P.{{ src.page }}
             </RouterLink>
           </div>
-        </details>
-        <button
-          v-if="eligible.includes(q.knowledgePointId)"
-          type="button"
-          class="ep-btn-sm tone-teal"
-          :disabled="disabled"
-          @click="$emit('retest', [q.knowledgePointId])"
-        >
-          复测这个知识点
-        </button>
-        <small v-else class="ep-muted">当前缺少有效出题来源。</small>
+        </div>
       </article>
     </div>
   </details>
@@ -194,9 +274,43 @@ const scope = computed(() => [
 .wrong-book {
   margin-block: 14px;
 }
-.wrong-book summary {
+.wrong-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
   cursor: pointer;
-  font-weight: 600;
+  list-style: none;
+}
+.wrong-summary::-webkit-details-marker {
+  display: none;
+}
+.wrong-summary-main {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.wrong-summary-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-control);
+  background: var(--warning-soft);
+  color: var(--warning);
+  flex: none;
+}
+.wrong-summary-title {
+  font-size: var(--text-heading);
+  font-weight: 650;
+  color: var(--ink);
+}
+.wrong-summary-toggle {
+  font-size: var(--text-ui);
+  font-weight: 550;
+  color: var(--accent);
 }
 .wrong-book .ep-actions {
   margin-block: 12px;
@@ -208,8 +322,33 @@ const scope = computed(() => [
 .wrong-list {
   max-height: 52vh;
   overflow: auto;
+  scrollbar-width: thin;
 }
-.wrong-list button {
-  justify-self: start;
+.wrong-item {
+  gap: 8px;
+}
+.wrong-item-meta {
+  gap: 8px;
+}
+.wrong-answer-summary {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.wrong-answer-summary strong {
+  color: var(--ink);
+}
+.wrong-item-actions {
+  margin-block: 2px 0;
+}
+.wrong-explain-panel {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+}
+.wrong-sources {
+  margin-block: 0;
 }
 </style>
