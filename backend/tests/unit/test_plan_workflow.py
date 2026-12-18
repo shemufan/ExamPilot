@@ -16,7 +16,7 @@ from backend.tests.fakes.workflow_ports import (
 
 from app.application.agents.common import JobBoundModelPort
 from app.application.agents.planning import generate_plan
-from app.application.agents.planning.batches import initial_plan_batches
+from app.application.agents.planning.batches import initial_plan_batches, should_batch_initial_plan
 from app.application.errors import ContractError
 from app.application.schemas.agent import PlanningInput, PlanningOutput
 from app.application.schemas.agent.common import Dependency
@@ -225,12 +225,11 @@ def test_two_course_initial_plan_runs_scheduler_and_saves_only_a_draft(planning_
     ports.publication.save_plan_draft.assert_awaited_once()
 
 
-@pytest.fixture
-def large_initial_plan(planning_examples):
+def _initial_plan_with_points(planning_examples, count):
     ctx, _, ports, snapshot, template = planning_setup(planning_examples)
     course = snapshot.courses[0]
     seed = course.knowledge_points[0]
-    point_ids = [f"course_point_{i:03}" for i in range(277)]
+    point_ids = [f"course_point_{i:03}" for i in range(count)]
     points = [
         seed.model_copy(update={"knowledge_point_id": key, "description": "课程内容 " * 230})
         for key in point_ids
@@ -246,7 +245,6 @@ def large_initial_plan(planning_examples):
         }
     )
     batches = list(initial_plan_batches(snapshot))
-    assert [len(batch.point_ids) for batch in batches] == [40] * 6 + [37]
 
     outputs = []
     for batch in batches:
@@ -266,8 +264,21 @@ def large_initial_plan(planning_examples):
     return ctx, ports, snapshot, batches, outputs
 
 
+@pytest.fixture
+def large_initial_plan(planning_examples):
+    return _initial_plan_with_points(planning_examples, 277)
+
+
+@pytest.mark.parametrize("count, sizes", [(20, [20]), (21, [20, 1]), (49, [20, 20, 9])])
+def test_initial_plan_batch_boundary(planning_examples, count, sizes):
+    _, _, snapshot, batches, _ = _initial_plan_with_points(planning_examples, count)
+    assert should_batch_initial_plan(snapshot) == (len(sizes) > 1)
+    assert [len(batch.point_ids) for batch in batches] == sizes
+
+
 def test_large_initial_plan_batches_repair_coverage_and_restore_checkpoints(large_initial_plan):
     ctx, ports, snapshot, batches, outputs = large_initial_plan
+    assert [len(batch.point_ids) for batch in batches] == [20] * 13 + [17]
     point_ids = snapshot.required_knowledge_point_ids
     incomplete = outputs[0].model_copy(update={"tasks": outputs[0].tasks[:1]})
     ports.checkpoints = FakeCheckpointStore()
@@ -276,12 +287,13 @@ def test_large_initial_plan_batches_repair_coverage_and_restore_checkpoints(larg
     model = JobBoundModelPort(ctx, ports.model)
 
     merged = asyncio.run(_generate_initial_in_batches(run, snapshot, model))
-    assert len(ports.model.calls) == 8
+    assert len(ports.model.calls) == len(batches) + 1
     repair_request = ports.model.calls[1][1]
     assert "遗漏" in repair_request.messages[-1].content
     for _, request in ports.model.calls:
         compact = json.loads(request.messages[1].content)
-        assert len(compact["required_knowledge_point_ids"]) <= 40
+        assert request.timeout_seconds == 60
+        assert len(compact["required_knowledge_point_ids"]) <= 20
         assert all(key.startswith("p") for key in compact["required_knowledge_point_ids"])
         assert max(len(p["description"]) for p in compact["courses"][0]["knowledge_points"]) <= 240
 
@@ -293,7 +305,7 @@ def test_large_initial_plan_batches_repair_coverage_and_restore_checkpoints(larg
 
     restored = asyncio.run(_generate_initial_in_batches(run, snapshot, model))
     assert restored == merged
-    assert len(ports.model.calls) == 8
+    assert len(ports.model.calls) == len(batches) + 1
 
 
 def test_rebuild_invalid_batches_from_original_chapters(large_initial_plan):
@@ -315,7 +327,7 @@ def test_rebuild_invalid_batches_from_original_chapters(large_initial_plan):
         }
     )
     unknown = outputs[1].model_copy(deep=True)
-    unknown.tasks[0].knowledge_point_ids[0] = "p41"
+    unknown.tasks[0].knowledge_point_ids[0] = "p21"
     foreign = outputs[-1].model_copy(deep=True)
     foreign.tasks[0] = foreign.tasks[0].model_copy(update={"course_id": "foreign"})
     attempts = [duplicated] * 2 + [unknown] * 2 + outputs[2:-1] + [foreign] * 2
@@ -329,7 +341,7 @@ def test_rebuild_invalid_batches_from_original_chapters(large_initial_plan):
         group = json.loads(ports.model.calls[i * 2][1].messages[1].content)["chapter_groups"]
         assert [p for section in group for p in section] == list(batches[i].point_ids)
     local = [task for task in rebuilt.tasks if task.reason.startswith("系统按章节")]
-    assert sum(len(t.knowledge_point_ids) for t in local) == 117
+    assert sum(len(t.knowledge_point_ids) for t in local) == 57
     assert all(t.required and t.kind == "review" and not t.dependency_keys for t in local)
     assert all(t.estimated_minutes == snapshot.preferred_task_minutes for t in local)
     assert asyncio.run(_generate_initial_in_batches(run, snapshot, model)) == rebuilt

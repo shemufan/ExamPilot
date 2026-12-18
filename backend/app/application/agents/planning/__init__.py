@@ -84,7 +84,7 @@ async def generate_plan(
         messages=build_planning_messages(snapshot, scope.new_task_point_ids, batch=repair_batch),
         allowed_tools=[],
         max_output_tokens=16384 if large_scope else 8192,
-        timeout_seconds=60 if large_scope else 30,
+        timeout_seconds=60,
     )
     generate = partial(generate_typed, model=model, ctx=ctx, output_type=PlanningOutput)
     for attempt in range(2):

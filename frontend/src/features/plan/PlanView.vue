@@ -15,6 +15,7 @@ import {
   taskPageForIndex,
   taskRecordPage,
 } from "./calendarDisplay";
+import TaskOverview from "./TaskOverview.vue";
 import FullCalendar from "@fullcalendar/vue3";
 import dayGrid from "@fullcalendar/daygrid";
 import timeGrid from "@fullcalendar/timegrid";
@@ -360,7 +361,9 @@ watch(
     const start = target ? new Date(target.start) : earliest;
     calendarRef.value?.getApi().gotoDate(start);
     selectedDay.value = start;
-    if (target) await openCalendarTask(target.key);
+    if (target && route.query.details === "1" && remote.value)
+      inspectTask(target.key);
+    else if (target) await openCalendarTask(target.key);
     else if (requested && remote.value)
       notice.value = "当前计划中已找不到这项任务，请查看最新安排。";
   },
@@ -1393,6 +1396,7 @@ const draftSummary = computed(() => {
     </header>
     <dialog
       ref="quickDialog"
+      @close="quickKey = ''"
       class="ep-dialog task-popover"
       aria-label="任务详情"
       @click.self="quickDialog?.close()"
@@ -1413,13 +1417,12 @@ const draftSummary = computed(() => {
           }}</span>
           {{ formatTaskReasons(quickTask.executionReasons) }}
         </p>
+        <TaskOverview
+          v-if="remote && quickTask.kind !== 'optional_diagnostic'"
+          :task="quickTask"
+          :plan="remote.id"
+        />
         <div class="ep-actions">
-          <RouterLink
-            v-if="taskReading(quickTask)"
-            :to="taskReading(quickTask)!"
-            class="ep-button primary"
-            >打开复习资料</RouterLink
-          >
           <template v-if="quickTask.status !== 'completed'">
             <button
               v-if="canStudy(quickTask)"
@@ -2191,8 +2194,19 @@ const draftSummary = computed(() => {
               <small v-else-if="task.status === 'completed'" class="ep-muted"
                 >历史完成记录 · 只读</small
               >
+              <button
+                v-if="
+                  !showDraft &&
+                  !viewingHistory &&
+                  task.kind !== 'optional_diagnostic'
+                "
+                class="ep-btn-sm"
+                @click="inspectTask(task.taskKey)"
+              >
+                查看复习资料
+              </button>
               <RouterLink
-                v-if="taskReading(task)"
+                v-if="(showDraft || viewingHistory) && taskReading(task)"
                 class="ep-button ep-btn-sm"
                 :to="taskReading(task)!"
                 >打开复习资料</RouterLink
@@ -2341,12 +2355,13 @@ const draftSummary = computed(() => {
                 v-if="item.key === chosenKey && collapsedTask !== item.key"
                 class="ep-actions"
               >
-                <RouterLink
-                  v-if="source && taskReading(source)"
-                  class="ep-button primary ep-btn-sm"
-                  :to="taskReading(source)!"
-                  >打开复习资料</RouterLink
+                <button
+                  v-if="source && source.kind !== 'optional_diagnostic'"
+                  class="primary ep-btn-sm"
+                  @click="inspectTask(source.taskKey)"
                 >
+                  打开复习资料
+                </button>
                 <button
                   v-if="source && canStudy(source) && !item.done"
                   class="ep-btn-sm"
@@ -3532,7 +3547,7 @@ const draftSummary = computed(() => {
 }
 .task-popover {
   margin: auto;
-  width: min(460px, calc(100vw - 32px));
+  width: min(1060px, calc(100vw - 32px));
   padding: 22px;
 }
 .task-issue {
