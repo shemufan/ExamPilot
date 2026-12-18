@@ -10,6 +10,12 @@ export type CalendarTask = {
   required: boolean;
   done: boolean;
   executionState?: "valid" | "needs_adjustment" | "unavailable";
+  kind?: "review" | "practice" | "optional_diagnostic";
+  priority?: number;
+  reason?: string;
+  dependencyTaskKeys?: string[];
+  estimatedMinutes?: number;
+  overdue?: boolean;
 };
 const storage = mockEnabled ? "localStorage" : undefined;
 export const currentTasks = browserState<CalendarTask[]>(

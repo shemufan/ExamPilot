@@ -5,6 +5,7 @@ import type { components } from "../../types/api.generated";
 import { useCourses } from "../../workspace/courses";
 import { formatUserError } from "../../workspace/jobPresentation";
 import { showToast } from "../../workspace/toast";
+import { isCourseExamExpired } from "../plan/courseScope";
 import {
   CONSENT_CATEGORY_LABELS,
   CONSENT_DATA_CATEGORIES,
@@ -57,6 +58,18 @@ const requiredCategories = computed<Schema["DataCategory"][]>(() => {
   return Array.from(seen);
 });
 
+const activeCourses = computed(() =>
+  courses.value.filter((course) => !isCourseExamExpired(course)),
+);
+const expiredCourses = computed(() =>
+  courses.value.filter((course) => isCourseExamExpired(course)),
+);
+const planningOnlyPurpose = computed(
+  () =>
+    selectedPurposes.value.length === 1 &&
+    selectedPurposes.value[0] === "plan_generation",
+);
+
 const plannedGrants = computed(() => {
   const courseIds = selectedCourseIds.value.slice(0, 10);
   if (!courseIds.length || !selectedPurposes.value.length) return [];
@@ -84,12 +97,25 @@ watch(
       validIds.has(id),
     );
     if (!coursesInitialized.value && items.length) {
-      selectedCourseIds.value = items.slice(0, 10).map((item) => item.id);
+      selectedCourseIds.value = items
+        .filter((item) => !isCourseExamExpired(item))
+        .slice(0, 10)
+        .map((item) => item.id);
       coursesInitialized.value = true;
     }
   },
   { immediate: true },
 );
+
+watch(planningOnlyPurpose, (onlyPlan) => {
+  if (!onlyPlan) return;
+  const expiredIds = new Set(expiredCourses.value.map((c) => c.id));
+  if (selectedCourseIds.value.some((id) => expiredIds.has(id))) {
+    selectedCourseIds.value = selectedCourseIds.value.filter(
+      (id) => !expiredIds.has(id),
+    );
+  }
+});
 
 watch(
   [selectedPurposes, selectedCourseIds, durationHours],
@@ -295,19 +321,22 @@ async function revoke(id: string) {
           <div class="ep-card-head">
             <strong class="consent-label">
               授权课程（已选 {{ selectedCourseIds.length }} /
-              {{ Math.min(courses.length, 10) }}）
+              {{ Math.min(activeCourses.length, 10) }}）
             </strong>
-            <div v-if="courses.length > 1" class="ep-actions consent-presets">
+            <div
+              v-if="activeCourses.length > 1"
+              class="ep-actions consent-presets"
+            >
               <button
                 type="button"
                 class="ep-btn-sm tone-teal"
                 @click="
-                  selectedCourseIds = courses
+                  selectedCourseIds = activeCourses
                     .slice(0, 10)
                     .map((item) => item.id)
                 "
               >
-                全选
+                全选进行中课程
               </button>
               <button
                 type="button"
@@ -324,18 +353,46 @@ async function revoke(id: string) {
               >创建课程</RouterLink
             >
           </div>
-          <ul v-else class="ep-list consent-course-list ep-scroll-list">
-            <li v-for="course in courses" :key="course.id">
-              <label class="consent-course-option">
-                <input
-                  type="checkbox"
-                  :checked="selectedCourseIds.includes(course.id)"
-                  @change="toggleCourse(course.id)"
-                />
-                <span>{{ course.name }}</span>
-              </label>
-            </li>
-          </ul>
+          <template v-else>
+            <p v-if="!activeCourses.length" class="consent-meta">
+              当前没有尚未结束考试的课程。
+            </p>
+            <ul v-else class="ep-list consent-course-list ep-scroll-list">
+              <li v-for="course in activeCourses" :key="course.id">
+                <label class="consent-course-option">
+                  <input
+                    type="checkbox"
+                    :checked="selectedCourseIds.includes(course.id)"
+                    @change="toggleCourse(course.id)"
+                  />
+                  <span>{{ course.name }}</span>
+                </label>
+              </li>
+            </ul>
+            <details v-if="expiredCourses.length" class="consent-expired-group">
+              <summary class="consent-meta">
+                已结束考试的课程（{{ expiredCourses.length }}
+                门，默认不参与新授权）
+              </summary>
+              <ul class="ep-list consent-course-list">
+                <li v-for="course in expiredCourses" :key="course.id">
+                  <label
+                    class="consent-course-option consent-course-expired"
+                    :data-disabled="planningOnlyPurpose || undefined"
+                  >
+                    <input
+                      type="checkbox"
+                      :disabled="planningOnlyPurpose"
+                      :checked="selectedCourseIds.includes(course.id)"
+                      @change="toggleCourse(course.id)"
+                    />
+                    <span>{{ course.name }}</span>
+                    <span class="ep-badge">考试已结束</span>
+                  </label>
+                </li>
+              </ul>
+            </details>
+          </template>
         </div>
         <div class="consent-group">
           <strong class="consent-label">本批授权涉及的数据类别</strong>
@@ -498,6 +555,23 @@ async function revoke(id: string) {
   border-radius: var(--radius-control);
   background: var(--surface-alt);
   cursor: pointer;
+}
+.consent-expired-group {
+  margin-top: 6px;
+}
+.consent-expired-group summary {
+  cursor: pointer;
+  margin-bottom: 6px;
+}
+.consent-course-expired {
+  opacity: 0.78;
+}
+.consent-course-expired .ep-badge {
+  margin-inline-start: auto;
+}
+.consent-course-expired[data-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .consent-tags {
   display: flex;

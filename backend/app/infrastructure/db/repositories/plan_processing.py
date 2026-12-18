@@ -43,7 +43,7 @@ class PostgresPlanProcessing:
     ) -> InitialPlanWorkflowRequest | ReplanWorkflowRequest:
         async with self.jobs.sessions.begin() as database:
             job, detail, _ = await self.jobs.lock_plan_input(database, ctx)
-            if job.kind == "plan_generation":
+            if job.kind == "plan_generation" or detail.scope_mode == "fresh":
                 return InitialPlanWorkflowRequest(
                     kind="plan_generation",
                     mode="initial",
@@ -67,9 +67,10 @@ class PostgresPlanProcessing:
         async with self.jobs.sessions.begin() as database:
             _, detail, now = await self.jobs.lock_plan_input(database, ctx)
             snapshot = PlanningInput.model_validate_json(dumps(detail.snapshot))
+            expected_base = None if detail.scope_mode == "fresh" else detail.base_version_id
             if (
                 course_ids != detail.course_ids
-                or base_id != detail.base_version_id
+                or base_id != expected_base
                 or mode != snapshot.mode
                 or any(course.exam_at <= now for course in snapshot.courses)
             ):
@@ -237,6 +238,9 @@ class PostgresPlanProcessing:
         input: ScheduleInput,
         result: ScheduleResult,
         adjustment_reason: str | None,
+        *,
+        strategy_summary: str | None = None,
+        thinking_steps: list[str] | None = None,
     ) -> PlanDraftResult:
         async with self.jobs.sessions.begin() as database:
             user = await database.get(UserRow, ctx.user_id, with_for_update=True)
@@ -267,7 +271,7 @@ class PostgresPlanProcessing:
                 raise ContractError("INPUT_CHANGED", "规划任务的课程或考试已变化。")
             draft = new_draft(
                 ctx.user_id,
-                "initial" if job.kind == "plan_generation" else "replan",
+                "initial" if detail.base_version_id is None else "replan",
                 detail.course_ids,
                 detail.input_revision,
                 detail.base_version_id,
@@ -276,6 +280,10 @@ class PostgresPlanProcessing:
                 scope,
                 now,
                 job_id=job.id,
+                name=detail.plan_name,
+                user_instruction=detail.user_instruction,
+                strategy_summary=strategy_summary or adjustment_reason,
+                thinking_steps=list(thinking_steps) if thinking_steps else None,
             )
             database.add(draft)
             self.jobs.publish_success(job, slot)

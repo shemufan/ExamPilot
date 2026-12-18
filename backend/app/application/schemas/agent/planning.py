@@ -7,6 +7,7 @@ from app.domain.contract_types import (
     Minutes,
     MinuteTimestamp,
     Priority,
+    QuestionText,
     ReasonText,
     ShortText,
     TaskKind,
@@ -44,6 +45,7 @@ class PlanningInput(StrictDTO):
     confirmed_dependencies: list[Dependency]
     required_knowledge_point_ids: UniqueIds
     excluded_task_keys: UniqueIds
+    user_instruction: QuestionText | None = None
 
     @model_validator(mode="after")
     def consistent_snapshot(self) -> Self:
@@ -119,6 +121,8 @@ class PlanningOutput(StrictDTO):
         ),
     ]
     adjustment_reason: ReasonText | None
+    strategy_summary: ReasonText | None = None
+    thinking_steps: Annotated[list[ShortText], Field(max_length=8)] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def unique_task_identity(self) -> Self:

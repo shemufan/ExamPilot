@@ -13,13 +13,21 @@ from app.application.schemas.api.generated import (
     DraftRejectionResponse,
     ErrorResponse,
     JobReceipt,
+    PlanChatHistoryResponse,
+    PlanChatMessage,
+    PlanChatMessageCreateRequest,
+    PlanChatRouteRequest,
+    PlanChatRouteResponse,
     PlanConfirmationResponse,
     PlanCreateRequest,
     PlanDraft,
     PlanDraftList,
     PlanDraftPatchRequest,
     PlanVersion,
+    PlanVersionActivateRequest,
     PlanVersionList,
+    PlanVersionPatchRequest,
+    PlanVersionSummary,
     ProgressResponse,
     TaskEdit,
     TaskProgressRequest,
@@ -33,6 +41,7 @@ from app.entrypoints.api.dependencies import (
     get_account_session_request,
     get_csrf_header,
     get_plan_service,
+    require_same_origin,
     require_same_origin_json,
 )
 
@@ -179,6 +188,99 @@ async def list_versions(
 )
 async def get_version(version_id: ResourceId, account: Account, service: Service) -> PlanVersion:
     return await service.repository.get_version(account.token_hash, version_id)
+
+
+@router.patch(
+    "/plans/versions/{id}",
+    operation_id="api67",
+    response_model=PlanVersionSummary,
+    responses={**_WRITE, 429: {"model": ErrorResponse}},
+    **_OPTIONS,
+)
+async def rename_version(
+    version_id: ResourceId,
+    payload: PlanVersionPatchRequest,
+    auth: Auth,
+    service: Service,
+) -> PlanVersionSummary:
+    return await service.rename_version(auth, version_id, payload)
+
+
+@router.post(
+    "/plans/versions/{id}/activate",
+    operation_id="api68",
+    response_model=PlanConfirmationResponse,
+    responses={**_WRITE, 429: {"model": ErrorResponse}},
+    **_OPTIONS,
+)
+async def activate_version(
+    version_id: ResourceId,
+    payload: PlanVersionActivateRequest,
+    auth: Auth,
+    service: Service,
+) -> PlanConfirmationResponse:
+    return await service.activate_version(auth, version_id, payload)
+
+
+@router.post(
+    "/plans/chat-route",
+    operation_id="api69",
+    response_model=PlanChatRouteResponse,
+    responses={**_WRITE, 429: {"model": ErrorResponse}},
+    **_OPTIONS,
+)
+async def route_chat(
+    payload: PlanChatRouteRequest,
+    auth: Auth,
+    service: Service,
+) -> PlanChatRouteResponse:
+    return await service.route_chat(auth, payload)
+
+
+@router.get(
+    "/plans/chat-messages",
+    operation_id="api70",
+    response_model=PlanChatHistoryResponse,
+    responses={**_READ, 400: {"model": ErrorResponse}, 429: {"model": ErrorResponse}},
+)
+async def list_chat_messages(
+    account: Account,
+    service: Service,
+    plan_version_id: Annotated[Identifier | None, Query(alias="planVersionId")] = None,
+) -> PlanChatHistoryResponse:
+    return await service.list_chat_messages(account.token_hash, plan_version_id)
+
+
+@router.post(
+    "/plans/chat-messages",
+    operation_id="api71",
+    response_model=PlanChatMessage,
+    responses={**_WRITE, 429: {"model": ErrorResponse}},
+    **_OPTIONS,
+)
+async def save_chat_message(
+    payload: PlanChatMessageCreateRequest,
+    auth: Auth,
+    service: Service,
+) -> PlanChatMessage:
+    return await service.save_chat_message(auth, payload)
+
+
+@router.delete(
+    "/plans/chat-messages",
+    operation_id="api72",
+    status_code=204,
+    response_class=Response,
+    dependencies=[Depends(require_same_origin)],
+    openapi_extra=SESSION_WRITE_HEADERS,
+    responses={**_WRITE, 429: {"model": ErrorResponse}},
+)
+async def clear_chat_messages(
+    auth: Auth,
+    service: Service,
+    plan_version_id: Annotated[Identifier | None, Query(alias="planVersionId")] = None,
+) -> None:
+    await service.clear_chat_messages(auth, plan_version_id)
 
 
 @router.patch(

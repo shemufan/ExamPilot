@@ -210,11 +210,14 @@ async def schedule(state: PlanState, runtime: Runtime[WorkflowContext]):
 
 async def save_draft(state: PlanState, runtime: Runtime[WorkflowContext]):
     run = runtime.context
+    output = state["output"]
     result = await run.ports.publication.save_plan_draft(
         run.ctx,
         state["schedule_input"],
         state["schedule_result"],
-        state["output"].adjustment_reason,
+        output.adjustment_reason,
+        strategy_summary=output.strategy_summary,
+        thinking_steps=output.thinking_steps,
     )
     return {"result": strict_dto(result, PlanDraftResult)}
 

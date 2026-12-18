@@ -7,10 +7,20 @@ from statistics import mean
 from uuid import uuid4
 
 from pydantic.experimental.missing_sentinel import MISSING
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.application.agents.planning.router import (
+    ChapterFact,
+    CourseChatFact,
+    MaterialFact,
+    PlanChatFacts,
+    SuggestedAction,
+    build_chitchat_reply,
+    build_plan_inspect_reply,
+    fallback_classify_intent,
+)
 from app.application.errors import ContractError
 from app.application.ports.plans import PlanWrite
 from app.application.schemas.api.base import ApiRequest
@@ -21,6 +31,11 @@ from app.application.schemas.api.generated import (
     DraftDecisionRequest,
     DraftRejectionResponse,
     JobReceipt,
+    PlanChatHistoryResponse,
+    PlanChatMessage,
+    PlanChatMessageCreateRequest,
+    PlanChatRouteRequest,
+    PlanChatRouteResponse,
     PlanConfirmationResponse,
     PlanCreateRequest,
     PlanDraft,
@@ -29,7 +44,9 @@ from app.application.schemas.api.generated import (
     PlanDraftSummary,
     PlanImpact,
     PlanVersion,
+    PlanVersionActivateRequest,
     PlanVersionList,
+    PlanVersionPatchRequest,
     PlanVersionSummary,
     ProgressResponse,
     ScheduleConflict,
@@ -52,8 +69,12 @@ from app.domain.scheduling.schemas import (
     ScheduleResult,
     ScheduleTask,
 )
+from app.infrastructure.db.models.availability import AvailabilityRow
 from app.infrastructure.db.models.job import JobRow
+from app.infrastructure.db.models.material import MaterialRow
+from app.infrastructure.db.models.model_consent import ModelConsentRow
 from app.infrastructure.db.models.plan import (
+    PlanChatMessageRow,
     PlanDraftRow,
     PlanJobRow,
     PlanTaskProgressRow,
@@ -69,6 +90,7 @@ from app.infrastructure.db.repositories.account_sessions import (
 )
 from app.infrastructure.db.repositories.assessments import _fingerprint, _replay, _save_replay
 from app.infrastructure.db.repositories.materials import _canonical_uuid
+from app.infrastructure.plan_chat_router import LlmPlanChatRouter
 
 from .plan_data import (
     Scope,
@@ -117,6 +139,10 @@ def _draft_summary(
         for slot in row.schedule_result["scheduled_tasks"]
     )
     return PlanDraftSummary(
+        name=row.name if row.name is not None else MISSING,
+        user_instruction=row.user_instruction if row.user_instruction is not None else MISSING,
+        strategy_summary=row.strategy_summary if row.strategy_summary is not None else MISSING,
+        thinking_steps=row.thinking_steps if row.thinking_steps else MISSING,
         draft_id=row.id,
         mode=row.mode,
         revision=row.revision,
@@ -244,6 +270,10 @@ def new_draft(
     now: datetime,
     *,
     job_id: str | None = None,
+    name: str | None = None,
+    user_instruction: str | None = None,
+    strategy_summary: str | None = None,
+    thinking_steps: list[str] | None = None,
 ) -> PlanDraftRow:
     return PlanDraftRow(
         id=str(uuid4()),
@@ -259,11 +289,19 @@ def new_draft(
         schedule_input=data.model_dump(mode="json"),
         schedule_result=result.model_dump(mode="json"),
         source_refs=_source_snapshot(scope, data),
+        name=name,
+        user_instruction=user_instruction,
+        strategy_summary=strategy_summary,
+        thinking_steps=thinking_steps,
     )
 
 
 def plan_version_summary(row: PlanVersionRow) -> PlanVersionSummary:
     return PlanVersionSummary(
+        name=row.name if row.name is not None else MISSING,
+        user_instruction=row.user_instruction if row.user_instruction is not None else MISSING,
+        strategy_summary=row.strategy_summary if row.strategy_summary is not None else MISSING,
+        thinking_steps=row.thinking_steps if row.thinking_steps else MISSING,
         id=row.id,
         status=row.status,
         version_number=row.version_number,
@@ -461,8 +499,13 @@ async def current_plan_tasks(
 
 
 class PostgresPlans:
-    def __init__(self, sessions: async_sessionmaker) -> None:
+    def __init__(
+        self,
+        sessions: async_sessionmaker,
+        chat_router: LlmPlanChatRouter | None = None,
+    ) -> None:
         self.sessions = sessions
+        self.chat_router = chat_router
 
     @asynccontextmanager
     async def _account(
@@ -604,7 +647,13 @@ class PostgresPlans:
             if payload.base_plan_version_id != (current.id if current else None):
                 raise ContractError("VERSION_CONFLICT", "请求的基准计划已变化。")
             progress = await task_progress(database, user.id)
-            if current is not None:
+            scope_mode = (
+                payload.scope_mode
+                if payload.mode == "replan" and payload.scope_mode is not MISSING
+                else "continue"
+            )
+            plan_name = payload.plan_name if payload.plan_name is not MISSING else None
+            if current is not None and scope_mode != "fresh":
                 old_scope = await load_scope(database, user.id, current.course_ids)
                 needed = {
                     task.course_id
@@ -612,13 +661,21 @@ class PostgresPlans:
                     if (task.required or payload.mode == "manual_adjustment")
                     and progress[task.task_key].status != "completed"
                     and task.course_id in old_scope.courses
+                    and (
+                        old_scope.courses[task.course_id].exam_at is None
+                        or old_scope.courses[task.course_id].exam_at > now
+                    )
                     and all(
                         old_scope.points.get(point) is not None and old_scope.points[point].included
                         for point in task.knowledge_point_ids
                     )
                 }
                 if not needed <= scope.courses.keys():
-                    raise ContractError("INVALID_INPUT", "所选课程必须覆盖仍在复习范围的原有任务。")
+                    raise ContractError(
+                        "INVALID_INPUT",
+                        "当前处于「延续重排」模式，所选课程必须覆盖原方案尚未完成任务的课程；"
+                        "若只想为当前所选课程单独排程，请将底部开关切为「新方案」。",
+                    )
             courses = exam_courses(scope, payload.course_ids, now)
             last_exam = max(course.exam_at for course in courses)
             time = await timing(database, user.id, now, last_exam)
@@ -751,6 +808,10 @@ class PostgresPlans:
                     schedule_tasks(data),
                     scope,
                     now,
+                    name=plan_name or (current.name if current else None),
+                    user_instruction=current.user_instruction if current else None,
+                    strategy_summary=current.strategy_summary if current else None,
+                    thinking_steps=current.thinking_steps if current else None,
                 )
                 database.add(row)
                 result = await self._draft_view(database, row, user, current, now)
@@ -761,19 +822,35 @@ class PostgresPlans:
                 database, user.id, payload.course_ids, payload.consent_id, now
             )
             preferences = await database.get(PreferencesRow, user.id)
+            user_instruction = (
+                payload.user_instruction if payload.user_instruction is not MISSING else None
+            )
+            fresh = payload.mode == "replan" and scope_mode == "fresh"
             snapshot, allowed = build_planning_snapshot(
                 user,
-                current,
+                None if fresh else current,
                 scope,
                 courses,
                 time,
                 now,
                 progress,
                 preferred_task_minutes=preferences.preferred_task_minutes if preferences else 45,
+                user_instruction=user_instruction,
             )
+            if (
+                payload.mode == "replan"
+                and not fresh
+                and not snapshot.remaining_tasks
+                and not snapshot.required_knowledge_point_ids
+            ):
+                raise ContractError(
+                    "INVALID_STATE",
+                    "当前方案中的任务已全部完成，「延续重排」没有剩余可排任务；"
+                    "如需开启新一轮复习或重新制定计划，请将底部开关切为「新方案」。",
+                )
             job = JobRow(
                 id=str(uuid4()),
-                kind="plan_generation" if payload.mode == "initial" else "replan",
+                kind="plan_generation" if (payload.mode == "initial" or fresh) else "replan",
                 consent_id=payload.consent_id,
                 status="pending",
                 attempt=0,
@@ -792,6 +869,9 @@ class PostgresPlans:
                     base_version_id=payload.base_plan_version_id,
                     snapshot=snapshot.model_dump(mode="json"),
                     allowed_new_point_ids=allowed,
+                    plan_name=plan_name,
+                    user_instruction=user_instruction,
+                    scope_mode="fresh" if fresh else None,
                 )
             )
             receipt = JobReceipt(job_id=job.id, status="pending", resource_id=None)
@@ -927,12 +1007,21 @@ class PostgresPlans:
                 )
                 for task in data.tasks
             ]
-            if {task.task_key for task in completed} != {
+            draft_keys = {task.task_key for task in data.tasks}
+            old_keys = {task.task_key for task in old_tasks}
+            is_fresh_plan = (
+                row.mode == "replan"
+                and not data.completed_tasks
+                and bool(completed)
+                and not (draft_keys & old_keys)
+            )
+            if not is_fresh_plan and {task.task_key for task in completed} != {
                 task.task_key for task in data.completed_tasks
             }:
                 raise ContractError("STALE_DRAFT", "任务进度已变化，请重新生成。")
+            effective_completed = data.completed_tasks if is_fresh_plan else completed
             validation = validate_schedule(
-                schedule_input(courses, time, now, refreshed, completed),
+                schedule_input(courses, time, now, refreshed, effective_completed),
                 result.scheduled_tasks,
             )
             if result.feasibility != "feasible" or not validation.valid:
@@ -963,7 +1052,7 @@ class PostgresPlans:
                     record.remaining_minutes = task.estimated_minutes
                     record.revision += 1
                 task.progress_revision = record.revision
-            done_keys = {task.task_key for task in completed}
+            done_keys = {task.task_key for task in effective_completed}
             published.extend(
                 _progress_view(task, progress.get(task.task_key))
                 for task in old_tasks
@@ -973,18 +1062,39 @@ class PostgresPlans:
             if current is not None:
                 current.status = "superseded"
                 await database.flush()
+            chosen_name = payload.plan_name if payload.plan_name is not MISSING else row.name
+            if chosen_name is not None:
+                row.name = chosen_name
+            max_version_number = await database.scalar(
+                select(func.max(PlanVersionRow.version_number)).where(
+                    PlanVersionRow.user_id == user.id
+                )
+            )
             version = PlanVersionRow(
                 id=str(uuid4()),
                 user_id=user.id,
                 draft_id=row.id,
                 base_version_id=row.base_version_id,
-                version_number=current.version_number + 1 if current else 1,
+                version_number=(max_version_number or 0) + 1,
                 status="active",
                 course_ids=row.course_ids,
                 confirmed_at=timestamp(now),
                 tasks=[task.model_dump(mode="json") for task in published],
+                name=chosen_name,
+                user_instruction=row.user_instruction,
+                strategy_summary=row.strategy_summary,
+                thinking_steps=row.thinking_steps,
             )
             database.add(version)
+            await database.flush()
+            await self._bind_chat_history_on_confirm(
+                database,
+                user.id,
+                current,
+                row,
+                version,
+                is_fresh_plan=is_fresh_plan,
+            )
             row.status = "confirmed"
             row.revision += 1
             user.input_revision += 1
@@ -1066,6 +1176,59 @@ class PostgresPlans:
         async with self._account(token_hash) as (database, user, now):
             row = await self._owned_version(database, user.id, version_id)
             return await self._version_view(database, row, now)
+
+    async def rename_version(
+        self, auth: PlanWrite, version_id: str, payload: PlanVersionPatchRequest
+    ) -> PlanVersionSummary:
+        async with self._account(auth.token_hash, auth) as (database, user, _now):
+            row = await self._owned_version(database, user.id, version_id)
+            row.name = payload.name
+            return plan_version_summary(row)
+
+    async def activate_version(
+        self, auth: PlanWrite, version_id: str, payload: PlanVersionActivateRequest
+    ) -> PlanConfirmationResponse:
+        path, key = f"/api/plans/versions/{version_id}/activate", payload.idempotency_key
+        fingerprint = _fingerprint_payload(payload)
+        async with self._account(auth.token_hash, auth) as (database, user, now):
+            target = await self._owned_version(database, user.id, version_id)
+            previous = await _replay(
+                database, user.id, "POST", path, key, fingerprint, PlanConfirmationResponse
+            )
+            if previous is not None:
+                return previous
+            current = await active_version(database, user.id)
+            if payload.plan_name is not MISSING:
+                target.name = payload.plan_name
+            if current is None or current.id != target.id:
+                if current is not None:
+                    current.status = "superseded"
+                    await database.flush()
+                target.status = "active"
+                user.input_revision += 1
+                progress = await task_progress(database, user.id)
+                for task in stored_tasks(target):
+                    if task.task_key not in progress:
+                        completed_at = timestamp(now) if task.status == "completed" else None
+                        remaining = (
+                            0
+                            if task.status == "completed"
+                            else max(1, min(1440, task.remaining_minutes or task.estimated_minutes))
+                        )
+                        database.add(
+                            PlanTaskProgressRow(
+                                user_id=user.id,
+                                task_key=task.task_key,
+                                status=task.status,
+                                revision=task.progress_revision,
+                                remaining_minutes=remaining,
+                                completed_at=completed_at,
+                            )
+                        )
+                await database.flush()
+            plan = await self._version_view(database, target, now)
+            response = PlanConfirmationResponse(plan=plan, input_revision=user.input_revision)
+            return await _save_replay(database, user.id, "POST", path, key, fingerprint, response)
 
     async def update_progress(
         self,
@@ -1177,3 +1340,379 @@ class PostgresPlans:
             ]
             items = course_progress(scope, tasks)
             return ProgressResponse(items=items, total=len(items))
+
+    async def route_chat(
+        self, auth: PlanWrite, payload: PlanChatRouteRequest
+    ) -> PlanChatRouteResponse:
+        async with self._account(auth.token_hash, auth) as (database, user, now):
+            scope = await load_scope(database, user.id, payload.course_ids)
+            if set(scope.courses) != set(payload.course_ids):
+                raise ContractError("NOT_FOUND", "所选课程不存在。")
+
+            material_rows = (
+                await database.scalars(
+                    select(MaterialRow)
+                    .where(
+                        MaterialRow.user_id == user.id,
+                        MaterialRow.course_id.in_(payload.course_ids),
+                        MaterialRow.deleted_at.is_(None),
+                        MaterialRow.status == "ready",
+                    )
+                    .order_by(MaterialRow.created_at)
+                )
+            ).all()
+            materials_by_course: dict[str, list[MaterialFact]] = defaultdict(list)
+            for mat in material_rows:
+                materials_by_course[mat.course_id].append(
+                    MaterialFact(file_name=mat.file_name, page_count=mat.page_count)
+                )
+
+            chapters_by_course: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+            included_by_course: dict[str, int] = defaultdict(int)
+            total_by_course: dict[str, int] = defaultdict(int)
+            for point in scope.points.values():
+                total_by_course[point.course_id] += 1
+                if point.included:
+                    included_by_course[point.course_id] += 1
+                    chapter_label = point.chapter.strip() if point.chapter else "未分章"
+                    chapters_by_course[point.course_id][chapter_label] += 1
+
+            course_facts: list[CourseChatFact] = []
+            for cid in payload.course_ids:
+                course = scope.courses[cid]
+                if course.exam_at is None:
+                    exam_label = "未设考期"
+                elif course.exam_at <= now:
+                    exam_label = "考试已结束"
+                else:
+                    days = max(1, int((course.exam_at - now).total_seconds() // 86400) + 1)
+                    exam_label = f"{days} 天后考试"
+                chapters = tuple(
+                    ChapterFact(chapter=name, point_count=cnt)
+                    for name, cnt in chapters_by_course[cid].items()
+                )
+                course_facts.append(
+                    CourseChatFact(
+                        course_id=cid,
+                        name=course.name,
+                        exam_label=exam_label,
+                        materials=tuple(materials_by_course[cid]),
+                        chapters=chapters,
+                        included_points=included_by_course[cid],
+                        total_points=total_by_course[cid],
+                    )
+                )
+
+            current = await active_version(database, user.id)
+            progress_map = await task_progress(database, user.id) if current else {}
+            current_tasks = stored_tasks(current) if current else []
+            completed_count = sum(
+                1
+                for task in current_tasks
+                if progress_map.get(task.task_key) is not None
+                and progress_map[task.task_key].status == "completed"
+            )
+            overdue_count = sum(
+                1
+                for task in current_tasks
+                if task.end_at <= now
+                and (
+                    progress_map.get(task.task_key) is None
+                    or progress_map[task.task_key].status != "completed"
+                )
+            )
+            remaining_minutes = sum(
+                (
+                    progress_map[task.task_key].remaining_minutes
+                    if progress_map.get(task.task_key) is not None
+                    else task.estimated_minutes
+                )
+                for task in current_tasks
+                if progress_map.get(task.task_key) is None
+                or progress_map[task.task_key].status != "completed"
+            )
+
+            avail_row = await database.get(AvailabilityRow, user.id)
+            weekly_minutes = 0
+            if avail_row is not None:
+                for slot in avail_row.weekly_slots:
+                    if isinstance(slot, dict):
+                        start_s, end_s = str(slot.get("start", "")), str(slot.get("end", ""))
+                        if ":" in start_s and ":" in end_s:
+                            sh, sm = (int(p) for p in start_s.split(":")[:2])
+                            eh, em = (int(p) for p in end_s.split(":")[:2])
+                            weekly_minutes += max(0, (eh * 60 + em) - (sh * 60 + sm))
+
+            consents = (
+                await database.scalars(
+                    select(ModelConsentRow).where(
+                        ModelConsentRow.user_id == user.id,
+                        ModelConsentRow.purpose == "plan_generation",
+                        ModelConsentRow.revoked_at.is_(None),
+                        ModelConsentRow.expires_at > now,
+                    )
+                )
+            ).all()
+            wanted = set(payload.course_ids)
+            allow_llm = any(wanted.issubset(set(c.course_ids or [])) for c in consents)
+
+            facts = PlanChatFacts(
+                courses=tuple(course_facts),
+                has_active_plan=current is not None,
+                active_plan_name=current.name if current is not None else None,
+                active_task_count=len(current_tasks),
+                completed_task_count=completed_count,
+                overdue_task_count=overdue_count,
+                remaining_minutes=remaining_minutes,
+                weekly_available_hours=round(weekly_minutes / 60, 1),
+            )
+
+        if self.chat_router is not None:
+            decision, routed_by = await self.chat_router.classify(
+                payload.message, facts, allow_llm=allow_llm
+            )
+        else:
+            decision, routed_by = fallback_classify_intent(payload.message, facts), "fallback"
+
+        reply: str | None = None
+        suggested_action: SuggestedAction = "none"
+        if decision.intent == "plan_inspect":
+            reply, suggested_action = build_plan_inspect_reply(payload.message, facts)
+        elif decision.intent == "chitchat":
+            reply = decision.reply or build_chitchat_reply(facts)
+            suggested_action = (
+                "generate_plan"
+                if any(kw in payload.message for kw in ("建议", "二轮", "复习策略", "怎么复习"))
+                else "none"
+            )
+
+        return PlanChatRouteResponse(
+            intent=decision.intent,
+            confidence=decision.confidence,
+            reason=decision.reason,
+            target_course_id=decision.target_course_id,
+            reply=reply,
+            suggested_action=suggested_action,
+            routed_by=routed_by,
+        )
+
+    @staticmethod
+    def _chat_thread_key(plan_version_id: str | None) -> str:
+        return f"version:{plan_version_id}" if plan_version_id is not None else "workspace"
+
+    @staticmethod
+    def _chat_message_dto(row: PlanChatMessageRow) -> PlanChatMessage:
+        meta = dict(row.meta) if isinstance(row.meta, dict) else {}
+        elapsed = meta.get("elapsedSeconds")
+        if isinstance(elapsed, int):
+            meta["elapsedSeconds"] = float(elapsed)
+        return PlanChatMessage.model_validate(
+            {
+                **meta,
+                "id": row.id,
+                "clientTurnId": row.client_turn_id,
+                "planVersionId": row.plan_version_id,
+                "role": row.role,
+                "content": row.content,
+                "createdAt": timestamp(row.created_at),
+            }
+        )
+
+    async def _bind_chat_history_on_confirm(
+        self,
+        database: AsyncSession,
+        user_id: str,
+        current: PlanVersionRow | None,
+        draft: PlanDraftRow,
+        version: PlanVersionRow,
+        *,
+        is_fresh_plan: bool,
+    ) -> None:
+        target_key = self._chat_thread_key(version.id)
+        workspace_rows = (
+            await database.scalars(
+                select(PlanChatMessageRow)
+                .where(
+                    PlanChatMessageRow.user_id == user_id,
+                    PlanChatMessageRow.thread_key == "workspace",
+                )
+                .order_by(PlanChatMessageRow.seq.asc(), PlanChatMessageRow.created_at.asc())
+            )
+        ).all()
+        workspace_owns_draft = any(
+            isinstance(msg.meta, dict) and msg.meta.get("draftId") == draft.id
+            for msg in workspace_rows
+        )
+        if workspace_rows and (current is None or workspace_owns_draft):
+            for idx, msg in enumerate(workspace_rows, start=1):
+                msg.thread_key = target_key
+                msg.plan_version_id = version.id
+                msg.seq = idx
+            return
+
+        if current is None:
+            return
+
+        current_key = self._chat_thread_key(current.id)
+        current_rows = (
+            await database.scalars(
+                select(PlanChatMessageRow)
+                .where(
+                    PlanChatMessageRow.user_id == user_id,
+                    PlanChatMessageRow.thread_key == current_key,
+                )
+                .order_by(PlanChatMessageRow.seq.asc(), PlanChatMessageRow.created_at.asc())
+            )
+        ).all()
+        if not current_rows:
+            return
+
+        draft_idx = next(
+            (
+                idx
+                for idx, msg in enumerate(current_rows)
+                if isinstance(msg.meta, dict) and msg.meta.get("draftId") == draft.id
+            ),
+            None,
+        )
+        if draft_idx is not None:
+            exchange_start = (
+                draft_idx - 1
+                if draft_idx > 0 and current_rows[draft_idx - 1].role == "user"
+                else draft_idx
+            )
+            start_meta = (
+                current_rows[exchange_start].meta
+                if isinstance(current_rows[exchange_start].meta, dict)
+                else {}
+            )
+            fresh_exchange = is_fresh_plan or start_meta.get("scopeMode") == "fresh"
+            next_seq = 1
+            if not fresh_exchange:
+                prior = current_rows[:exchange_start][-60:]
+                for msg in prior:
+                    database.add(
+                        PlanChatMessageRow(
+                            id=str(uuid4()),
+                            user_id=user_id,
+                            thread_key=target_key,
+                            plan_version_id=version.id,
+                            client_turn_id=msg.client_turn_id,
+                            role=msg.role,
+                            content=msg.content,
+                            meta=dict(msg.meta) if isinstance(msg.meta, dict) else {},
+                            seq=next_seq,
+                            created_at=msg.created_at,
+                        )
+                    )
+                    next_seq += 1
+            for msg in current_rows[exchange_start:]:
+                msg.thread_key = target_key
+                msg.plan_version_id = version.id
+                msg.seq = next_seq
+                next_seq += 1
+            return
+
+        if draft.mode == "manual_adjustment":
+            for idx, msg in enumerate(current_rows[-60:], start=1):
+                database.add(
+                    PlanChatMessageRow(
+                        id=str(uuid4()),
+                        user_id=user_id,
+                        thread_key=target_key,
+                        plan_version_id=version.id,
+                        client_turn_id=msg.client_turn_id,
+                        role=msg.role,
+                        content=msg.content,
+                        meta=dict(msg.meta) if isinstance(msg.meta, dict) else {},
+                        seq=idx,
+                        created_at=msg.created_at,
+                    )
+                )
+
+    async def list_chat_messages(
+        self, token_hash: bytes, plan_version_id: str | None
+    ) -> PlanChatHistoryResponse:
+        async with self._account(token_hash) as (database, user, _now):
+            if plan_version_id is not None:
+                await self._owned_version(database, user.id, plan_version_id)
+            thread_key = self._chat_thread_key(plan_version_id)
+            rows = (
+                await database.scalars(
+                    select(PlanChatMessageRow)
+                    .where(
+                        PlanChatMessageRow.user_id == user.id,
+                        PlanChatMessageRow.thread_key == thread_key,
+                    )
+                    .order_by(PlanChatMessageRow.seq.asc(), PlanChatMessageRow.created_at.asc())
+                    .limit(200)
+                )
+            ).all()
+            items = [self._chat_message_dto(row) for row in rows]
+            return PlanChatHistoryResponse(
+                plan_version_id=plan_version_id,
+                items=items,
+                total=len(items),
+            )
+
+    async def save_chat_message(
+        self, auth: PlanWrite, payload: PlanChatMessageCreateRequest
+    ) -> PlanChatMessage:
+        async with self._account(auth.token_hash, auth) as (database, user, now):
+            plan_version_id = (
+                None if payload.plan_version_id is MISSING else payload.plan_version_id
+            )
+            if plan_version_id is not None:
+                await self._owned_version(database, user.id, plan_version_id)
+            thread_key = self._chat_thread_key(plan_version_id)
+            meta = payload.model_dump(
+                mode="json",
+                by_alias=True,
+                exclude={"plan_version_id", "client_turn_id", "role", "content"},
+            )
+            existing = await database.scalar(
+                select(PlanChatMessageRow).where(
+                    PlanChatMessageRow.user_id == user.id,
+                    PlanChatMessageRow.thread_key == thread_key,
+                    PlanChatMessageRow.client_turn_id == payload.client_turn_id,
+                )
+            )
+            if existing is not None:
+                existing.role = payload.role
+                existing.content = payload.content
+                existing.meta = meta
+                row = existing
+            else:
+                max_seq = await database.scalar(
+                    select(func.max(PlanChatMessageRow.seq)).where(
+                        PlanChatMessageRow.user_id == user.id,
+                        PlanChatMessageRow.thread_key == thread_key,
+                    )
+                )
+                row = PlanChatMessageRow(
+                    id=str(uuid4()),
+                    user_id=user.id,
+                    thread_key=thread_key,
+                    plan_version_id=plan_version_id,
+                    client_turn_id=payload.client_turn_id,
+                    role=payload.role,
+                    content=payload.content,
+                    meta=meta,
+                    seq=(max_seq or 0) + 1,
+                    created_at=timestamp(now),
+                )
+                database.add(row)
+                await database.flush()
+            return self._chat_message_dto(row)
+
+    async def clear_chat_messages(self, auth: PlanWrite, plan_version_id: str | None) -> None:
+        async with self._account(auth.token_hash, auth) as (database, user, _now):
+            if plan_version_id is not None:
+                await self._owned_version(database, user.id, plan_version_id)
+            thread_key = self._chat_thread_key(plan_version_id)
+            await database.execute(
+                delete(PlanChatMessageRow).where(
+                    PlanChatMessageRow.user_id == user.id,
+                    PlanChatMessageRow.thread_key == thread_key,
+                )
+            )

@@ -48,6 +48,7 @@ from app.infrastructure.db.session import (
     create_session_factory,
 )
 from app.infrastructure.passwords import Argon2PasswordHasher
+from app.infrastructure.plan_chat_router import LlmPlanChatRouter
 from app.infrastructure.storage.material_embedding import LocalMaterialEmbedding
 from app.infrastructure.storage.material_files import PrivateMaterialFiles
 
@@ -130,7 +131,7 @@ def build_runtime(settings: Settings | None = None) -> Runtime:
         jobs=JobService(PostgresJobs(sessions)),
         course_questions=CourseQuestionService(PostgresCourseQuestions(sessions)),
         assessments=AssessmentService(PostgresAssessments(sessions, delete_preview_signer)),
-        plans=PlanService(PostgresPlans(sessions)),
+        plans=PlanService(PostgresPlans(sessions, LlmPlanChatRouter(config))),
         overview=OverviewService(PostgresOverview(sessions)),
         material_repository=material_repository,
     )
