@@ -105,12 +105,21 @@ def merge_initial_batches(
     snapshot: PlanningInput, results: Iterable[tuple[InitialPlanBatch, PlanningOutput]]
 ) -> PlanningOutput:
     tasks = []
+    summaries: list[str] = []
+    steps: list[str] = []
+    seen_steps: set[str] = set()
     for batch_number, (batch, output) in enumerate(results, 1):
         validate_output(
             batch.snapshot,
             validate_scope(batch.snapshot, allowed_new_points=None),
             output,
         )
+        if output.strategy_summary and output.strategy_summary not in summaries:
+            summaries.append(output.strategy_summary)
+        for step in output.thinking_steps:
+            if step not in seen_steps and len(steps) < 8:
+                seen_steps.add(step)
+                steps.append(step)
         # Each batch has a separate key space. Resolve aliases before normalizing sources.
         keys = {
             task.local_key: f"batch_{batch_number}_task_{i}"
@@ -134,6 +143,13 @@ def merge_initial_batches(
             "规划候选任务超过上限。",
             details={"reason": "planning_too_many_tasks", "actual": len(tasks), "expected": 200},
         )
-    output = PlanningOutput(schema_version="1.0", tasks=tasks, adjustment_reason=None)
+    merged_summary = " ".join(summaries)[:1000] if summaries else None
+    output = PlanningOutput(
+        schema_version="1.0",
+        tasks=tasks,
+        adjustment_reason=None,
+        strategy_summary=merged_summary,
+        thinking_steps=steps,
+    )
     validate_output(snapshot, validate_scope(snapshot, allowed_new_points=None), output)
     return output

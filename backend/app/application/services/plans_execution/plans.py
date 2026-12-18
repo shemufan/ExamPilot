@@ -4,10 +4,18 @@ from app.application.schemas.api.generated import (
     DraftDecisionRequest,
     DraftRejectionResponse,
     JobReceipt,
+    PlanChatHistoryResponse,
+    PlanChatMessage,
+    PlanChatMessageCreateRequest,
+    PlanChatRouteRequest,
+    PlanChatRouteResponse,
     PlanConfirmationResponse,
     PlanCreateRequest,
     PlanDraft,
     PlanDraftPatchRequest,
+    PlanVersionActivateRequest,
+    PlanVersionPatchRequest,
+    PlanVersionSummary,
     TaskProgressRequest,
     TaskProgressResponse,
 )
@@ -51,6 +59,35 @@ class PlanService:
     ) -> DraftRejectionResponse:
         _require_idempotency_key(payload.idempotency_key)
         return await self.repository.reject(auth, draft_id, payload)
+
+    async def rename_version(
+        self, auth: PlanWrite, version_id: str, payload: PlanVersionPatchRequest
+    ) -> PlanVersionSummary:
+        return await self.repository.rename_version(auth, version_id, payload)
+
+    async def activate_version(
+        self, auth: PlanWrite, version_id: str, payload: PlanVersionActivateRequest
+    ) -> PlanConfirmationResponse:
+        _require_idempotency_key(payload.idempotency_key)
+        return await self.repository.activate_version(auth, version_id, payload)
+
+    async def route_chat(
+        self, auth: PlanWrite, payload: PlanChatRouteRequest
+    ) -> PlanChatRouteResponse:
+        return await self.repository.route_chat(auth, payload)
+
+    async def list_chat_messages(
+        self, token_hash: bytes, plan_version_id: str | None
+    ) -> PlanChatHistoryResponse:
+        return await self.repository.list_chat_messages(token_hash, plan_version_id)
+
+    async def save_chat_message(
+        self, auth: PlanWrite, payload: PlanChatMessageCreateRequest
+    ) -> PlanChatMessage:
+        return await self.repository.save_chat_message(auth, payload)
+
+    async def clear_chat_messages(self, auth: PlanWrite, plan_version_id: str | None) -> None:
+        await self.repository.clear_chat_messages(auth, plan_version_id)
 
     async def update_progress(
         self, auth: PlanWrite, task_key: str, payload: TaskProgressRequest

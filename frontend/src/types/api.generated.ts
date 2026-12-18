@@ -852,6 +852,78 @@ export interface paths {
     delete?: never;
     options?: never;
     head?: never;
+    /**
+     * 自定义命名计划版本
+     * @description 修改本人已保存或当前执行计划版本的自定义名称，不影响排程与完成进度。
+     */
+    patch: operations["api67"];
+    trace?: never;
+  };
+  "/api/plans/versions/{id}/activate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 切换已有命名计划为当前执行方案
+     * @description 将本人已保存的指定计划版本直接切换为当前 active 方案（原 active 方案变为 superseded），不新建重复版本，完整保留原方案的任务完成状态与专属对话记录；即使该方案任务已全部完成也可直接切换。
+     */
+    post: operations["api68"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/plans/chat-route": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 规划助手意图分流与课表数据问答
+     * @description 使用轻量模型（失败或未授权时自动降级为确定性规则）判断用户在规划对话框中的意图：排程规划（plan）、查询当前计划与课件覆盖事实（plan_inspect）、课程知识问答（course_question）或普通寒暄（chitchat）。查询类意图直接返回基于真实数据库统计的答复。
+     */
+    post: operations["api69"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/plans/chat-messages": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 读取方案专属对话历史
+     * @description 按当前账号与计划版本（planVersionId 缺省时为未发布工作区）读取持久化保存的规划助手对话记录；跨用户或不存在的 planVersionId 返回 404。
+     */
+    get: operations["api70"];
+    put?: never;
+    /**
+     * 保存单条方案对话消息
+     * @description 将规划对话框中的用户或助手消息持久化到 PostgreSQL（按账号与 planVersionId 或未发布工作区隔离，同 clientTurnId 幂等更新）。
+     */
+    post: operations["api71"];
+    /**
+     * 清空当前方案或工作区对话历史
+     * @description 仅删除当前账号下指定 planVersionId（缺省为未发布工作区）的规划对话记录，不影响其他方案。
+     */
+    delete: operations["api72"];
+    options?: never;
+    head?: never;
     patch?: never;
     trace?: never;
   };
@@ -2009,6 +2081,8 @@ export interface components {
       idempotencyKey: components["schemas"]["IdempotencyKey"];
     };
     InitialPlanRequest: {
+      planName?: components["schemas"]["ShortText"];
+      userInstruction?: components["schemas"]["QuestionText"];
       /**
        * @description discriminator enum property added by openapi-typescript
        * @enum {string}
@@ -2020,6 +2094,10 @@ export interface components {
       idempotencyKey: components["schemas"]["IdempotencyKey"];
     };
     ReplanRequest: {
+      planName?: components["schemas"]["ShortText"];
+      userInstruction?: components["schemas"]["QuestionText"];
+      /** @enum {string} */
+      scopeMode?: "continue" | "fresh";
       /**
        * @description discriminator enum property added by openapi-typescript
        * @enum {string}
@@ -2031,6 +2109,7 @@ export interface components {
       idempotencyKey: components["schemas"]["IdempotencyKey"];
     };
     ManualAdjustmentRequest: {
+      planName?: components["schemas"]["ShortText"];
       /** @enum {string} */
       adjustmentScope?: "overdue" | "today" | "insert";
       minutesPerPoint?: number;
@@ -2122,6 +2201,10 @@ export interface components {
       [key: string]: unknown;
     };
     PlanDraftSummary: {
+      name?: components["schemas"]["ShortText"] | null;
+      userInstruction?: components["schemas"]["QuestionText"] | null;
+      strategySummary?: components["schemas"]["ReasonText"] | null;
+      thinkingSteps?: components["schemas"]["ShortText"][];
       draftId: components["schemas"]["Identifier"];
       mode: components["schemas"]["PlanMode"];
       revision: components["schemas"]["Revision"];
@@ -2137,6 +2220,10 @@ export interface components {
       [key: string]: unknown;
     };
     PlanDraft: ({
+      name?: components["schemas"]["ShortText"] | null;
+      userInstruction?: components["schemas"]["QuestionText"] | null;
+      strategySummary?: components["schemas"]["ReasonText"] | null;
+      thinkingSteps?: components["schemas"]["ShortText"][];
       draftId: components["schemas"]["Identifier"];
       mode: components["schemas"]["PlanMode"];
       revision: components["schemas"]["Revision"];
@@ -2175,10 +2262,22 @@ export interface components {
       idempotencyKey: components["schemas"]["IdempotencyKey"];
     };
     DraftDecisionRequest: {
+      planName?: components["schemas"]["ShortText"];
       revision: components["schemas"]["Revision"];
       idempotencyKey: components["schemas"]["IdempotencyKey"];
     };
+    PlanVersionPatchRequest: {
+      name: components["schemas"]["ShortText"];
+    };
+    PlanVersionActivateRequest: {
+      planName?: components["schemas"]["ShortText"];
+      idempotencyKey: components["schemas"]["IdempotencyKey"];
+    };
     PlanVersionSummary: {
+      name?: components["schemas"]["ShortText"] | null;
+      userInstruction?: components["schemas"]["QuestionText"] | null;
+      strategySummary?: components["schemas"]["ReasonText"] | null;
+      thinkingSteps?: components["schemas"]["ShortText"][];
       id: components["schemas"]["Identifier"];
       status: components["schemas"]["PlanVersionStatus"];
       versionNumber: number;
@@ -2189,6 +2288,10 @@ export interface components {
       [key: string]: unknown;
     };
     PlanVersion: {
+      name?: components["schemas"]["ShortText"] | null;
+      userInstruction?: components["schemas"]["QuestionText"] | null;
+      strategySummary?: components["schemas"]["ReasonText"] | null;
+      thinkingSteps?: components["schemas"]["ShortText"][];
       id: components["schemas"]["Identifier"];
       status: components["schemas"]["PlanVersionStatus"];
       versionNumber: number;
@@ -2221,6 +2324,108 @@ export interface components {
     };
     PlanVersionList: {
       items: components["schemas"]["PlanVersionSummary"][];
+      total: number;
+    } & {
+      [key: string]: unknown;
+    };
+    PlanChatRouteRequest: {
+      courseIds: components["schemas"]["Identifier"][];
+      message: components["schemas"]["QuestionText"];
+      hasActivePlan: boolean;
+    };
+    PlanChatRouteResponse: {
+      /** @enum {string} */
+      intent: "plan" | "plan_inspect" | "course_question" | "chitchat";
+      /** @enum {string} */
+      confidence: "high" | "medium" | "low";
+      reason: components["schemas"]["ShortText"];
+      targetCourseId: components["schemas"]["Identifier"] | null;
+      reply: components["schemas"]["ReasonText"] | null;
+      /** @enum {string} */
+      suggestedAction:
+        | "none"
+        | "generate_plan"
+        | "open_materials"
+        | "open_availability";
+      /** @enum {string} */
+      routedBy: "llm" | "fallback";
+    } & {
+      [key: string]: unknown;
+    };
+    PlanChatStageItem: {
+      stage: string;
+      title: string;
+      detail: string;
+      done: boolean;
+    };
+    PlanChatSourceItem: {
+      materialId: components["schemas"]["Identifier"];
+      fileName: string;
+      page: number;
+    };
+    PlanChatMessageCreateRequest: {
+      planVersionId?: components["schemas"]["Identifier"] | null;
+      clientTurnId: string;
+      /** @enum {string} */
+      role: "user" | "assistant";
+      content: string;
+      /** @enum {string} */
+      status?: "done" | "error";
+      planName?: string | null;
+      courseNames?: string[];
+      scopeMode?: ("continue" | "fresh") | null;
+      intent?:
+        | ("plan" | "plan_inspect" | "course_question" | "chitchat")
+        | null;
+      routedBy?: ("llm" | "fallback") | null;
+      originalPrompt?: string | null;
+      suggestedAction?:
+        | ("none" | "generate_plan" | "open_materials" | "open_availability")
+        | null;
+      sources?: components["schemas"]["PlanChatSourceItem"][];
+      needsQaConsentCourseId?: components["schemas"]["Identifier"] | null;
+      canRetryFresh?: boolean;
+      elapsedSeconds?: number | null;
+      stageHistory?: components["schemas"]["PlanChatStageItem"][];
+      thinkingSteps?: string[];
+      draftId?: components["schemas"]["Identifier"] | null;
+      errorMessage?: string | null;
+    };
+    PlanChatMessage: {
+      id: components["schemas"]["Identifier"];
+      clientTurnId: string;
+      planVersionId: components["schemas"]["Identifier"] | null;
+      /** @enum {string} */
+      role: "user" | "assistant";
+      content: string;
+      createdAt: components["schemas"]["Timestamp"];
+      /** @enum {string} */
+      status?: "done" | "error";
+      planName?: string | null;
+      courseNames?: string[];
+      scopeMode?: ("continue" | "fresh") | null;
+      intent?:
+        | ("plan" | "plan_inspect" | "course_question" | "chitchat")
+        | null;
+      routedBy?: ("llm" | "fallback") | null;
+      originalPrompt?: string | null;
+      suggestedAction?:
+        | ("none" | "generate_plan" | "open_materials" | "open_availability")
+        | null;
+      sources?: components["schemas"]["PlanChatSourceItem"][];
+      needsQaConsentCourseId?: components["schemas"]["Identifier"] | null;
+      canRetryFresh?: boolean;
+      elapsedSeconds?: number | null;
+      stageHistory?: components["schemas"]["PlanChatStageItem"][];
+      thinkingSteps?: string[];
+      draftId?: components["schemas"]["Identifier"] | null;
+      errorMessage?: string | null;
+    } & {
+      [key: string]: unknown;
+    };
+    PlanChatHistoryResponse: {
+      planVersionId: components["schemas"]["Identifier"] | null;
+      items: components["schemas"]["PlanChatMessage"][];
       total: number;
     } & {
       [key: string]: unknown;
@@ -4385,6 +4590,232 @@ export interface operations {
       401: components["responses"]["Error401"];
       403: components["responses"]["Error403"];
       404: components["responses"]["Error404"];
+      422: components["responses"]["Error422"];
+      429: components["responses"]["Error429"];
+      500: components["responses"]["Error500"];
+      503: components["responses"]["Error503"];
+    };
+  };
+  api67: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 必须与应用同源；由服务端校验。 */
+        Origin: components["parameters"]["Origin"];
+        /** @description 绑定当前会话，存于前端内存。 */
+        "X-CSRF-Token": components["parameters"]["CsrfToken"];
+      };
+      path: {
+        id: components["schemas"]["Identifier"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PlanVersionPatchRequest"];
+      };
+    };
+    responses: {
+      /** @description 返回更新名称后的计划版本摘要。 */
+      200: {
+        headers: {
+          "X-Request-Id": components["headers"]["RequestId"];
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PlanVersionSummary"];
+        };
+      };
+      400: components["responses"]["Error400"];
+      401: components["responses"]["Error401"];
+      403: components["responses"]["Error403"];
+      404: components["responses"]["Error404"];
+      409: components["responses"]["Error409"];
+      422: components["responses"]["Error422"];
+      429: components["responses"]["Error429"];
+      500: components["responses"]["Error500"];
+      503: components["responses"]["Error503"];
+    };
+  };
+  api68: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 必须与应用同源；由服务端校验。 */
+        Origin: components["parameters"]["Origin"];
+        /** @description 绑定当前会话，存于前端内存。 */
+        "X-CSRF-Token": components["parameters"]["CsrfToken"];
+      };
+      path: {
+        id: components["schemas"]["Identifier"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PlanVersionActivateRequest"];
+      };
+    };
+    responses: {
+      /** @description 切换成功，返回该原方案作为当前执行计划的完整视图。 */
+      200: {
+        headers: {
+          "X-Request-Id": components["headers"]["RequestId"];
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PlanConfirmationResponse"];
+        };
+      };
+      400: components["responses"]["Error400"];
+      401: components["responses"]["Error401"];
+      403: components["responses"]["Error403"];
+      404: components["responses"]["Error404"];
+      409: components["responses"]["Error409"];
+      422: components["responses"]["Error422"];
+      429: components["responses"]["Error429"];
+      500: components["responses"]["Error500"];
+      503: components["responses"]["Error503"];
+    };
+  };
+  api69: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 必须与应用同源；由服务端校验。 */
+        Origin: components["parameters"]["Origin"];
+        /** @description 绑定当前会话，存于前端内存。 */
+        "X-CSRF-Token": components["parameters"]["CsrfToken"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PlanChatRouteRequest"];
+      };
+    };
+    responses: {
+      /** @description 返回意图识别结果及（如适用）基于真实课表与课件事实的即时回复。 */
+      200: {
+        headers: {
+          "X-Request-Id": components["headers"]["RequestId"];
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PlanChatRouteResponse"];
+        };
+      };
+      400: components["responses"]["Error400"];
+      401: components["responses"]["Error401"];
+      403: components["responses"]["Error403"];
+      404: components["responses"]["Error404"];
+      409: components["responses"]["Error409"];
+      422: components["responses"]["Error422"];
+      429: components["responses"]["Error429"];
+      500: components["responses"]["Error500"];
+      503: components["responses"]["Error503"];
+    };
+  };
+  api70: {
+    parameters: {
+      query?: {
+        planVersionId?: components["schemas"]["Identifier"];
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 返回该方案或工作区下的按序对话消息列表。 */
+      200: {
+        headers: {
+          "X-Request-Id": components["headers"]["RequestId"];
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PlanChatHistoryResponse"];
+        };
+      };
+      400: components["responses"]["Error400"];
+      401: components["responses"]["Error401"];
+      403: components["responses"]["Error403"];
+      404: components["responses"]["Error404"];
+      422: components["responses"]["Error422"];
+      429: components["responses"]["Error429"];
+      500: components["responses"]["Error500"];
+      503: components["responses"]["Error503"];
+    };
+  };
+  api71: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 必须与应用同源；由服务端校验。 */
+        Origin: components["parameters"]["Origin"];
+        /** @description 绑定当前会话，存于前端内存。 */
+        "X-CSRF-Token": components["parameters"]["CsrfToken"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PlanChatMessageCreateRequest"];
+      };
+    };
+    responses: {
+      /** @description 返回已持久化的对话消息。 */
+      200: {
+        headers: {
+          "X-Request-Id": components["headers"]["RequestId"];
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PlanChatMessage"];
+        };
+      };
+      400: components["responses"]["Error400"];
+      401: components["responses"]["Error401"];
+      403: components["responses"]["Error403"];
+      404: components["responses"]["Error404"];
+      409: components["responses"]["Error409"];
+      422: components["responses"]["Error422"];
+      429: components["responses"]["Error429"];
+      500: components["responses"]["Error500"];
+      503: components["responses"]["Error503"];
+    };
+  };
+  api72: {
+    parameters: {
+      query?: {
+        planVersionId?: components["schemas"]["Identifier"];
+      };
+      header: {
+        /** @description 必须与应用同源；由服务端校验。 */
+        Origin: components["parameters"]["Origin"];
+        /** @description 绑定当前会话，存于前端内存。 */
+        "X-CSRF-Token": components["parameters"]["CsrfToken"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 清空成功，无响应体。 */
+      204: {
+        headers: {
+          "X-Request-Id": components["headers"]["RequestId"];
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: components["responses"]["Error400"];
+      401: components["responses"]["Error401"];
+      403: components["responses"]["Error403"];
+      404: components["responses"]["Error404"];
+      409: components["responses"]["Error409"];
       422: components["responses"]["Error422"];
       429: components["responses"]["Error429"];
       500: components["responses"]["Error500"];
