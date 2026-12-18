@@ -11,6 +11,9 @@ const props = defineProps<{
   course: string;
   material: string;
 }>();
+const emit = defineEmits<{
+  loaded: [task: components["schemas"]["StudyTask"] | undefined];
+}>();
 const clock = new Intl.DateTimeFormat("zh-CN", {
   hour: "2-digit",
   minute: "2-digit",
@@ -18,6 +21,7 @@ const clock = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
 });
 const task = ref<components["schemas"]["StudyTask"]>();
+watch(task, (value) => emit("loaded", value));
 const message = ref("");
 const busy = ref(false);
 const editing = ref(false);
@@ -115,8 +119,9 @@ async function save(status: "completed" | "in_progress" | "not_started") {
       <span role="status">{{ message }}</span>
     </div>
     <div class="ep-actions">
-      <RouterLink :to="{ path: '/plan', query: { task: taskKey } }"
-        >返回任务</RouterLink
+      <RouterLink
+        :to="{ path: '/plan', query: { task: taskKey, details: '1' } }"
+        >返回任务详情</RouterLink
       >
       <button v-if="!task" :disabled="busy" @click="load">刷新任务</button>
       <template v-else-if="task.status !== 'completed'">

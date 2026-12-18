@@ -23,6 +23,8 @@ import KnowledgeDelete from "../materials/KnowledgeDelete.vue";
 import PdfRegions from "./PdfRegions.vue";
 import { useReadingMarks } from "./useReadingMarks";
 import type { Region } from "./regions";
+import TaskDirectory from "./TaskDirectory.vue";
+import { buildTaskScope, activeTopic, studyLocation } from "./taskScope";
 import ReadingTask from "./ReadingTask.vue";
 import ReadingQuestion from "./ReadingQuestion.vue";
 import { usePdfPage } from "./usePdfPage";
@@ -80,7 +82,34 @@ const tab = ref<"points" | "notes" | "qa" | "cards">("points");
 const pointsScope = ref<"page" | "all">("page");
 const summaryVisible = ref(false);
 const pdfVisible = ref(false);
-const companionVisible = ref(true);
+const taskMode = computed(
+  () =>
+    !mockEnabled &&
+    typeof route.query.task === "string" &&
+    typeof route.query.plan === "string",
+);
+const companionVisible = ref(!taskMode.value);
+const readingTask = ref<Schema["StudyTask"]>();
+const taskOutline = ref(true);
+const currentPlanId = computed(() =>
+  typeof route.query.plan === "string" ? route.query.plan : "",
+);
+watch(
+  [
+    () => route.query.task,
+    currentPlanId,
+    () => activeMaterial.value?.id,
+    () => selected.value?.id,
+  ],
+  () => {
+    readingTask.value = undefined;
+  },
+);
+watch(taskMode, (enabled) => {
+  companionVisible.value = !enabled;
+  taskOutline.value = true;
+});
+
 const activeNoteId = ref("");
 const activeNoteQuote = ref("");
 const highlightMark = ref<HTMLElement | null>(null);
@@ -453,6 +482,7 @@ watch([materialId, pageNumber], ([id, number]) => {
           material: id,
           page: String(number),
           chunk: undefined,
+          point: undefined,
         },
       });
     }
@@ -501,9 +531,53 @@ const foundPages = computed(() => {
     ? pages.value.filter((p) => p.text?.toLocaleLowerCase().includes(term))
     : [];
 });
-const outlineOpen = browserState("ep-reader-outline", true, "localStorage");
+const regularOutline = browserState("ep-reader-outline", true, "localStorage");
+const outlineOpen = computed({
+  get: () => (taskMode.value ? taskOutline.value : regularOutline.value),
+  set: (value: boolean) => {
+    if (taskMode.value) taskOutline.value = value;
+    else regularOutline.value = value;
+  },
+});
+const taskScope = computed(() =>
+  taskMode.value && readingTask.value && !pointsLoading.value
+    ? buildTaskScope(readingTask.value, points.value)
+    : undefined,
+);
+const currentTopic = computed(
+  () =>
+    taskScope.value &&
+    activeTopic(
+      taskScope.value,
+      materialId.value,
+      pageNumber.value,
+      route.query.point,
+      route.query.chunk,
+    ),
+);
+const neighbors = computed(() => {
+  const scope = taskScope.value,
+    task = readingTask.value;
+  if (!scope || !task) return;
+  const index = scope.steps.findIndex((t) => t.id === currentTopic.value?.id);
+  function at(n: number) {
+    const item = scope?.steps[n];
+    if (!item || !task) return;
+    const source = item.pages[0];
+    const to = studyLocation(task, currentPlanId.value, source, item.id);
+    return to ? { item, source, to } : undefined;
+  }
+  return {
+    previous: at(index - 1),
+    next: at(index + 1),
+    outside: index === -1,
+  };
+});
+
 const sidebarWidth = browserState("ep-reader-sidewidth", 328, "localStorage");
-const fit = ref<"width" | "page" | "custom">("custom");
+const fit = ref<"width" | "page" | "custom">(
+  taskMode.value ? "page" : "custom",
+);
 const foundPageOptions = computed(() =>
   foundPages.value.map((hit) => ({
     value: String(hit.page),
@@ -529,6 +603,14 @@ watch(
     backStack.value = [];
   },
 );
+function taskContext(material: string) {
+  return taskMode.value &&
+    readingTask.value?.sourceRefs.some(
+      (ref) => ref.valid && ref.materialId === material,
+    )
+    ? { task: readingTask.value.taskKey, plan: currentPlanId.value }
+    : {};
+}
 function saveLocation() {
   if (!materialId.value) return;
   backStack.value = [
@@ -545,6 +627,7 @@ async function returnLocation() {
       path: "/learning",
       query: {
         course: selected.value?.id,
+        ...taskContext(last.material),
         material: last.material,
         page: last.page,
       },
@@ -737,6 +820,7 @@ function openPointSource(
     path: "/learning",
     query: {
       course: selected.value?.id,
+      ...taskContext(source.materialId),
       material: source.materialId,
       page: String(source.page),
       ...(mockEnabled ? {} : { chunk: source.chunkId }),
@@ -831,6 +915,15 @@ function changeCourse(id: string) {
     void router.replace({ path: "/learning", query: { course: id } });
 }
 function changeMaterial(id: string) {
+  const task = readingTask.value;
+  const first = taskScope.value?.groups.find((g) => g.id === id)?.pages[0];
+  if (first && task) {
+    const to = studyLocation(task, currentPlanId.value, first);
+    if (to) {
+      void router.push(to);
+      return;
+    }
+  }
   void router.replace({
     path: "/learning",
     query: { course: selected.value?.id, material: id },
@@ -919,6 +1012,25 @@ watch(
   ) => {
     // 翻页写回网址时不重新拉取讲义，也不清空正在编辑的笔记。
     if (previous?.[4] === reload.value && isCurrentPage(route.query)) return;
+    // Already validated task links within the open PDF only need a page turn.
+    if (
+      previous?.[4] === reload.value &&
+      taskMode.value &&
+      id === readingTask.value?.courseId &&
+      requestedMaterial === materialId.value &&
+      readingTask.value?.sourceRefs.some(
+        (s) =>
+          s.valid &&
+          s.materialId === requestedMaterial &&
+          s.chunkId === requestedChunk &&
+          String(s.page) === requestedPage,
+      ) &&
+      pages.value.some((p) => String(p.page) === requestedPage)
+    ) {
+      summaryVisible.value = false;
+      turnPage(Number(requestedPage));
+      return;
+    }
     cardIndex.value = 0;
     flipped.value = false;
     reviewedCardIds.value = [];
@@ -932,7 +1044,7 @@ watch(
     remoteNotes.value = [];
     materials.value = [];
     activeMaterial.value = null;
-    pdfVisible.value = false;
+    if (!taskMode.value) pdfVisible.value = false;
     summaryVisible.value = false;
     error.value = "";
     sourceNotice.value = "";
@@ -1284,7 +1396,13 @@ const courseOptions = computed(() =>
   courses.value.map((course) => ({ value: course.id, label: course.name })),
 );
 const materialOptions = computed(() =>
-  materials.value.map((item) => ({ value: item.id, label: item.fileName })),
+  materials.value
+    .filter(
+      (item) =>
+        !taskScope.value ||
+        taskScope.value.groups.some((g) => g.id === item.id),
+    )
+    .map((item) => ({ value: item.id, label: item.fileName })),
 );
 const pageOptions = computed(() =>
   pages.value.map((item) => ({
@@ -1404,6 +1522,7 @@ function selectScale(value: number) {
       "
       :plan="route.query.plan"
       :task-key="route.query.task"
+      @loaded="readingTask = $event"
       :course="selected.id"
       :material="materialId"
     />
@@ -1564,9 +1683,34 @@ function selectScale(value: number) {
         class="reader-grid"
         :style="{ '--side-width': sidebarWidth + 'px' }"
         :data-outline="outlineOpen"
-        :class="{ 'reader-expanded': !companionVisible }"
+        :class="{
+          'reader-expanded': !companionVisible,
+          'task-layout': taskMode && outlineOpen,
+        }"
       >
         <nav
+          v-if="taskMode"
+          v-show="outlineOpen"
+          class="task-outline"
+          aria-label="本次复习清单"
+        >
+          <p v-if="pointsError" class="ep-error">
+            {{ pointsError }} <button @click="pointsReload++">重试</button>
+          </p>
+          <TaskDirectory
+            v-if="readingTask && taskScope"
+            :task="readingTask"
+            :scope="taskScope"
+            :plan="currentPlanId"
+            :material="materialId"
+            :page="pageNumber"
+          />
+          <p v-else class="ep-banner">
+            {{ pointsLoading ? "正在整理知识点…" : "请核对任务与资料状态" }}
+          </p>
+        </nav>
+        <nav
+          v-else
           v-show="outlineOpen"
           class="ep-card reader-outline"
           aria-label="资料页码"
@@ -1602,7 +1746,7 @@ function selectScale(value: number) {
             </li>
           </ol>
         </nav>
-        <article class="ep-card reader-pane">
+        <article class="ep-card reader-pane" :class="{ 'task-pane': taskMode }">
           <div class="reader-toolbar">
             <div class="reader-toolbar-left">
               <span class="ep-row reader-page-title"
@@ -1911,6 +2055,52 @@ function selectScale(value: number) {
             >
               下一页<ArrowRight class="ep-icon" aria-hidden="true" />
             </button>
+          </div>
+          <div v-if="neighbors && taskScope?.steps.length" class="topic-nav">
+            <RouterLink
+              v-if="neighbors.previous"
+              class="ep-button"
+              :to="neighbors.previous.to"
+              >← 上一知识点</RouterLink
+            >
+            <button v-else disabled>上一知识点</button>
+            <template v-if="neighbors.next">
+              <div>
+                <small
+                  >{{
+                    neighbors.next.source.materialId !== materialId
+                      ? "下一份资料"
+                      : "即将查看"
+                  }}
+                  · {{ neighbors.next.source.fileName }}</small
+                >
+                <strong
+                  >{{ neighbors.next.item.title }} · 第
+                  {{ neighbors.next.source.page }} 页</strong
+                >
+              </div>
+              <RouterLink class="ep-button primary" :to="neighbors.next.to"
+                >{{
+                  neighbors.outside
+                    ? "回到清单首项"
+                    : neighbors.next.source.materialId !== materialId
+                      ? "切换资料并继续"
+                      : "下一知识点"
+                }}
+                →</RouterLink
+              >
+            </template>
+            <template v-else
+              ><small>已到清单末尾</small
+              ><RouterLink
+                class="ep-button"
+                :to="{
+                  path: '/plan',
+                  query: { task: readingTask?.taskKey, details: '1' },
+                }"
+                >返回任务详情</RouterLink
+              ></template
+            >
           </div>
         </article>
         <aside
@@ -3143,6 +3333,81 @@ function selectScale(value: number) {
   }
   .resize-edge:hover {
     background: var(--line);
+  }
+}
+.topic-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+}
+.topic-nav div {
+  flex: 1;
+  min-width: 130px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.topic-nav strong {
+  display: block;
+  font-size: 14px;
+}
+.task-outline {
+  position: sticky;
+  top: 78px;
+  min-width: 0;
+}
+.reader-grid.task-layout.reader-expanded {
+  grid-template-columns: clamp(260px, 24vw, 340px) minmax(0, 1fr);
+}
+@media (min-width: 1250px) {
+  .reader-grid.task-layout:not(.reader-expanded) {
+    grid-template-columns: clamp(250px, 21vw, 315px) minmax(0, 1fr) min(
+        var(--side-width),
+        29vw
+      );
+  }
+}
+@media (max-width: 1249px) {
+  .reader-grid.task-layout:not(.reader-expanded) .task-outline {
+    position: static;
+    grid-column: 1/-1;
+  }
+  .reader-grid.task-layout:not(.reader-expanded) {
+    grid-template-columns: minmax(0, 1fr) 275px;
+  }
+  .task-layout:not(.reader-expanded) :deep(.compact .entries) {
+    max-height: 28dvh;
+  }
+}
+@media (max-width: 850px) {
+  .reader-grid.task-layout.task-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .task-layout .task-outline {
+    position: static;
+  }
+  .task-layout .reader-pane,
+  .task-layout .reader-companion {
+    grid-column: 1;
+  }
+  .topic-nav div {
+    text-align: left;
+    order: -1;
+    flex-basis: 100%;
+  }
+}
+@media (min-width: 851px) {
+  .task-pane .reader-paper,
+  .task-pane .reader-pdf {
+    max-height: clamp(320px, calc(100dvh - 420px), 740px);
+    overflow: auto;
+    scrollbar-width: thin;
+  }
+  .task-pane .reader-pdf {
+    min-height: clamp(320px, calc(100dvh - 420px), 740px);
   }
 }
 </style>

@@ -8,8 +8,7 @@ from app.application.schemas.agent.planning import TaskCandidate
 
 from .validation import validate_output, validate_scope
 
-_INITIAL_BATCH_THRESHOLD = 80
-_POINTS_PER_BATCH = 40
+_POINTS_PER_BATCH = 20
 _DESCRIPTION_LIMIT = 240
 
 
@@ -22,7 +21,7 @@ class InitialPlanBatch:
 def should_batch_initial_plan(snapshot: PlanningInput) -> bool:
     return (
         snapshot.mode == "initial"
-        and len(snapshot.required_knowledge_point_ids) > _INITIAL_BATCH_THRESHOLD
+        and len(snapshot.required_knowledge_point_ids) > _POINTS_PER_BATCH
     )
 
 

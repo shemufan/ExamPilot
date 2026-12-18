@@ -257,7 +257,7 @@ def test_contract_examples_and_single_tool_free_model_call(request, mode):
     assert model_request.output_schema_name == "PlanningOutput"
     assert model_request.schema_version == "1.0"
     assert model_request.temperature == 0.2
-    assert model_request.timeout_seconds == 30
+    assert model_request.timeout_seconds == 60
     assert model_request.max_output_tokens == 8192
     assert model_request.allowed_tools == []
     tools.search_course_chunks.assert_not_called()
