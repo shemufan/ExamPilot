@@ -11,6 +11,11 @@ import pymupdf
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from argon2 import PasswordHasher
+from pydantic import SecretStr
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.application.errors import ContractError
 from app.application.ports import ToolError
 from app.application.schemas.agent import KnowledgeOutput
@@ -38,10 +43,6 @@ from app.infrastructure.db.repositories.material_processing import (
 from app.infrastructure.db.repositories.materials import require_material_consent
 from app.infrastructure.db.repositories.plan_data import require_plan_consent
 from app.infrastructure.db.session import configure_event_loop
-from argon2 import PasswordHasher
-from pydantic import SecretStr
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
 
 pytestmark = pytest.mark.integration
 BACKEND = Path(__file__).resolve().parents[2] / "backend"
@@ -1778,10 +1779,17 @@ def test_model_consent_lifecycle_is_transactional_and_scoped_to_the_account(data
                     "courseIds": [],
                     "expiresInSeconds": -1,
                     "dataCategories": [
-                        "course_text", "source_metadata", "knowledge_summary", "mastery_summary",
-                        "exam_schedule", "availability", "task_progress", "user_question",
+                        "course_text",
+                        "source_metadata",
+                        "knowledge_summary",
+                        "mastery_summary",
+                        "exam_schedule",
+                        "availability",
+                        "task_progress",
+                        "user_question",
                     ],
                 }
+
                 async def enable(client, headers, key):
                     result = await client.post(
                         consents_path,
@@ -1799,16 +1807,21 @@ def test_model_consent_lifecycle_is_transactional_and_scoped_to_the_account(data
                 assert first["expiresAt"] == "9999-01-01T00:00:00Z"
                 future = await create_course(owner, owner_headers, "future")
                 async with AsyncSession(engine) as db:
-                    user_id = str(await db.scalar(
-                        text("SELECT user_id FROM courses WHERE id = :id"), {"id": future}
-                    ))
+                    user_id = str(
+                        await db.scalar(
+                            text("SELECT user_id FROM courses WHERE id = :id"), {"id": future}
+                        )
+                    )
                     now = datetime.now(UTC)
                     for check in (
-                        require_material_consent, require_assessment_consent,
+                        require_material_consent,
+                        require_assessment_consent,
                         require_course_question_consent,
                     ):
                         await check(db, user_id, future, first["id"], now)
-                    await require_plan_consent(db, user_id, [owner_course, future], first["id"], now)
+                    await require_plan_consent(
+                        db, user_id, [owner_course, future], first["id"], now
+                    )
                 path = f"{consents_path}/{first['id']}"
                 assert (await other.delete(path, headers=other_headers)).status_code == 404
                 assert (await owner.delete(path, headers=owner_headers)).status_code == 204
@@ -1822,7 +1835,9 @@ def test_model_consent_lifecycle_is_transactional_and_scoped_to_the_account(data
                 items = (await owner.get(consents_path + "?status=active")).json()["items"]
                 by_purpose = {item["purpose"]: item["id"] for item in items}
                 assert len(items) == 3 and set(by_purpose) == {
-                    "material_processing", "plan_generation", "assessment_generation"
+                    "material_processing",
+                    "plan_generation",
+                    "assessment_generation",
                 }
                 async with AsyncSession(engine) as db:
                     await require_plan_consent(
@@ -1834,11 +1849,17 @@ def test_model_consent_lifecycle_is_transactional_and_scoped_to_the_account(data
                     await require_assessment_consent(
                         db, user_id, future, by_purpose["assessment_generation"], now
                     )
-                qa = await owner.post(consents_path, headers=owner_headers, json={
-                    "purpose": "course_question", "courseIds": [], "expiresInSeconds": -1,
-                    "dataCategories": ["course_text", "source_metadata", "user_question"],
-                    "idempotencyKey": "restore-qa",
-                })
+                qa = await owner.post(
+                    consents_path,
+                    headers=owner_headers,
+                    json={
+                        "purpose": "course_question",
+                        "courseIds": [],
+                        "expiresInSeconds": -1,
+                        "dataCategories": ["course_text", "source_metadata", "user_question"],
+                        "idempotencyKey": "restore-qa",
+                    },
+                )
                 assert qa.status_code == 201, qa.text
                 async with AsyncSession(engine) as db:
                     await require_course_question_consent(db, user_id, future, qa.json()["id"], now)

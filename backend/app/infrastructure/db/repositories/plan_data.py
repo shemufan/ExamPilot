@@ -43,6 +43,8 @@ from app.infrastructure.db.models.user import UserRow
 
 PLAN_JOB_KINDS = frozenset({"plan_generation", "replan"})
 PLAN_BUDGET_MICROS = 500_000
+
+
 def timestamp(value: datetime) -> datetime:
     return value.astimezone(UTC).replace(microsecond=0)
 
@@ -60,11 +62,7 @@ async def require_plan_consent(
 ) -> None:
     row = await database.get(ModelConsentRow, consent_id) if canonical_uuid(consent_id) else None
     details = {"purpose": "plan_generation", "courseIds": course_ids}
-    if (
-        row is None
-        or row.user_id != user_id
-        or not row.covers("plan_generation", course_ids)
-    ):
+    if row is None or row.user_id != user_id or not row.covers("plan_generation", course_ids):
         raise ContractError(
             "MODEL_CONSENT_REQUIRED", "请先授权本次规划所选的课程。", details=details
         )
