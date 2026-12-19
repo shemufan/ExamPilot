@@ -168,6 +168,35 @@ def test_unsupported_course_fact_never_falls_back_to_general_knowledge():
     assert len(ports.model.calls) == 1
 
 
+def test_internal_chunk_ids_are_removed_from_published_answer_text():
+    chunk_id = "3f2c8f1e-9b7d-4c4e-8f11-1234567890ab"
+    evidence = EvidenceChunk(
+        chunk_id=chunk_id, material_id="pdf_01", page=12, text="轮转调度使用时间片。"
+    )
+    ctx, request, input, ports = setup_question("时间片轮转是什么？", [evidence])
+    leaked = QuestionOutput(
+        schema_version="1.0",
+        answer_parts=[
+            {
+                "type": "course_evidence",
+                "text": f"轮转调度使用时间片（来源：{chunk_id}）。",
+                "source_chunk_ids": [chunk_id],
+                "highlights": [f"时间片 {chunk_id}"],
+            }
+        ],
+        limitations=[f"参考片段 {chunk_id}，仅限课程资料。"],
+    )
+    ports.model = FakeModelPort(model_response(leaked))
+    result = asyncio.run(run_workflow(ctx, request, ports))
+    assert result.status == "succeeded", result
+    published = ports.publication.publish_question_result.await_args.args[-1]
+    assert chunk_id not in published.answer_parts[0].text
+    assert published.answer_parts[0].text == "轮转调度使用时间片。"
+    assert published.answer_parts[0].highlights == []
+    assert all(chunk_id not in item for item in published.limitations)
+    assert published.answer_parts[0].source_chunk_ids == [chunk_id]
+
+
 def test_course_question_preserves_verbatim_highlights_and_filters_unmatched():
     ctx, request, _, ports = setup_question("时间片轮转是什么？", [EVIDENCE])
     mixed_output = QuestionOutput(

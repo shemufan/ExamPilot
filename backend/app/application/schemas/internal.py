@@ -195,7 +195,7 @@ class ModelRequest(StrictDTO):
     def token_limit(self) -> Self:
         limits = {
             "KnowledgeOutput": 16384,
-            "AssessmentOutput": 4096,
+            "AssessmentOutput": 16384,
             "PlanningOutput": 16384,
             "QuestionOutput": 2048,
         }
@@ -203,9 +203,13 @@ class ModelRequest(StrictDTO):
             raise ValueError("Model output budget exceeds the schema-specific limit")
         if self.timeout_seconds == 60 and self.output_schema_name not in {
             "KnowledgeOutput",
+            "AssessmentOutput",
             "PlanningOutput",
         }:
-            raise ValueError("A 60-second timeout is limited to knowledge extraction and planning")
+            raise ValueError(
+                "A 60-second timeout is limited to knowledge extraction, "
+                "assessment generation, and planning"
+            )
         if len(self.allowed_tools) != len(set(self.allowed_tools)):
             raise ValueError("Duplicate tool whitelist entries")
         return self

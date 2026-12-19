@@ -34,6 +34,15 @@ export function pendingFirst<T>(
 ) {
   return [...tasks].sort((a, b) => Number(done(a)) - Number(done(b)));
 }
+export function splitHistoryTasks<T>(
+  tasks: readonly T[],
+  done: (task: T) => boolean,
+) {
+  return {
+    scheduled: tasks.filter((task) => !done(task)),
+    history: tasks.filter((task) => done(task)),
+  };
+}
 
 const recordsPerPage = 10;
 

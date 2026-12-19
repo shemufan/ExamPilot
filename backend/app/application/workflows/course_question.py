@@ -3,7 +3,11 @@ from typing import TypedDict
 from langgraph.runtime import Runtime
 
 from app.application.agents.common import JobBoundModelPort
-from app.application.agents.knowledge.question import answer_question, validate_answer
+from app.application.agents.knowledge.question import (
+    answer_question,
+    sanitize_answer_output,
+    validate_answer,
+)
 from app.application.schemas.agent import QuestionInput, QuestionOutput
 from app.application.schemas.internal import CourseQuestionResult, QuestionWorkflowRequest
 
@@ -59,8 +63,9 @@ async def generate_answer(state: QuestionState, runtime: Runtime[WorkflowContext
 
 
 async def validate_sources(state: QuestionState, runtime: Runtime[WorkflowContext]):
-    validate_answer(state["evidence_input"], state["answer"])
-    return {}
+    answer = sanitize_answer_output(state["evidence_input"], state["answer"])
+    validate_answer(state["evidence_input"], answer)
+    return {"answer": answer}
 
 
 async def publish(state: QuestionState, runtime: Runtime[WorkflowContext]):

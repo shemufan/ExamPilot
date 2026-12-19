@@ -94,6 +94,12 @@ def failed_result(stage: JobStage, error: Exception) -> WorkflowFailed | Workflo
                 and error.details.get("reason") == "planning_truncated"
             ):
                 message = "模型输出的计划任务超过长度限制，请缩小本次计划的课程范围后重试。"
+            if (
+                stage == "generate_questions"
+                and code == "MODEL_OUTPUT_INVALID"
+                and error.details.get("reason") == "assessment_truncated"
+            ):
+                message = "模型输出的测验题目超过长度限制，请重试或减少本次题量。"
             if stage == "generate_tasks" and code == "MODEL_OUTPUT_INVALID":
                 if error.details.get("reason") == "planning_missing_coverage":
                     message = "模型生成的任务遗漏了必复习知识点，计划未进入排程。"
