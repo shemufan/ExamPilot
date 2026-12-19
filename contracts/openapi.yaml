@@ -2739,6 +2739,328 @@
           "$ref": "#/components/responses/Error500"
         "503":
           "$ref": "#/components/responses/Error503"
+    "patch":
+      "operationId": "api67"
+      "summary": "自定义命名计划版本"
+      "description": "修改本人已保存或当前执行计划版本的自定义名称，不影响排程与完成进度。"
+      "x-api-id": "API-67"
+      "x-requirements": "UC-15"
+      "x-priority": "UI-extension"
+      "x-implementation-status": "implemented"
+      "tags":
+        - "UI-extension"
+      "security":
+        - 
+          "SessionCookie": []
+          "CsrfToken": []
+      "parameters":
+        - 
+          "name": "id"
+          "in": "path"
+          "required": true
+          "schema":
+            "$ref": "#/components/schemas/Identifier"
+        - 
+          "$ref": "#/components/parameters/Origin"
+        - 
+          "$ref": "#/components/parameters/CsrfToken"
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/PlanVersionPatchRequest"
+      "responses":
+        "200":
+          "description": "返回更新名称后的计划版本摘要。"
+          "headers":
+            "X-Request-Id":
+              "$ref": "#/components/headers/RequestId"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/PlanVersionSummary"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "422":
+          "$ref": "#/components/responses/Error422"
+        "429":
+          "$ref": "#/components/responses/Error429"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/api/plans/versions/{id}/activate":
+    "post":
+      "operationId": "api68"
+      "summary": "切换已有命名计划为当前执行方案"
+      "description": "将本人已保存的指定计划版本直接切换为当前 active 方案（原 active 方案变为 superseded），不新建重复版本，完整保留原方案的任务完成状态与专属对话记录；即使该方案任务已全部完成也可直接切换。"
+      "x-api-id": "API-68"
+      "x-requirements": "UC-15"
+      "x-priority": "UI-extension"
+      "x-implementation-status": "implemented"
+      "tags":
+        - "UI-extension"
+      "security":
+        - 
+          "SessionCookie": []
+          "CsrfToken": []
+      "parameters":
+        - 
+          "name": "id"
+          "in": "path"
+          "required": true
+          "schema":
+            "$ref": "#/components/schemas/Identifier"
+        - 
+          "$ref": "#/components/parameters/Origin"
+        - 
+          "$ref": "#/components/parameters/CsrfToken"
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/PlanVersionActivateRequest"
+      "responses":
+        "200":
+          "description": "切换成功，返回该原方案作为当前执行计划的完整视图。"
+          "headers":
+            "X-Request-Id":
+              "$ref": "#/components/headers/RequestId"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/PlanConfirmationResponse"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "422":
+          "$ref": "#/components/responses/Error422"
+        "429":
+          "$ref": "#/components/responses/Error429"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/api/plans/chat-route":
+    "post":
+      "operationId": "api69"
+      "summary": "规划助手意图分流与课表数据问答"
+      "description": "使用轻量模型（失败或未授权时自动降级为确定性规则）判断用户在规划对话框中的意图：排程规划（plan）、查询当前计划与课件覆盖事实（plan_inspect）、课程知识问答（course_question）或普通寒暄（chitchat）。查询类意图直接返回基于真实数据库统计的答复。"
+      "x-api-id": "API-69"
+      "x-requirements": "UC-15/UC-20"
+      "x-priority": "UI-extension"
+      "x-implementation-status": "implemented"
+      "tags":
+        - "UI-extension"
+      "security":
+        - 
+          "SessionCookie": []
+          "CsrfToken": []
+      "parameters":
+        - 
+          "$ref": "#/components/parameters/Origin"
+        - 
+          "$ref": "#/components/parameters/CsrfToken"
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/PlanChatRouteRequest"
+      "responses":
+        "200":
+          "description": "返回意图识别结果及（如适用）基于真实课表与课件事实的即时回复。"
+          "headers":
+            "X-Request-Id":
+              "$ref": "#/components/headers/RequestId"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/PlanChatRouteResponse"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "422":
+          "$ref": "#/components/responses/Error422"
+        "429":
+          "$ref": "#/components/responses/Error429"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+  "/api/plans/chat-messages":
+    "get":
+      "operationId": "api70"
+      "summary": "读取方案专属对话历史"
+      "description": "按当前账号与计划版本（planVersionId 缺省时为未发布工作区）读取持久化保存的规划助手对话记录；跨用户或不存在的 planVersionId 返回 404。"
+      "x-api-id": "API-70"
+      "x-requirements": "UC-15/UC-20"
+      "x-priority": "UI-extension"
+      "x-implementation-status": "implemented"
+      "tags":
+        - "UI-extension"
+      "security":
+        - 
+          "SessionCookie": []
+      "parameters":
+        - 
+          "name": "planVersionId"
+          "in": "query"
+          "required": false
+          "schema":
+            "$ref": "#/components/schemas/Identifier"
+      "responses":
+        "200":
+          "description": "返回该方案或工作区下的按序对话消息列表。"
+          "headers":
+            "X-Request-Id":
+              "$ref": "#/components/headers/RequestId"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/PlanChatHistoryResponse"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "422":
+          "$ref": "#/components/responses/Error422"
+        "429":
+          "$ref": "#/components/responses/Error429"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+    "post":
+      "operationId": "api71"
+      "summary": "保存单条方案对话消息"
+      "description": "将规划对话框中的用户或助手消息持久化到 PostgreSQL（按账号与 planVersionId 或未发布工作区隔离，同 clientTurnId 幂等更新）。"
+      "x-api-id": "API-71"
+      "x-requirements": "UC-15/UC-20"
+      "x-priority": "UI-extension"
+      "x-implementation-status": "implemented"
+      "tags":
+        - "UI-extension"
+      "security":
+        - 
+          "SessionCookie": []
+          "CsrfToken": []
+      "parameters":
+        - 
+          "$ref": "#/components/parameters/Origin"
+        - 
+          "$ref": "#/components/parameters/CsrfToken"
+      "requestBody":
+        "required": true
+        "content":
+          "application/json":
+            "schema":
+              "$ref": "#/components/schemas/PlanChatMessageCreateRequest"
+      "responses":
+        "200":
+          "description": "返回已持久化的对话消息。"
+          "headers":
+            "X-Request-Id":
+              "$ref": "#/components/headers/RequestId"
+          "content":
+            "application/json":
+              "schema":
+                "$ref": "#/components/schemas/PlanChatMessage"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "422":
+          "$ref": "#/components/responses/Error422"
+        "429":
+          "$ref": "#/components/responses/Error429"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
+    "delete":
+      "operationId": "api72"
+      "summary": "清空当前方案或工作区对话历史"
+      "description": "仅删除当前账号下指定 planVersionId（缺省为未发布工作区）的规划对话记录，不影响其他方案。"
+      "x-api-id": "API-72"
+      "x-requirements": "UC-15/UC-20"
+      "x-priority": "UI-extension"
+      "x-implementation-status": "implemented"
+      "tags":
+        - "UI-extension"
+      "security":
+        - 
+          "SessionCookie": []
+          "CsrfToken": []
+      "parameters":
+        - 
+          "name": "planVersionId"
+          "in": "query"
+          "required": false
+          "schema":
+            "$ref": "#/components/schemas/Identifier"
+        - 
+          "$ref": "#/components/parameters/Origin"
+        - 
+          "$ref": "#/components/parameters/CsrfToken"
+      "responses":
+        "204":
+          "description": "清空成功，无响应体。"
+          "headers":
+            "X-Request-Id":
+              "$ref": "#/components/headers/RequestId"
+        "400":
+          "$ref": "#/components/responses/Error400"
+        "401":
+          "$ref": "#/components/responses/Error401"
+        "403":
+          "$ref": "#/components/responses/Error403"
+        "404":
+          "$ref": "#/components/responses/Error404"
+        "409":
+          "$ref": "#/components/responses/Error409"
+        "422":
+          "$ref": "#/components/responses/Error422"
+        "429":
+          "$ref": "#/components/responses/Error429"
+        "500":
+          "$ref": "#/components/responses/Error500"
+        "503":
+          "$ref": "#/components/responses/Error503"
   "/api/plans/current/tasks/{taskKey}/progress":
     "patch":
       "operationId": "api49"
@@ -6263,6 +6585,10 @@
     "InitialPlanRequest":
       "type": "object"
       "properties":
+        "planName":
+          "$ref": "#/components/schemas/ShortText"
+        "userInstruction":
+          "$ref": "#/components/schemas/QuestionText"
         "mode":
           "const": "initial"
           "type": "string"
@@ -6290,6 +6616,13 @@
     "ReplanRequest":
       "type": "object"
       "properties":
+        "planName":
+          "$ref": "#/components/schemas/ShortText"
+        "userInstruction":
+          "$ref": "#/components/schemas/QuestionText"
+        "scopeMode":
+          "type": "string"
+          "enum": ["continue", "fresh"]
         "mode":
           "const": "replan"
           "type": "string"
@@ -6317,6 +6650,8 @@
     "ManualAdjustmentRequest":
       "type": "object"
       "properties":
+        "planName":
+          "$ref": "#/components/schemas/ShortText"
         "adjustmentScope":
           "type": "string"
           "enum": ["overdue", "today", "insert"]
@@ -6575,6 +6910,30 @@
     "PlanDraftSummary":
       "type": "object"
       "properties":
+        "name":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/ShortText"
+            - 
+              "type": "null"
+        "userInstruction":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/QuestionText"
+            - 
+              "type": "null"
+        "strategySummary":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/ReasonText"
+            - 
+              "type": "null"
+        "thinkingSteps":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/ShortText"
+          "minItems": 0
+          "maxItems": 8
         "draftId":
           "$ref": "#/components/schemas/Identifier"
         "mode":
@@ -6623,6 +6982,30 @@
     "PlanDraft":
       "type": "object"
       "properties":
+        "name":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/ShortText"
+            - 
+              "type": "null"
+        "userInstruction":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/QuestionText"
+            - 
+              "type": "null"
+        "strategySummary":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/ReasonText"
+            - 
+              "type": "null"
+        "thinkingSteps":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/ShortText"
+          "minItems": 0
+          "maxItems": 8
         "draftId":
           "$ref": "#/components/schemas/Identifier"
         "mode":
@@ -6787,6 +7170,8 @@
     "DraftDecisionRequest":
       "type": "object"
       "properties":
+        "planName":
+          "$ref": "#/components/schemas/ShortText"
         "revision":
           "$ref": "#/components/schemas/Revision"
         "idempotencyKey":
@@ -6796,9 +7181,53 @@
         - "idempotencyKey"
       "additionalProperties": false
       "x-dto-kind": "request"
+    "PlanVersionPatchRequest":
+      "type": "object"
+      "properties":
+        "name":
+          "$ref": "#/components/schemas/ShortText"
+      "required":
+        - "name"
+      "additionalProperties": false
+      "x-dto-kind": "request"
+    "PlanVersionActivateRequest":
+      "type": "object"
+      "properties":
+        "planName":
+          "$ref": "#/components/schemas/ShortText"
+        "idempotencyKey":
+          "$ref": "#/components/schemas/IdempotencyKey"
+      "required":
+        - "idempotencyKey"
+      "additionalProperties": false
+      "x-dto-kind": "request"
     "PlanVersionSummary":
       "type": "object"
       "properties":
+        "name":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/ShortText"
+            - 
+              "type": "null"
+        "userInstruction":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/QuestionText"
+            - 
+              "type": "null"
+        "strategySummary":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/ReasonText"
+            - 
+              "type": "null"
+        "thinkingSteps":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/ShortText"
+          "minItems": 0
+          "maxItems": 8
         "id":
           "$ref": "#/components/schemas/Identifier"
         "status":
@@ -6833,6 +7262,30 @@
     "PlanVersion":
       "type": "object"
       "properties":
+        "name":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/ShortText"
+            - 
+              "type": "null"
+        "userInstruction":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/QuestionText"
+            - 
+              "type": "null"
+        "strategySummary":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/ReasonText"
+            - 
+              "type": "null"
+        "thinkingSteps":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/ShortText"
+          "minItems": 0
+          "maxItems": 8
         "id":
           "$ref": "#/components/schemas/Identifier"
         "status":
@@ -6930,6 +7383,428 @@
           "type": "integer"
           "minimum": 0
       "required":
+        - "items"
+        - "total"
+      "additionalProperties": true
+      "x-dto-kind": "response"
+    "PlanChatRouteRequest":
+      "type": "object"
+      "properties":
+        "courseIds":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/Identifier"
+          "minItems": 1
+          "maxItems": 10
+          "uniqueItems": true
+        "message":
+          "$ref": "#/components/schemas/QuestionText"
+        "hasActivePlan":
+          "type": "boolean"
+      "required":
+        - "courseIds"
+        - "message"
+        - "hasActivePlan"
+      "additionalProperties": false
+      "x-dto-kind": "request"
+    "PlanChatRouteResponse":
+      "type": "object"
+      "properties":
+        "intent":
+          "type": "string"
+          "enum":
+            - "plan"
+            - "plan_inspect"
+            - "course_question"
+            - "chitchat"
+        "confidence":
+          "type": "string"
+          "enum":
+            - "high"
+            - "medium"
+            - "low"
+        "reason":
+          "$ref": "#/components/schemas/ShortText"
+        "targetCourseId":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/Identifier"
+            - 
+              "type": "null"
+        "reply":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/ReasonText"
+            - 
+              "type": "null"
+        "suggestedAction":
+          "type": "string"
+          "enum":
+            - "none"
+            - "generate_plan"
+            - "open_materials"
+            - "open_availability"
+        "routedBy":
+          "type": "string"
+          "enum":
+            - "llm"
+            - "fallback"
+      "required":
+        - "intent"
+        - "confidence"
+        - "reason"
+        - "targetCourseId"
+        - "reply"
+        - "suggestedAction"
+        - "routedBy"
+      "additionalProperties": true
+      "x-dto-kind": "response"
+    "PlanChatStageItem":
+      "type": "object"
+      "properties":
+        "stage":
+          "type": "string"
+          "minLength": 1
+          "maxLength": 64
+        "title":
+          "type": "string"
+          "minLength": 1
+          "maxLength": 200
+        "detail":
+          "type": "string"
+          "maxLength": 500
+        "done":
+          "type": "boolean"
+      "required":
+        - "stage"
+        - "title"
+        - "detail"
+        - "done"
+      "additionalProperties": false
+      "x-dto-kind": "request"
+    "PlanChatSourceItem":
+      "type": "object"
+      "properties":
+        "materialId":
+          "$ref": "#/components/schemas/Identifier"
+        "fileName":
+          "type": "string"
+          "minLength": 1
+          "maxLength": 255
+        "page":
+          "type": "integer"
+          "minimum": 1
+          "maximum": 500
+      "required":
+        - "materialId"
+        - "fileName"
+        - "page"
+      "additionalProperties": false
+      "x-dto-kind": "request"
+    "PlanChatMessageCreateRequest":
+      "type": "object"
+      "properties":
+        "planVersionId":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/Identifier"
+            - 
+              "type": "null"
+        "clientTurnId":
+          "type": "string"
+          "minLength": 1
+          "maxLength": 80
+        "role":
+          "type": "string"
+          "enum":
+            - "user"
+            - "assistant"
+        "content":
+          "type": "string"
+          "maxLength": 8000
+        "status":
+          "type": "string"
+          "enum":
+            - "done"
+            - "error"
+        "planName":
+          "anyOf":
+            - 
+              "type": "string"
+              "maxLength": 120
+            - 
+              "type": "null"
+        "courseNames":
+          "type": "array"
+          "items":
+            "type": "string"
+            "minLength": 1
+            "maxLength": 120
+          "maxItems": 20
+        "scopeMode":
+          "anyOf":
+            - 
+              "type": "string"
+              "enum":
+                - "continue"
+                - "fresh"
+            - 
+              "type": "null"
+        "intent":
+          "anyOf":
+            - 
+              "type": "string"
+              "enum":
+                - "plan"
+                - "plan_inspect"
+                - "course_question"
+                - "chitchat"
+            - 
+              "type": "null"
+        "routedBy":
+          "anyOf":
+            - 
+              "type": "string"
+              "enum":
+                - "llm"
+                - "fallback"
+            - 
+              "type": "null"
+        "originalPrompt":
+          "anyOf":
+            - 
+              "type": "string"
+              "maxLength": 2000
+            - 
+              "type": "null"
+        "suggestedAction":
+          "anyOf":
+            - 
+              "type": "string"
+              "enum":
+                - "none"
+                - "generate_plan"
+                - "open_materials"
+                - "open_availability"
+            - 
+              "type": "null"
+        "sources":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/PlanChatSourceItem"
+          "maxItems": 20
+        "needsQaConsentCourseId":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/Identifier"
+            - 
+              "type": "null"
+        "canRetryFresh":
+          "type": "boolean"
+        "elapsedSeconds":
+          "anyOf":
+            - 
+              "type": "number"
+              "minimum": 0
+              "maximum": 3600
+            - 
+              "type": "null"
+        "stageHistory":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/PlanChatStageItem"
+          "maxItems": 20
+        "thinkingSteps":
+          "type": "array"
+          "items":
+            "type": "string"
+            "minLength": 1
+            "maxLength": 500
+          "maxItems": 12
+        "draftId":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/Identifier"
+            - 
+              "type": "null"
+        "errorMessage":
+          "anyOf":
+            - 
+              "type": "string"
+              "maxLength": 1000
+            - 
+              "type": "null"
+      "required":
+        - "clientTurnId"
+        - "role"
+        - "content"
+      "additionalProperties": false
+      "x-dto-kind": "request"
+    "PlanChatMessage":
+      "type": "object"
+      "properties":
+        "id":
+          "$ref": "#/components/schemas/Identifier"
+        "clientTurnId":
+          "type": "string"
+          "minLength": 1
+          "maxLength": 80
+        "planVersionId":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/Identifier"
+            - 
+              "type": "null"
+        "role":
+          "type": "string"
+          "enum":
+            - "user"
+            - "assistant"
+        "content":
+          "type": "string"
+          "maxLength": 8000
+        "createdAt":
+          "$ref": "#/components/schemas/Timestamp"
+        "status":
+          "type": "string"
+          "enum":
+            - "done"
+            - "error"
+        "planName":
+          "anyOf":
+            - 
+              "type": "string"
+              "maxLength": 120
+            - 
+              "type": "null"
+        "courseNames":
+          "type": "array"
+          "items":
+            "type": "string"
+            "minLength": 1
+            "maxLength": 120
+          "maxItems": 20
+        "scopeMode":
+          "anyOf":
+            - 
+              "type": "string"
+              "enum":
+                - "continue"
+                - "fresh"
+            - 
+              "type": "null"
+        "intent":
+          "anyOf":
+            - 
+              "type": "string"
+              "enum":
+                - "plan"
+                - "plan_inspect"
+                - "course_question"
+                - "chitchat"
+            - 
+              "type": "null"
+        "routedBy":
+          "anyOf":
+            - 
+              "type": "string"
+              "enum":
+                - "llm"
+                - "fallback"
+            - 
+              "type": "null"
+        "originalPrompt":
+          "anyOf":
+            - 
+              "type": "string"
+              "maxLength": 2000
+            - 
+              "type": "null"
+        "suggestedAction":
+          "anyOf":
+            - 
+              "type": "string"
+              "enum":
+                - "none"
+                - "generate_plan"
+                - "open_materials"
+                - "open_availability"
+            - 
+              "type": "null"
+        "sources":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/PlanChatSourceItem"
+          "maxItems": 20
+        "needsQaConsentCourseId":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/Identifier"
+            - 
+              "type": "null"
+        "canRetryFresh":
+          "type": "boolean"
+        "elapsedSeconds":
+          "anyOf":
+            - 
+              "type": "number"
+              "minimum": 0
+              "maximum": 3600
+            - 
+              "type": "null"
+        "stageHistory":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/PlanChatStageItem"
+          "maxItems": 20
+        "thinkingSteps":
+          "type": "array"
+          "items":
+            "type": "string"
+            "minLength": 1
+            "maxLength": 500
+          "maxItems": 12
+        "draftId":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/Identifier"
+            - 
+              "type": "null"
+        "errorMessage":
+          "anyOf":
+            - 
+              "type": "string"
+              "maxLength": 1000
+            - 
+              "type": "null"
+      "required":
+        - "id"
+        - "clientTurnId"
+        - "planVersionId"
+        - "role"
+        - "content"
+        - "createdAt"
+      "additionalProperties": true
+      "x-dto-kind": "response"
+    "PlanChatHistoryResponse":
+      "type": "object"
+      "properties":
+        "planVersionId":
+          "anyOf":
+            - 
+              "$ref": "#/components/schemas/Identifier"
+            - 
+              "type": "null"
+        "items":
+          "type": "array"
+          "items":
+            "$ref": "#/components/schemas/PlanChatMessage"
+          "minItems": 0
+        "total":
+          "type": "integer"
+          "minimum": 0
+      "required":
+        - "planVersionId"
         - "items"
         - "total"
       "additionalProperties": true

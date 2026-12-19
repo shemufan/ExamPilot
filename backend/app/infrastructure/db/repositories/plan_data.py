@@ -302,6 +302,7 @@ def build_planning_snapshot(
     progress: dict[str, PlanTaskProgressRow],
     *,
     preferred_task_minutes: int = 45,
+    user_instruction: str | None = None,
 ) -> tuple[PlanningInput, list[str]]:
     previous = stored_tasks(current)
     completed = completion_history(previous, progress)
@@ -382,5 +383,6 @@ def build_planning_snapshot(
         confirmed_dependencies=[],
         required_knowledge_point_ids=required,
         excluded_task_keys=sorted(excluded),
+        user_instruction=user_instruction,
     )
     return snapshot, sorted(eligible - inherited)

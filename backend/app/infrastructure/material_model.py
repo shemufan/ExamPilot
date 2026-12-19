@@ -40,6 +40,52 @@ def _retry_delay(value: str) -> int:
         return 0
 
 
+def _extract_reasoning_steps(value: object) -> list[str]:
+    if not isinstance(value, str):
+        return []
+    steps: list[str] = []
+    for raw in value.splitlines():
+        cleaned = raw.strip().lstrip("-*•0123456789.、) ").strip()
+        if len(cleaned) < 4:
+            continue
+        steps.append(cleaned[:120])
+        if len(steps) >= 6:
+            break
+    return steps
+
+
+def _normalize_planning_narrative(raw_content: str) -> str:
+    """Keep optional narrative metadata within schema bounds without loosening task validation."""
+    try:
+        parsed = json.loads(raw_content)
+    except ValueError:
+        return raw_content
+    if not isinstance(parsed, dict):
+        return raw_content
+    changed = False
+    raw_steps = parsed.get("thinking_steps")
+    if raw_steps is None and "thinking_steps" in parsed:
+        parsed["thinking_steps"] = []
+        changed = True
+    elif isinstance(raw_steps, list):
+        cleaned_steps = [
+            item.strip()[:120] for item in raw_steps if isinstance(item, str) and item.strip()
+        ][:8]
+        if cleaned_steps != raw_steps:
+            parsed["thinking_steps"] = cleaned_steps
+            changed = True
+    raw_summary = parsed.get("strategy_summary")
+    if isinstance(raw_summary, str):
+        trimmed = raw_summary.strip()
+        if not trimmed:
+            parsed["strategy_summary"] = None
+            changed = True
+        elif len(trimmed) > 1000:
+            parsed["strategy_summary"] = trimmed[:1000]
+            changed = True
+    return json.dumps(parsed, ensure_ascii=False) if changed else raw_content
+
+
 class MaterialModel:
     def __init__(
         self, settings: Settings, jobs: PostgresMaterialJobs, client: httpx.AsyncClient
@@ -213,8 +259,24 @@ class MaterialModel:
                 or message.get("tool_calls")
             ):
                 raise ValueError("Incomplete model output")
-            output = schema_type.model_validate_json(message["content"], strict=True)
-        except (ValueError, TypeError, KeyError, AttributeError) as error:
+            raw_json = message["content"]
+            if schema_type is PlanningOutput and isinstance(raw_json, str):
+                raw_json = _normalize_planning_narrative(raw_json)
+            output = schema_type.model_validate_json(raw_json, strict=True)
+            if isinstance(output, PlanningOutput) and not output.thinking_steps:
+                reasoning_steps = _extract_reasoning_steps(message.get("reasoning_content"))
+                if reasoning_steps:
+                    output = output.model_copy(update={"thinking_steps": reasoning_steps})
+        except (ValueError, ValidationError, TypeError, KeyError, AttributeError) as error:
+            logger.warning(
+                "model_output_invalid schema=%s finish_reason=%s output_tokens=%d error_type=%s",
+                schema_type.__name__,
+                envelope.get("choices", [{}])[0].get("finish_reason")
+                if isinstance(envelope, dict) and envelope.get("choices")
+                else "unknown",
+                usage.output_tokens,
+                type(error).__name__,
+            )
             # Only a completed, non-refused response reached DTO validation.
             if schema_type is PlanningOutput and isinstance(error, ValidationError):
                 raise ContractError(

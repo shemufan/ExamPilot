@@ -193,7 +193,17 @@ class DiagnosticDecisionResponse(ApiResponse):
 
 
 class DraftDecisionRequest(ApiRequest):
+    plan_name: ShortText | MISSING = Field(default=MISSING, alias="planName")
     revision: Revision = Field(default=..., alias="revision")
+    idempotency_key: IdempotencyKey = Field(default=..., alias="idempotencyKey")
+
+
+class PlanVersionPatchRequest(ApiRequest):
+    name: ShortText = Field(default=..., alias="name")
+
+
+class PlanVersionActivateRequest(ApiRequest):
+    plan_name: ShortText | MISSING = Field(default=MISSING, alias="planName")
     idempotency_key: IdempotencyKey = Field(default=..., alias="idempotencyKey")
 
 
@@ -217,6 +227,8 @@ class IdempotentRequest(ApiRequest):
 
 
 class InitialPlanRequest(ApiRequest):
+    plan_name: ShortText | MISSING = Field(default=MISSING, alias="planName")
+    user_instruction: QuestionText | MISSING = Field(default=MISSING, alias="userInstruction")
     mode: Literal["initial"] = Field(default=..., alias="mode")
     course_ids: Annotated[
         list[Identifier],
@@ -277,6 +289,7 @@ class LoginRequest(ApiRequest):
 
 
 class ManualAdjustmentRequest(ApiRequest):
+    plan_name: ShortText | MISSING = Field(default=MISSING, alias="planName")
     adjustment_scope: Literal["overdue", "today", "insert"] | MISSING = Field(
         default=MISSING, alias="adjustmentScope"
     )
@@ -435,6 +448,14 @@ class PlanDraftJobResult(ApiResponse):
 
 
 class PlanDraftSummary(ApiResponse):
+    name: ShortText | None | MISSING = Field(default=MISSING, alias="name")
+    user_instruction: QuestionText | None | MISSING = Field(
+        default=MISSING, alias="userInstruction"
+    )
+    strategy_summary: ReasonText | None | MISSING = Field(default=MISSING, alias="strategySummary")
+    thinking_steps: Annotated[list[ShortText], Field(min_length=0, max_length=8)] | MISSING = Field(
+        default=MISSING, alias="thinkingSteps"
+    )
     draft_id: Identifier = Field(default=..., alias="draftId")
     mode: PlanMode = Field(default=..., alias="mode")
     revision: Revision = Field(default=..., alias="revision")
@@ -463,6 +484,14 @@ class PlanImpact(ApiResponse):
 
 
 class PlanVersionSummary(ApiResponse):
+    name: ShortText | None | MISSING = Field(default=MISSING, alias="name")
+    user_instruction: QuestionText | None | MISSING = Field(
+        default=MISSING, alias="userInstruction"
+    )
+    strategy_summary: ReasonText | None | MISSING = Field(default=MISSING, alias="strategySummary")
+    thinking_steps: Annotated[list[ShortText], Field(min_length=0, max_length=8)] | MISSING = Field(
+        default=MISSING, alias="thinkingSteps"
+    )
     id: Identifier = Field(default=..., alias="id")
     status: PlanVersionStatus = Field(default=..., alias="status")
     version_number: Annotated[int, Field(ge=1)] = Field(default=..., alias="versionNumber")
@@ -524,6 +553,9 @@ class RegisterRequest(ApiRequest):
 
 
 class ReplanRequest(ApiRequest):
+    plan_name: ShortText | MISSING = Field(default=MISSING, alias="planName")
+    user_instruction: QuestionText | MISSING = Field(default=MISSING, alias="userInstruction")
+    scope_mode: Literal["continue", "fresh"] | MISSING = Field(default=MISSING, alias="scopeMode")
     mode: Literal["replan"] = Field(default=..., alias="mode")
     course_ids: Annotated[
         list[Identifier],
@@ -943,6 +975,159 @@ class PlanVersionList(ApiResponse):
     total: Annotated[int, Field(ge=0)] = Field(default=..., alias="total")
 
 
+class PlanChatRouteRequest(ApiRequest):
+    course_ids: Annotated[
+        list[Identifier],
+        AfterValidator(unique_items),
+        Field(min_length=1, max_length=10, json_schema_extra={"uniqueItems": True}),
+    ] = Field(default=..., alias="courseIds")
+    message: QuestionText = Field(default=..., alias="message")
+    has_active_plan: bool = Field(default=..., alias="hasActivePlan")
+
+
+class PlanChatRouteResponse(ApiResponse):
+    intent: Literal["plan", "plan_inspect", "course_question", "chitchat"] = Field(
+        default=..., alias="intent"
+    )
+    confidence: Literal["high", "medium", "low"] = Field(default=..., alias="confidence")
+    reason: ShortText = Field(default=..., alias="reason")
+    target_course_id: Identifier | None = Field(default=..., alias="targetCourseId")
+    reply: ReasonText | None = Field(default=..., alias="reply")
+    suggested_action: Literal["none", "generate_plan", "open_materials", "open_availability"] = (
+        Field(default=..., alias="suggestedAction")
+    )
+    routed_by: Literal["llm", "fallback"] = Field(default=..., alias="routedBy")
+
+
+class PlanChatStageItem(ApiRequest):
+    stage: Annotated[str, Field(min_length=1, max_length=64)] = Field(default=..., alias="stage")
+    title: Annotated[str, Field(min_length=1, max_length=200)] = Field(default=..., alias="title")
+    detail: Annotated[str, Field(max_length=500)] = Field(default=..., alias="detail")
+    done: bool = Field(default=..., alias="done")
+
+
+class PlanChatSourceItem(ApiRequest):
+    material_id: Identifier = Field(default=..., alias="materialId")
+    file_name: Annotated[str, Field(min_length=1, max_length=255)] = Field(
+        default=..., alias="fileName"
+    )
+    page: Annotated[int, Field(ge=1, le=500)] = Field(default=..., alias="page")
+
+
+class PlanChatMessageCreateRequest(ApiRequest):
+    plan_version_id: Identifier | None | MISSING = Field(default=MISSING, alias="planVersionId")
+    client_turn_id: Annotated[str, Field(min_length=1, max_length=80)] = Field(
+        default=..., alias="clientTurnId"
+    )
+    role: Literal["user", "assistant"] = Field(default=..., alias="role")
+    content: Annotated[str, Field(max_length=8000)] = Field(default=..., alias="content")
+    status: Literal["done", "error"] | MISSING = Field(default=MISSING, alias="status")
+    plan_name: Annotated[str, Field(max_length=120)] | None | MISSING = Field(
+        default=MISSING, alias="planName"
+    )
+    course_names: (
+        Annotated[list[Annotated[str, Field(min_length=1, max_length=120)]], Field(max_length=20)]
+        | MISSING
+    ) = Field(default=MISSING, alias="courseNames")
+    scope_mode: Literal["continue", "fresh"] | None | MISSING = Field(
+        default=MISSING, alias="scopeMode"
+    )
+    intent: Literal["plan", "plan_inspect", "course_question", "chitchat"] | None | MISSING = Field(
+        default=MISSING, alias="intent"
+    )
+    routed_by: Literal["llm", "fallback"] | None | MISSING = Field(
+        default=MISSING, alias="routedBy"
+    )
+    original_prompt: Annotated[str, Field(max_length=2000)] | None | MISSING = Field(
+        default=MISSING, alias="originalPrompt"
+    )
+    suggested_action: (
+        Literal["none", "generate_plan", "open_materials", "open_availability"] | None | MISSING
+    ) = Field(default=MISSING, alias="suggestedAction")
+    sources: Annotated[list[PlanChatSourceItem], Field(max_length=20)] | MISSING = Field(
+        default=MISSING, alias="sources"
+    )
+    needs_qa_consent_course_id: Identifier | None | MISSING = Field(
+        default=MISSING, alias="needsQaConsentCourseId"
+    )
+    can_retry_fresh: bool | MISSING = Field(default=MISSING, alias="canRetryFresh")
+    elapsed_seconds: Annotated[float, Field(ge=0, le=3600)] | None | MISSING = Field(
+        default=MISSING, alias="elapsedSeconds"
+    )
+    stage_history: Annotated[list[PlanChatStageItem], Field(max_length=20)] | MISSING = Field(
+        default=MISSING, alias="stageHistory"
+    )
+    thinking_steps: (
+        Annotated[list[Annotated[str, Field(min_length=1, max_length=500)]], Field(max_length=12)]
+        | MISSING
+    ) = Field(default=MISSING, alias="thinkingSteps")
+    draft_id: Identifier | None | MISSING = Field(default=MISSING, alias="draftId")
+    error_message: Annotated[str, Field(max_length=1000)] | None | MISSING = Field(
+        default=MISSING, alias="errorMessage"
+    )
+
+
+class PlanChatMessage(ApiResponse):
+    id: Identifier = Field(default=..., alias="id")
+    client_turn_id: Annotated[str, Field(min_length=1, max_length=80)] = Field(
+        default=..., alias="clientTurnId"
+    )
+    plan_version_id: Identifier | None = Field(default=..., alias="planVersionId")
+    role: Literal["user", "assistant"] = Field(default=..., alias="role")
+    content: Annotated[str, Field(max_length=8000)] = Field(default=..., alias="content")
+    created_at: Timestamp = Field(default=..., alias="createdAt")
+    status: Literal["done", "error"] | MISSING = Field(default=MISSING, alias="status")
+    plan_name: Annotated[str, Field(max_length=120)] | None | MISSING = Field(
+        default=MISSING, alias="planName"
+    )
+    course_names: (
+        Annotated[list[Annotated[str, Field(min_length=1, max_length=120)]], Field(max_length=20)]
+        | MISSING
+    ) = Field(default=MISSING, alias="courseNames")
+    scope_mode: Literal["continue", "fresh"] | None | MISSING = Field(
+        default=MISSING, alias="scopeMode"
+    )
+    intent: Literal["plan", "plan_inspect", "course_question", "chitchat"] | None | MISSING = Field(
+        default=MISSING, alias="intent"
+    )
+    routed_by: Literal["llm", "fallback"] | None | MISSING = Field(
+        default=MISSING, alias="routedBy"
+    )
+    original_prompt: Annotated[str, Field(max_length=2000)] | None | MISSING = Field(
+        default=MISSING, alias="originalPrompt"
+    )
+    suggested_action: (
+        Literal["none", "generate_plan", "open_materials", "open_availability"] | None | MISSING
+    ) = Field(default=MISSING, alias="suggestedAction")
+    sources: Annotated[list[PlanChatSourceItem], Field(max_length=20)] | MISSING = Field(
+        default=MISSING, alias="sources"
+    )
+    needs_qa_consent_course_id: Identifier | None | MISSING = Field(
+        default=MISSING, alias="needsQaConsentCourseId"
+    )
+    can_retry_fresh: bool | MISSING = Field(default=MISSING, alias="canRetryFresh")
+    elapsed_seconds: Annotated[float, Field(ge=0, le=3600)] | None | MISSING = Field(
+        default=MISSING, alias="elapsedSeconds"
+    )
+    stage_history: Annotated[list[PlanChatStageItem], Field(max_length=20)] | MISSING = Field(
+        default=MISSING, alias="stageHistory"
+    )
+    thinking_steps: (
+        Annotated[list[Annotated[str, Field(min_length=1, max_length=500)]], Field(max_length=12)]
+        | MISSING
+    ) = Field(default=MISSING, alias="thinkingSteps")
+    draft_id: Identifier | None | MISSING = Field(default=MISSING, alias="draftId")
+    error_message: Annotated[str, Field(max_length=1000)] | None | MISSING = Field(
+        default=MISSING, alias="errorMessage"
+    )
+
+
+class PlanChatHistoryResponse(ApiResponse):
+    plan_version_id: Identifier | None = Field(default=..., alias="planVersionId")
+    items: Annotated[list[PlanChatMessage], Field(min_length=0)] = Field(default=..., alias="items")
+    total: Annotated[int, Field(ge=0)] = Field(default=..., alias="total")
+
+
 class ProgressResponse(ApiResponse):
     items: Annotated[list[CourseProgress], Field(min_length=0)] = Field(default=..., alias="items")
     total: Annotated[int, Field(ge=0)] = Field(default=..., alias="total")
@@ -1147,6 +1332,14 @@ class KnowledgePointList(ApiResponse):
 
 
 class PlanDraft(ApiResponse):
+    name: ShortText | None | MISSING = Field(default=MISSING, alias="name")
+    user_instruction: QuestionText | None | MISSING = Field(
+        default=MISSING, alias="userInstruction"
+    )
+    strategy_summary: ReasonText | None | MISSING = Field(default=MISSING, alias="strategySummary")
+    thinking_steps: Annotated[list[ShortText], Field(min_length=0, max_length=8)] | MISSING = Field(
+        default=MISSING, alias="thinkingSteps"
+    )
     draft_id: Identifier = Field(default=..., alias="draftId")
     mode: PlanMode = Field(default=..., alias="mode")
     revision: Revision = Field(default=..., alias="revision")
@@ -1176,6 +1369,14 @@ class PlanDraft(ApiResponse):
 
 
 class PlanVersion(ApiResponse):
+    name: ShortText | None | MISSING = Field(default=MISSING, alias="name")
+    user_instruction: QuestionText | None | MISSING = Field(
+        default=MISSING, alias="userInstruction"
+    )
+    strategy_summary: ReasonText | None | MISSING = Field(default=MISSING, alias="strategySummary")
+    thinking_steps: Annotated[list[ShortText], Field(min_length=0, max_length=8)] | MISSING = Field(
+        default=MISSING, alias="thinkingSteps"
+    )
     id: Identifier = Field(default=..., alias="id")
     status: PlanVersionStatus = Field(default=..., alias="status")
     version_number: Annotated[int, Field(ge=1)] = Field(default=..., alias="versionNumber")

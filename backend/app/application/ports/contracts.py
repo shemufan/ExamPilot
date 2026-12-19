@@ -146,6 +146,9 @@ class PublicationPort(Protocol):
         input: ScheduleInput,
         result: ScheduleResult,
         adjustment_reason: str | None,
+        *,
+        strategy_summary: str | None = None,
+        thinking_steps: list[str] | None = None,
     ) -> PlanDraftResult: ...
     async def publish_question_result(
         self,

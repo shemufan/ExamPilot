@@ -6,6 +6,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     String,
+    Text,
     UniqueConstraint,
     Uuid,
     text,
@@ -39,6 +40,9 @@ class PlanJobRow(Base):
     base_version_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
     snapshot: Mapped[JsonDetails] = mapped_column(JSONB)
     allowed_new_point_ids: Mapped[list[str]] = mapped_column(JSONB)
+    plan_name: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
+    user_instruction: Mapped[str | None] = mapped_column(String(1000), nullable=True, default=None)
+    scope_mode: Mapped[str | None] = mapped_column(String(16), nullable=True, default=None)
 
 
 class PlanDraftRow(Base):
@@ -69,6 +73,10 @@ class PlanDraftRow(Base):
     schedule_input: Mapped[JsonDetails] = mapped_column(JSONB)
     schedule_result: Mapped[JsonDetails] = mapped_column(JSONB)
     source_refs: Mapped[dict[str, list[JsonDetails]]] = mapped_column(JSONB)
+    name: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
+    user_instruction: Mapped[str | None] = mapped_column(String(1000), nullable=True, default=None)
+    strategy_summary: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    thinking_steps: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True, default=None)
 
 
 class PlanVersionRow(Base):
@@ -95,6 +103,10 @@ class PlanVersionRow(Base):
     course_ids: Mapped[list[str]] = mapped_column(JSONB)
     confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     tasks: Mapped[list[JsonDetails]] = mapped_column(JSONB)
+    name: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
+    user_instruction: Mapped[str | None] = mapped_column(String(1000), nullable=True, default=None)
+    strategy_summary: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    thinking_steps: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True, default=None)
 
 
 class PlanTaskProgressRow(Base):
@@ -118,3 +130,32 @@ class PlanTaskProgressRow(Base):
     remaining_minutes: Mapped[int]
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     prior_in_progress_minutes: Mapped[int | None]
+
+
+class PlanChatMessageRow(Base):
+    __tablename__ = "plan_chat_messages"
+    __table_args__ = (
+        CheckConstraint("role IN ('user', 'assistant')", name="ck_plan_chat_message_role"),
+        CheckConstraint("seq >= 1", name="ck_plan_chat_message_seq"),
+        UniqueConstraint(
+            "user_id",
+            "thread_key",
+            "client_turn_id",
+            name="uq_plan_chat_user_thread_turn",
+        ),
+        Index("ix_plan_chat_user_thread_seq", "user_id", "thread_key", "seq"),
+        Index("ix_plan_chat_plan_version", "plan_version_id"),
+    )
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey(UserRow.__table__.c.id, ondelete="CASCADE"))
+    thread_key: Mapped[str] = mapped_column(String(80))
+    plan_version_id: Mapped[str | None] = mapped_column(
+        ForeignKey(PlanVersionRow.__table__.c.id, ondelete="CASCADE"), nullable=True
+    )
+    client_turn_id: Mapped[str] = mapped_column(String(80))
+    role: Mapped[str] = mapped_column(String(12))
+    content: Mapped[str] = mapped_column(Text)
+    meta: Mapped[JsonDetails] = mapped_column(JSONB, default=dict)
+    seq: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

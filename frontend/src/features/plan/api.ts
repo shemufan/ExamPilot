@@ -34,18 +34,26 @@ export function getPlanVersion(id: string) {
 export async function requestInitialPlan(
   courseIds: string[],
   idempotencyKey: string,
+  options: {
+    planName?: string;
+    userInstruction?: string;
+  } = {},
 ) {
   const csrfToken = await ensureCsrfToken();
   const consent = await findActiveConsent("plan_generation", courseIds);
   if (!consent) {
     throw new Error("所选课程尚无有效的计划规划授权，请先前往“模型授权”开通。");
   }
+  const planName = options.planName?.trim();
+  const userInstruction = options.userInstruction?.trim();
   const payload: Schema["InitialPlanRequest"] = {
     mode: "initial",
     courseIds,
     basePlanVersionId: null,
     consentId: consent.id,
     idempotencyKey,
+    ...(planName ? { planName } : {}),
+    ...(userInstruction ? { userInstruction } : {}),
   };
   return apiClient.postJson<Schema["JobReceipt"]>(
     "/plan-drafts",
@@ -58,18 +66,28 @@ export async function requestReplan(
   courseIds: string[],
   basePlanVersionId: string,
   idempotencyKey: string,
+  options: {
+    planName?: string;
+    userInstruction?: string;
+    scopeMode?: "continue" | "fresh";
+  } = {},
 ) {
   const csrfToken = await ensureCsrfToken();
   const consent = await findActiveConsent("plan_generation", courseIds);
   if (!consent) {
     throw new Error("所选课程尚无有效的计划规划授权，请先前往“模型授权”开通。");
   }
+  const planName = options.planName?.trim();
+  const userInstruction = options.userInstruction?.trim();
   const payload: Schema["ReplanRequest"] = {
     mode: "replan",
     courseIds,
     basePlanVersionId,
     consentId: consent.id,
     idempotencyKey,
+    ...(planName ? { planName } : {}),
+    ...(userInstruction ? { userInstruction } : {}),
+    ...(options.scopeMode ? { scopeMode: options.scopeMode } : {}),
   };
   return apiClient.postJson<Schema["JobReceipt"]>(
     "/plan-drafts",
@@ -84,7 +102,7 @@ export async function createManualAdjustmentDraft(
   idempotencyKey: string,
   options: Pick<
     Schema["ManualAdjustmentRequest"],
-    "adjustmentScope" | "minutesPerPoint"
+    "adjustmentScope" | "minutesPerPoint" | "planName"
   > = {},
 ) {
   const csrfToken = await ensureCsrfToken();
@@ -126,14 +144,94 @@ export async function confirmPlanDraft(
   draftId: string,
   revision: number,
   idempotencyKey: string,
+  planName?: string,
 ) {
   const csrfToken = await ensureCsrfToken();
-  const payload: Schema["DraftDecisionRequest"] = { revision, idempotencyKey };
+  const trimmedName = planName?.trim();
+  const payload: Schema["DraftDecisionRequest"] = {
+    revision,
+    idempotencyKey,
+    ...(trimmedName ? { planName: trimmedName } : {}),
+  };
   return apiClient.postJson<Schema["PlanConfirmationResponse"]>(
     `/plan-drafts/${encodeURIComponent(draftId)}/confirm`,
     payload,
     csrfToken,
   );
+}
+
+export async function renamePlanVersion(versionId: string, name: string) {
+  const csrfToken = await ensureCsrfToken();
+  const payload: Schema["PlanVersionPatchRequest"] = { name: name.trim() };
+  return apiClient.patchJson<Schema["PlanVersionSummary"]>(
+    `/plans/versions/${encodeURIComponent(versionId)}`,
+    payload,
+    csrfToken,
+  );
+}
+
+export async function activatePlanVersion(
+  versionId: string,
+  idempotencyKey: string,
+  planName?: string,
+) {
+  const csrfToken = await ensureCsrfToken();
+  const trimmedName = planName?.trim();
+  const payload: Schema["PlanVersionActivateRequest"] = {
+    idempotencyKey,
+    ...(trimmedName ? { planName: trimmedName } : {}),
+  };
+  return apiClient.postJson<Schema["PlanConfirmationResponse"]>(
+    `/plans/versions/${encodeURIComponent(versionId)}/activate`,
+    payload,
+    csrfToken,
+  );
+}
+
+export async function routePlanChat(
+  courseIds: string[],
+  message: string,
+  hasActivePlan: boolean,
+) {
+  const csrfToken = await ensureCsrfToken();
+  const payload: Schema["PlanChatRouteRequest"] = {
+    courseIds,
+    message: message.trim(),
+    hasActivePlan,
+  };
+  return apiClient.postJson<Schema["PlanChatRouteResponse"]>(
+    "/plans/chat-route",
+    payload,
+    csrfToken,
+  );
+}
+
+export function listPlanChatMessages(planVersionId?: string | null) {
+  const query = planVersionId
+    ? `?planVersionId=${encodeURIComponent(planVersionId)}`
+    : "";
+  return apiClient.get<Schema["PlanChatHistoryResponse"]>(
+    `/plans/chat-messages${query}`,
+  );
+}
+
+export async function savePlanChatMessage(
+  payload: Schema["PlanChatMessageCreateRequest"],
+) {
+  const csrfToken = await ensureCsrfToken();
+  return apiClient.postJson<Schema["PlanChatMessage"]>(
+    "/plans/chat-messages",
+    payload,
+    csrfToken,
+  );
+}
+
+export async function clearPlanChatMessages(planVersionId?: string | null) {
+  const csrfToken = await ensureCsrfToken();
+  const query = planVersionId
+    ? `?planVersionId=${encodeURIComponent(planVersionId)}`
+    : "";
+  return apiClient.delete<void>(`/plans/chat-messages${query}`, csrfToken);
 }
 
 export async function rejectPlanDraft(
