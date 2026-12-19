@@ -91,6 +91,8 @@ const props = defineProps<{
   turns: readonly ChatTurn[];
   busy: boolean;
   pendingJobId: string;
+  planProgress?: string;
+  cancellingPlan?: boolean;
   overdueCount: number;
   conflictCount: number;
   weeklyAvailableHours: number;
@@ -109,6 +111,7 @@ const emit = defineEmits<{
   skipStream: [turnId: string];
   toggleThinking: [turnId: string];
   retryJob: [];
+  cancelPlan: [];
   retryFresh: [instruction: string];
   retryAuto: [instruction: string];
   guardAction: [
@@ -180,12 +183,7 @@ const canSend = computed(() => {
   if (props.busy || Boolean(props.pendingJobId)) return false;
   if (!selectedCourses.value.length) return false;
   if (props.chatMode === "plan") {
-    return (
-      !props.timeIssue?.blocked &&
-      !props.timeError &&
-      !props.checkingTime &&
-      props.planConsentReady === true
-    );
+    return !props.timeIssue?.blocked && !props.timeError && !props.checkingTime;
   }
   return true;
 });
@@ -361,6 +359,7 @@ watch(
       </div>
     </header>
 
+    <slot name="review" />
     <!-- Main Chat Thread -->
     <div
       ref="threadRef"
@@ -483,7 +482,7 @@ watch(
               <strong>规划助手</strong>
               <span v-if="turn.status === 'thinking'" class="thinking-live-tag">
                 <span class="pulse-dot" aria-hidden="true"></span>
-                思考中
+                {{ planProgress || "处理中" }}
                 {{
                   turn.elapsedSeconds != null
                     ? `${turn.elapsedSeconds.toFixed(1)}s`
@@ -498,6 +497,24 @@ watch(
               </span>
             </div>
 
+            <div
+              v-if="
+                planProgress &&
+                turn.status === 'thinking' &&
+                (turn.elapsedSeconds ?? 0) >= 30
+              "
+              class="ep-actions"
+            >
+              <small>可以离开页面，返回后继续查看进度。</small>
+              <button
+                type="button"
+                class="ep-btn-sm"
+                :disabled="cancellingPlan"
+                @click="emit('cancelPlan')"
+              >
+                取消排程
+              </button>
+            </div>
             <!-- Collapsible Real Thinking Process -->
             <div
               v-if="turn.stageHistory?.length || turn.thinkingSteps?.length"
@@ -515,20 +532,23 @@ watch(
                   <span>
                     {{
                       turn.status === "thinking"
-                        ? `正在思考：${
-                            describePlanningStage(
-                              turn.activeStage || "load_snapshot",
-                              turn.courseNames ?? [],
-                            ).title
-                          }`
-                        : `已完成思考（${
-                            (turn.thinkingSteps?.length || 0) +
-                            (turn.stageHistory?.length || 0)
-                          } 步${
-                            turn.elapsedSeconds != null
-                              ? ` · 用时 ${turn.elapsedSeconds.toFixed(1)}s`
-                              : ""
-                          }）`
+                        ? (turn.stageHistory?.find(
+                            (entry) => entry.stage === turn.activeStage,
+                          )?.title ??
+                          describePlanningStage(
+                            turn.activeStage || "load_snapshot",
+                            turn.courseNames ?? [],
+                          ).title)
+                        : turn.status === "error"
+                          ? "处理已停止"
+                          : `处理完成（${
+                              (turn.thinkingSteps?.length || 0) +
+                              (turn.stageHistory?.length || 0)
+                            } 步${
+                              turn.elapsedSeconds != null
+                                ? ` · 用时 ${turn.elapsedSeconds.toFixed(1)}s`
+                                : ""
+                            }）`
                     }}
                   </span>
                 </span>
@@ -708,15 +728,18 @@ watch(
               <ConsentAction
                 class="ep-btn-sm tone-amber"
                 purpose="course_question"
+                :auto-open="turn.id === turns.at(-1)?.id"
+                action="发送问题"
+                :request-key="turn.id"
                 :courses="courseForConsent(turn.needsQaConsentCourseId)"
-                @granted="
+                @proceed="
                   emit('qaConsentGranted', {
                     courseId: turn.needsQaConsentCourseId!,
                     question: turn.originalPrompt!,
                   })
                 "
               >
-                <Lock class="ep-icon" aria-hidden="true" />授权资料问答并作答
+                <Lock class="ep-icon" aria-hidden="true" />开启 AI 服务并提问
               </ConsentAction>
             </div>
 
@@ -923,7 +946,7 @@ watch(
           </button>
         </template>
         <template v-else-if="planConsentReady === false">
-          <span>所选课程尚未开启规划授权</span>
+          <span>排程需要开启 AI 智能学习服务</span>
           <div class="blocker-actions">
             <ConsentAction
               class="ep-btn-sm tone-amber"

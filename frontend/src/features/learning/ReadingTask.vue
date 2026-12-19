@@ -5,6 +5,8 @@ import { getCurrentPlan, updateTaskProgress } from "../plan/api";
 import type { components } from "../../types/api.generated";
 import { formatUserError } from "../../workspace/jobPresentation";
 import TaskUndoToast from "../../components/TaskUndoToast.vue";
+import LearningQuiz from "../assessment/LearningQuiz.vue";
+const quiz = ref<InstanceType<typeof LearningQuiz>>();
 const props = defineProps<{
   plan: string;
   taskKey: string;
@@ -65,6 +67,7 @@ async function load() {
 watch(
   () => ({ ...props }),
   () => {
+    quiz.value?.close();
     undoToastMsg.value = "";
     void load();
   },
@@ -93,8 +96,10 @@ async function save(status: "completed" | "in_progress" | "not_started") {
           : result.planImpact.reviewSuggested
             ? "进度已保存，建议核对计划。"
             : "已完成";
-      if (status === "completed")
+      if (status === "completed") {
         undoToastMsg.value = "已完成「" + currentTitle + "」";
+        void quiz.value?.open(result.task);
+      }
     }
   } catch (e) {
     if (token === seq) {
@@ -155,6 +160,7 @@ async function save(status: "completed" | "in_progress" | "not_started") {
         撤销完成
       </button>
     </div>
+    <LearningQuiz ref="quiz" />
     <TaskUndoToast
       :message="undoToastMsg"
       :can-undo="Boolean(task?.undoCompletion)"

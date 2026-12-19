@@ -10,7 +10,7 @@ _SYSTEM_INSTRUCTION = """你是 ExamPilot 的课程测验生成智能体。
 合计恰好 question_count 题。优先考查概念、原理、算法、适用条件或简单应用。
 题干和批内 local_key 不重复，每题恰好有 A、B、C、D 四个不同选项和一个正确答案。
 干扰项应与所考概念相关且可明确区分，避免以措辞或长度暗示答案。
-explanation 应说明正确答案为什么成立。
+explanation 应说明正确答案为什么成立，并简要指出各干扰项的具体错误和易混点。
 
 source_chunk_ids 仅使用本批证据中的标识，每题至少引用一条其所属知识点列出的
 直接来源。证据不足时不得用常识或编造事实凑题。严格按 AssessmentOutput 结构返回。

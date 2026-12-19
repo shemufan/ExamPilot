@@ -12,7 +12,7 @@ import {
 import { computed, ref, watch } from "vue";
 import { mockEnabled } from "../../api";
 import { getAvailability } from "../availability/data";
-import { allActiveConsents } from "../consents/data";
+import { allActiveConsents, FEATURES, coversFeature } from "../consents/data";
 import { useSession } from "../../workspace/session";
 import { studyModes, usePreferences } from "../../workspace/preferences";
 import { settingsSections } from "../../workspace/navigation";
@@ -66,6 +66,14 @@ watch(
       .then((items) => {
         if (stale) return;
         const update = () => {
+          const enabled = FEATURES.filter((feature) =>
+            items.some((item) => coversFeature(item, feature)),
+          ).length;
+          if (enabled) {
+            grants.value =
+              "长期授权 " + enabled + " / " + FEATURES.length + " 项功能";
+            return;
+          }
           const count = authorizedCourses(items, Date.now());
           grants.value = count ? "已授权 " + count + " 门课程" : "暂无有效授权";
         };

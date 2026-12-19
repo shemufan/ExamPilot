@@ -11,6 +11,8 @@ from app.application.agents.planning.batches import (
     merge_initial_batches,
     should_batch_initial_plan,
 )
+from app.application.agents.planning.incremental import merge_replan, review_additions, uncovered
+from app.application.agents.planning.sessions import study_sessions
 from app.application.agents.planning.validation import validate_batch_coverage, validate_scope
 from app.application.agents.planning.validation import validate_output as validate_plan_output
 from app.application.schemas.agent import PlanningInput, PlanningOutput
@@ -76,34 +78,59 @@ async def load_snapshot(state: PlanState, runtime: Runtime[WorkflowContext]):
 async def generate_tasks(state: PlanState, runtime: Runtime[WorkflowContext]):
     run = runtime.context
     allowed = state["allowed_new_point_ids"]
-    if allowed is None:
-        model = JobBoundModelPort(run.ctx, run.ports.model)
-    else:
-        model = ReplanningModelPort(run.ctx, run.ports.model, allowed)
     snapshot = state["snapshot"]
+    if allowed is not None:
+        operation = partial(_incremental_replan, run, snapshot, allowed)
+    elif should_batch_initial_plan(snapshot):
+        operation = partial(_generate_in_batches, run, snapshot)
+    else:
+        model = JobBoundModelPort(run.ctx, run.ports.model)
+        operation = partial(generate_plan, snapshot, run.ports.tools, model)
     output = await checkpointed(
         run,
         "generate_tasks",
         {
             "snapshot": snapshot.model_dump(mode="json"),
+            "incremental": allowed is not None,
             "allowed_new_point_ids": None if allowed is None else sorted(allowed),
         },
-        operation=(
-            partial(_generate_initial_in_batches, run, snapshot, model)
-            if should_batch_initial_plan(snapshot)
-            else partial(generate_plan, snapshot, run.ports.tools, model)
-        ),
+        operation=operation,
         validate=partial(strict_dto, expected=PlanningOutput),
         validate_restored=partial(_check_planning_output, snapshot=snapshot, allowed=allowed),
     )
     return {"output": output}
 
 
-async def _generate_initial_in_batches(
-    run: WorkflowContext, snapshot: PlanningInput, model: JobBoundModelPort
+async def _incremental_replan(
+    run: WorkflowContext, snapshot: PlanningInput, allowed: frozenset[str]
 ) -> PlanningOutput:
+    scope = validate_scope(snapshot, allowed_new_points=allowed)
+    ids = uncovered(snapshot, scope)
+    if not ids:
+        return merge_replan(snapshot, scope, [])
+    additions = review_additions(snapshot, scope, ids)
+    if additions is None:
+        delta = snapshot.model_copy(
+            update={
+                "remaining_tasks": [],
+                "completed_tasks": [],
+                "confirmed_dependencies": [],
+                "excluded_task_keys": [],
+                "required_knowledge_point_ids": ids,
+            }
+        )
+        additions = (await _generate_in_batches(run, delta)).tasks
+    return merge_replan(snapshot, scope, additions)
+
+
+async def _generate_in_batches(run: WorkflowContext, snapshot: PlanningInput) -> PlanningOutput:
     results = []
     for number, batch in enumerate(initial_plan_batches(snapshot), 1):
+        model: JobBoundModelPort
+        if snapshot.mode == "replan":
+            model = ReplanningModelPort(run.ctx, run.ports.model, frozenset(batch.point_ids))
+        else:
+            model = JobBoundModelPort(run.ctx, run.ports.model)
         output = await checkpointed(
             run,
             "generate_tasks",
@@ -141,6 +168,9 @@ def _check_planning_output(
 async def validate_tasks(state: PlanState, runtime: Runtime[WorkflowContext]):
     run = runtime.context
     snapshot, output = state["snapshot"], state["output"]
+    output = study_sessions(snapshot, output)
+    scope = validate_scope(snapshot, allowed_new_points=state["allowed_new_point_ids"])
+    validate_plan_output(snapshot, scope, output)
     result = await run.ports.data.normalize_plan(
         run.ctx, snapshot.model_copy(deep=True), output.model_copy(deep=True)
     )

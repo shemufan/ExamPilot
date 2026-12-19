@@ -94,14 +94,14 @@ class ConsentCreateRequest(ApiRequest):
     course_ids: Annotated[
         list[Identifier],
         AfterValidator(unique_items),
-        Field(min_length=1, max_length=10, json_schema_extra={"uniqueItems": True}),
+        Field(min_length=0, max_length=10, json_schema_extra={"uniqueItems": True}),
     ] = Field(default=..., alias="courseIds")
     data_categories: Annotated[
         list[DataCategory],
         AfterValidator(unique_items),
         Field(min_length=1, json_schema_extra={"uniqueItems": True}),
     ] = Field(default=..., alias="dataCategories")
-    expires_in_seconds: Annotated[int, Field(ge=60, le=86400)] = Field(
+    expires_in_seconds: Literal[-1] | Annotated[int, Field(ge=60, le=86400)] = Field(
         default=86400, alias="expiresInSeconds"
     )
     idempotency_key: IdempotencyKey = Field(default=..., alias="idempotencyKey")
@@ -370,7 +370,7 @@ class ModelConsent(ApiResponse):
     course_ids: Annotated[
         list[Identifier],
         AfterValidator(unique_items),
-        Field(min_length=1, max_length=10, json_schema_extra={"uniqueItems": True}),
+        Field(min_length=0, max_length=10, json_schema_extra={"uniqueItems": True}),
     ] = Field(default=..., alias="courseIds")
     data_categories: Annotated[
         list[DataCategory],

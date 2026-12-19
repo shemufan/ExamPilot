@@ -19,6 +19,12 @@ export async function setDiagnosticDecision(
   );
 }
 
+export class AssessmentConsentRequired extends Error {
+  constructor() {
+    super("当前课程尚无有效的测评出题授权，请先前往“模型授权”开通。");
+  }
+}
+
 export async function generateAssessment(
   courseId: string,
   kind: Schema["AssessmentKind"],
@@ -29,7 +35,7 @@ export async function generateAssessment(
   const csrfToken = await ensureCsrfToken();
   const consent = await findActiveConsent("assessment_generation", [courseId]);
   if (!consent) {
-    throw new Error("当前课程尚无有效的测评出题授权，请先前往“模型授权”开通。");
+    throw new AssessmentConsentRequired();
   }
   const payload: Schema["AssessmentCreateRequest"] = {
     kind,

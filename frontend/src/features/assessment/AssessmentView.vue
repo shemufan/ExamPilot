@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { isLearningQuiz, rememberPaper } from "./memory";
+
 import {
   Aim,
   CircleCheck,
@@ -67,6 +69,8 @@ const attemptKey = computed(
 const remoteList = ref<Schema["AssessmentSummary"][]>([]);
 const remoteAssessment = ref<Schema["Assessment"] | null>(null);
 const remoteAnswers = ref<Record<string, Schema["OptionId"]>>({});
+const wrongOnly = ref(false);
+const historySource = ref("all");
 const remoteResult = ref<Schema["AssessmentResult"] | null>(null);
 const resultPaper = ref<Schema["Assessment"] | null>(null);
 const resultQuestionsById = computed<
@@ -512,6 +516,15 @@ async function handleSubmitRemote() {
     );
     saveDraft(paper.courseId, paper.id, {});
     if (remoteAssessment.value?.id !== paper.id) return;
+    if (isLearningQuiz(paper.id))
+      rememberPaper(
+        paper.id,
+        res.questionResults
+          .filter((q) => q.validity === "valid")
+          .map((q) => q.knowledgePointId),
+        res.submittedAt,
+      );
+    wrongOnly.value = false;
     resultPaper.value = paper;
     remoteAssessment.value = null;
     previousScores.value = Object.fromEntries(
@@ -538,6 +551,7 @@ async function handleSubmitRemote() {
 }
 
 async function openResult(id: string) {
+  wrongOnly.value = false;
   const courseId = selected.value?.id;
   const seq = ++requestSequence;
   remoteError.value = "";
@@ -1347,9 +1361,16 @@ const assessmentKindOptions = [
             }}
             / {{ remoteResult.validQuestionCount }}）
           </h2>
+          <label
+            ><input v-model="wrongOnly" type="checkbox" /> 只看错题（{{
+              remoteResult.questionResults.filter((q) => q.isCorrect === false)
+                .length
+            }}）</label
+          >
           <ul class="ep-list ep-scroll-list" aria-label="逐题解析">
             <li
               v-for="(qr, idx) in remoteResult.questionResults"
+              v-show="!wrongOnly || qr.isCorrect === false"
               :key="qr.questionId"
               class="ep-row-card ep-fields review-answer"
               :data-correct="
@@ -1522,6 +1543,16 @@ const assessmentKindOptions = [
           <header class="ep-card-head">
             <div class="ep-row">
               <h2>测评历史</h2>
+              <select
+                class="ep-control"
+                style="width: auto"
+                aria-label="测评来源"
+                v-model="historySource"
+              >
+                <option value="all">全部来源</option>
+                <option value="quiz">学习后测验</option>
+                <option value="other">其他测评</option>
+              </select>
               <span v-if="remoteList.length" class="ep-badge">
                 {{ remoteList.length }} 条
               </span>
@@ -1627,12 +1658,20 @@ const assessmentKindOptions = [
           </p>
           <ul v-else class="ep-list history-grid ep-scroll-list">
             <li
-              v-for="item in remoteList"
+              v-for="item in remoteList.filter(
+                (p) =>
+                  historySource === 'all' ||
+                  (historySource === 'quiz') === isLearningQuiz(p.id),
+              )"
               :key="item.id"
               class="ep-row-card ep-card-head history-item"
             >
               <div class="ep-row">
-                <strong>{{ assessmentKinds[item.kind] ?? item.kind }}</strong>
+                <strong>{{
+                  isLearningQuiz(item.id)
+                    ? "学习后测验"
+                    : (assessmentKinds[item.kind] ?? item.kind)
+                }}</strong>
                 <span class="ep-muted">{{ item.questionCount }} 题</span>
                 <span
                   class="ep-badge"
@@ -1660,7 +1699,7 @@ const assessmentKindOptions = [
                 class="ep-btn-sm tone-indigo"
                 @click="openResult(item.id)"
               >
-                查看结果
+                查看结果与解析
               </button>
             </li>
           </ul>

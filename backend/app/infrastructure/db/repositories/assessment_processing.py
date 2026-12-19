@@ -179,10 +179,8 @@ async def require_assessment_consent(
     if (
         consent is None
         or consent.user_id != user_id
-        or consent.course_ids != [course_id]
-        or consent.purpose != "assessment_generation"
+        or not consent.covers("assessment_generation", [course_id])
         or consent.expires_at <= now
-        or set(consent.data_categories) != {"course_text", "source_metadata", "knowledge_summary"}
     ):
         raise ContractError("MODEL_CONSENT_REQUIRED", "请先授权生成该课程的测验。", details=details)
     if consent.revoked_at is not None:

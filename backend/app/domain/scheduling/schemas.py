@@ -107,6 +107,12 @@ class ScheduleInput(StrictDTO):
     completed_tasks: list[CompletedTask]
     fixed_busy_windows: list[BusyWindow]
     fixed_daily_used: list[UsedDay]
+    # Old drafts lack a policy and retain the historical placement rules.
+    focus_minutes: Annotated[int, Field(ge=0, le=120)] = 0
+    sprint_days: Annotated[int, Field(ge=0, le=30)] = 0
+    balanced: bool = False
+    spaced: bool = False
+    review_dates: dict[str, CalendarDate] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def structural_references(self) -> Self:

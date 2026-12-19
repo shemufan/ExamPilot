@@ -1,7 +1,7 @@
 from typing import Protocol
 
 from app.application.schemas.api.generated import ConsentCreateRequest, ConsentList, ModelConsent
-from app.domain.contract_types import ConsentStatus
+from app.domain.contract_types import ConsentPurpose, ConsentStatus
 
 
 class ModelConsentRepository(Protocol):
@@ -18,5 +18,9 @@ class ModelConsentRepository(Protocol):
     ) -> ConsentList: ...
 
     async def revoke_consent(
-        self, token_hash: bytes, csrf_token: str | None, consent_id: str
+        self,
+        token_hash: bytes,
+        csrf_token: str | None,
+        consent_id: str,
+        purpose: ConsentPurpose | None = None,
     ) -> None: ...

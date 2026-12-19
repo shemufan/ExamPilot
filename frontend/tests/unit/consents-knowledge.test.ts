@@ -1,3 +1,7 @@
+import {
+  requestReplan,
+  PlanConsentRequired,
+} from "../../src/features/plan/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loginRequest, loginResponse } from "../fixtures/session";
 import type { components } from "../../src/types/api.generated";
@@ -217,6 +221,96 @@ describe("consents and material/knowledge P0 operations", () => {
     const deleteHeaders = fetchMock.mock.calls[7][1].headers as Headers;
     expect(deleteHeaders.get("X-Delete-Token")).toBe("del_m1");
     expect(deleteHeaders.get("Idempotency-Key")).toBe("idem_dm1");
+  });
+
+  it("keeps feature grants separate when a previously bundled purpose is revoked", async () => {
+    const item = {
+      id: "only-plan",
+      purpose: "plan_generation",
+      courseIds: [],
+      dataCategories: CONSENT_DATA_CATEGORIES.plan_generation,
+      status: "active",
+      expiresAt: "9999-01-01T00:00:00Z",
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(loginResponse("csrf_ops"))
+      .mockResolvedValueOnce(Response.json({ items: [item], total: 1 }))
+      .mockResolvedValueOnce(Response.json({ items: [item], total: 1 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await loginAccount(loginRequest);
+    expect(
+      (await findActiveConsent("plan_generation", ["new", "java"]))?.id,
+    ).toBe("only-plan");
+    expect(await findActiveConsent("course_question", ["java"])).toBeNull();
+    await revokeConsent("only-plan", "plan_generation");
+    expect(fetchMock.mock.calls[3][0]).toBe(
+      "/api/model-consents/only-plan?purpose=plan_generation",
+    );
+  });
+  it("uses one account grant for current and future courses across all four purposes", async () => {
+    const grant = {
+      purpose: "ai_learning_v1",
+      id: "account",
+      courseIds: [],
+      status: "active",
+      expiresAt: "9999-01-01T00:00:00Z",
+      dataCategories: CONSENT_DATA_CATEGORIES.ai_learning_v1,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ items: [grant], total: 1 })),
+    );
+    for (const purpose of [
+      "plan_generation",
+      "assessment_generation",
+      "material_processing",
+      "course_question",
+    ] as const) {
+      expect((await findActiveConsent(purpose, ["new-course"]))?.id).toBe(
+        "account",
+      );
+    }
+    expect((await findActiveConsent("plan_generation", ["a", "b"]))?.id).toBe(
+      "account",
+    );
+    grant.status = "revoked";
+    expect(await findActiveConsent("plan_generation", ["a"])).toBeNull();
+  });
+
+  it("waits for all pages before replanning and distinguishes missing grants from read failures", async () => {
+    const grant = {
+      purpose: "plan_generation",
+      id: "existing",
+      courseIds: ["java"],
+      status: "active",
+      expiresAt: "9999-01-01T00:00:00Z",
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(loginResponse("csrf_ops"))
+      .mockResolvedValueOnce(
+        Response.json({
+          items: [{ ...grant, courseIds: ["other"] }],
+          total: 2,
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ items: [grant], total: 2 }))
+      .mockResolvedValueOnce(Response.json({ jobId: "job" }))
+      .mockResolvedValueOnce(Response.json({ items: [], total: 0 }))
+      .mockRejectedValueOnce(new Error("offline"));
+    vi.stubGlobal("fetch", fetchMock);
+    await loginAccount(loginRequest);
+    const submit = () => requestReplan(["java"], "version", "key");
+    await expect(submit()).resolves.toMatchObject({ jobId: "job" });
+    expect(String(fetchMock.mock.calls[2][0])).toContain("offset=1");
+    expect(JSON.parse(fetchMock.mock.calls[3][1].body).consentId).toBe(
+      "existing",
+    );
+    await expect(submit()).rejects.toBeInstanceOf(PlanConsentRequired);
+    await expect(submit()).rejects.not.toBeInstanceOf(PlanConsentRequired);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
   });
 
   it("matches multi-course plan_generation consents for any non-empty subset while rejecting uncovered courses", async () => {
