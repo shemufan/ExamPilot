@@ -19,6 +19,7 @@ from app.infrastructure.material_model import MaterialModel
     ("kind", "output", "stage"),
     [
         ("material_processing", "KnowledgeOutput", "extract_knowledge"),
+        ("assessment_generation", "AssessmentOutput", "generate_questions"),
         ("plan_generation", "PlanningOutput", "generate_tasks"),
         ("replan", "PlanningOutput", "generate_tasks"),
     ],

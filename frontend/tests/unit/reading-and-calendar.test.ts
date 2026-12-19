@@ -7,6 +7,7 @@ import {
   examEvents,
   firstStudyDay,
   pendingFirst,
+  splitHistoryTasks,
   taskPageForIndex,
   taskRecordPage,
 } from "../../src/features/plan/calendarDisplay";
@@ -49,6 +50,12 @@ describe("复习日历", () => {
     const sorted = pendingFirst(rows, (t) => t.done);
     expect(sorted).toEqual([rows[1], rows[2], rows[0]]);
     expect(rows[0].done).toBe(true);
+  });
+  it("已完成任务归入历史记录，不进入待执行日历", () => {
+    const { scheduled, history } = splitHistoryTasks(rows, (t) => t.done);
+    expect(scheduled).toEqual([rows[1], rows[2]]);
+    expect(history).toEqual([rows[0]]);
+    expect(rows).toHaveLength(3);
   });
   it("61 项任务按每页 10 项分页，最后一页仅一项", () => {
     const tasks = Array.from({ length: 61 }, (_, i) => i + 1);

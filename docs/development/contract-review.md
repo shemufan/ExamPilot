@@ -97,6 +97,14 @@ API-13 保存全局可用时间。API-40 生成计划时才提供本次所选课
 
 API-22 与 API-23 复用自动生成的章节和标题归一化规则。不同请求产生同课同章同名冲突时返回 `409 INVALID_STATE`，同一幂等请求按原 `201` 重放。编辑保留移除的引用和每个修订的审计快照。复习范围内的有效变更递增规划输入版本，并提示复核。受影响任务键由计划存储提供，当前返回空列表。
 
+## CRV-14：测验单批输出长度与正文内部标识
+
+位置：interface-contracts.md §7.4 规定 `max_output_tokens` 默认 2048、Assessment 可设 4096；§6.5 答疑正文未禁止内部 chunk_id。
+
+影响：单批 10 道完整中文试题的 JSON 可能超过 4096 tokens 而截断，20 题整卷按两批执行时持续失败；部分答疑正文回显资料片段 UUID，影响阅读。
+
+处理：单批题量仍为 1–10，Assessment 请求的输出上限提高到 16384 tokens、超时 60 秒，并在 DeepSeek Flash 结构化请求中禁用 thinking 以保留输出预算；截断仍明确报 `MODEL_OUTPUT_INVALID`。答疑提示词禁止在正文输出内部标识，服务端在生成、工作流恢复和读取历史回答时剥离已知证据 `chunk_id`，`source_chunk_ids` 与来源链接保持不变。已完成任务不参与重排的契约不变，前端日历只展示待执行任务，已完成记录默认作为历史在日程与任务详情中单独查看。
+
 ## 已从完整示例确认的字段澄清
 
 - API-32第1557行明确isCorrect=null：QuestionResult保留必填boolean|null；valid题返回boolean，pending_review/invalid返回null。

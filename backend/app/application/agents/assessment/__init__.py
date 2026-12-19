@@ -33,7 +33,8 @@ async def generate_assessment(
         schema_version=batch.schema_version,
         messages=build_assessment_messages(batch, direct_sources),
         allowed_tools=[],
-        max_output_tokens=4096,
+        max_output_tokens=16384,
+        timeout_seconds=60,
     )
     return await generate_typed(
         model=model,

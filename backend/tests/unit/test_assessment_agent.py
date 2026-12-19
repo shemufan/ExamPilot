@@ -100,8 +100,8 @@ def test_assessment_keeps_allocations_and_direct_sources(ctx, batch, questions, 
     assert request.schema_version == "1.0"
     assert (request.temperature, request.timeout_seconds, request.max_output_tokens) == (
         0.2,
-        30,
-        4096,
+        60,
+        16384,
     )
     assert request.allowed_tools == []
     system, user = request.messages

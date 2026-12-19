@@ -152,12 +152,12 @@ class MaterialModel:
             "response_format": {"type": "json_object"},
             "stream": False,
         }
-        if (
-            schema_type in {KnowledgeOutput, PlanningOutput}
-            and urlsplit(endpoint).hostname == "api.deepseek.com"
-            and model_id in {"deepseek-flash", "deepseek-v4-flash", "deepseek-v4.1-flash"}
-        ):
-            # Reserve the finite completion budget and 30s timeout for the structured JSON.
+        if urlsplit(endpoint).hostname == "api.deepseek.com" and model_id in {
+            "deepseek-flash",
+            "deepseek-v4-flash",
+            "deepseek-v4.1-flash",
+        }:
+            # Reserve the finite completion budget for the structured JSON output.
             body["thinking"] = {"type": "disabled"}
         encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         # Count all request bytes and an allowance for server-side message framing.
@@ -235,6 +235,14 @@ class MaterialModel:
                     "知识点提取结果过长。",
                     True,
                     details={"reason": "knowledge_truncated"},
+                )
+            if choice["finish_reason"] == "length" and schema_type is AssessmentOutput:
+                logger.warning("assessment_output_truncated output_tokens=%d", usage.output_tokens)
+                raise ContractError(
+                    "MODEL_OUTPUT_INVALID",
+                    "测验题目超出输出长度。",
+                    True,
+                    details={"reason": "assessment_truncated"},
                 )
             if choice["finish_reason"] == "length" and schema_type is PlanningOutput:
                 logger.warning("planning_output_truncated output_tokens=%d", usage.output_tokens)

@@ -19,6 +19,7 @@ import {
   examEvents,
   firstStudyDay,
   pendingFirst,
+  splitHistoryTasks,
   taskPageForIndex,
   taskRecordPage,
 } from "./calendarDisplay";
@@ -158,7 +159,7 @@ const remoteDraft = ref<Schema["PlanDraft"] | null>(null);
 const openDrafts = ref<Schema["PlanDraftSummary"][]>([]);
 const remoteVersions = ref<Schema["PlanVersionSummary"][]>([]);
 const calendarRef = ref<InstanceType<typeof FullCalendar> | null>(null);
-const hideCompleted = ref(false);
+const showCompletedHistory = ref(false);
 const planCourseIds = ref<string[]>([]);
 const planNameInput = ref("");
 const chatMode = ref<ChatMode>("auto");
@@ -271,10 +272,8 @@ const visible = computed(() => {
   return confirmedTasks.value;
 });
 
-const calendarTasks = computed(() =>
-  hideCompleted.value
-    ? visible.value.filter((task) => !task.done)
-    : visible.value,
+const calendarTasks = computed(
+  () => splitHistoryTasks(visible.value, (task) => task.done).scheduled,
 );
 
 const selectedPlanCourses = computed(() =>
@@ -338,7 +337,9 @@ async function checkTime() {
 }
 
 const legend = computed(() =>
-  courses.value.filter((c) => visible.value.some((t) => t.courseId === c.id)),
+  courses.value.filter((c) =>
+    calendarTasks.value.some((t) => t.courseId === c.id),
+  ),
 );
 
 const initialScope = computed(() => {
@@ -553,7 +554,7 @@ async function openCalendarTask(key: string) {
     !filteredRemoteTasks.value.some((t) => t.taskKey === key)
   )
     taskListFilter.value = "all";
-  if (task.done) hideCompleted.value = false;
+  if (task.done) showCompletedHistory.value = true;
   const index = recordPage.value.current
     ? filteredRemoteTasks.value.findIndex((item) => item.taskKey === key)
     : sortedDetails.value.findIndex((item) => item.key === key);
@@ -702,7 +703,7 @@ function switchView(preview: boolean) {
   expandedTasks.value = false;
   collapsedTask.value = "";
   taskListFilter.value = "all";
-  hideCompleted.value = false;
+  showCompletedHistory.value = false;
   notice.value = "";
   error.value = "";
   clearDraftLink();
@@ -799,8 +800,8 @@ const activeStudyTasks = computed<Schema["StudyTask"][]>(() => {
   return (viewingHistory.value ?? remote.value)?.tasks ?? [];
 });
 
-const dailyTasks = computed(() =>
-  calendarTasks.value
+const dayTaskRows = computed(() =>
+  visible.value
     .filter(
       (item) => dateKey(new Date(item.start)) === dateKey(selectedDay.value),
     )
@@ -810,12 +811,32 @@ const dailyTasks = computed(() =>
       source: activeStudyTasks.value.find((t) => t.taskKey === item.key),
     })),
 );
-const chosenKey = computed(
-  () =>
-    dailyTasks.value.find((t) => t.item.key === selectedKey.value)?.item.key ??
-    dailyTasks.value.find((t) => !t.item.done)?.item.key ??
-    dailyTasks.value[0]?.item.key,
+const dailyTasks = computed(() =>
+  dayTaskRows.value.filter(({ item }) => !item.done),
 );
+const dailyHistory = computed(() =>
+  dayTaskRows.value.filter(({ item }) => item.done),
+);
+const agendaGroups = computed(() => {
+  const groups: {
+    key: string;
+    history: boolean;
+    rows: typeof dayTaskRows.value;
+  }[] = [];
+  if (dailyTasks.value.length)
+    groups.push({ key: "pending", history: false, rows: dailyTasks.value });
+  if (showCompletedHistory.value && dailyHistory.value.length)
+    groups.push({ key: "history", history: true, rows: dailyHistory.value });
+  return groups;
+});
+const chosenKey = computed(() => {
+  const rows = agendaGroups.value.flatMap((group) => group.rows);
+  return (
+    rows.find((t) => t.item.key === selectedKey.value)?.item.key ??
+    rows.find((t) => !t.item.done)?.item.key ??
+    rows[0]?.item.key
+  );
+});
 
 const agendaList = ref<HTMLElement>();
 
@@ -869,16 +890,10 @@ function colorClass(id: string) {
   );
 }
 
-const exams = computed(() =>
-  examEvents(
-    hideCompleted.value
-      ? courses.value.filter((course) => !isCourseExamExpired(course))
-      : courses.value,
-  ),
-);
+const exams = computed(() => examEvents(courses.value));
 const timeBounds = computed(() => {
   const range = calendarRange.value;
-  const tasks = [...visible.value, ...exams.value].filter(
+  const tasks = [...calendarTasks.value, ...exams.value].filter(
     (t) =>
       !range ||
       (Date.parse(t.start) < range.end && Date.parse(t.end) > range.start),
@@ -3976,7 +3991,7 @@ const draftSummary = computed(() => {
             <span class="sem-chip sem-practice"><i />专项练习</span>
             <span class="sem-chip sem-diagnostic"><i />可选诊断</span>
             <span class="sem-chip sem-conflict"><i />冲突/逾期</span>
-            <span class="sem-chip sem-completed"><i />已完成</span>
+            <span class="sem-chip sem-completed"><i />已完成历史</span>
             <span
               v-if="exams.length"
               class="exam-legend"
@@ -3994,10 +4009,10 @@ const draftSummary = computed(() => {
             <button
               class="legend-toggle"
               role="switch"
-              :aria-checked="hideCompleted"
-              @click="hideCompleted = !hideCompleted"
+              :aria-checked="showCompletedHistory"
+              @click="showCompletedHistory = !showCompletedHistory"
             >
-              <em />隐藏已完成
+              <em />显示已完成历史
             </button>
           </div>
 
@@ -4067,7 +4082,7 @@ const draftSummary = computed(() => {
             class="ep-empty"
             role="status"
           >
-            当前已屏蔽全部已完成任务。
+            当前计划暂无待执行任务，已完成记录见任务详情。
           </p>
 
           <details
@@ -4791,12 +4806,24 @@ const draftSummary = computed(() => {
                 <h3>{{ isToday ? "今日" : "当日" }}任务</h3>
                 <small class="ep-muted">{{ dayLabel }}</small>
               </header>
-              <p v-if="!dailyTasks.length" class="ep-muted">
+              <p v-if="!agendaGroups.length" class="ep-muted">
                 {{
                   loading
                     ? "正在加载…"
-                    : "当天暂无排定任务，点击日历其他日期查看。"
+                    : !showCompletedHistory && dailyHistory.length
+                      ? `当天暂无待执行任务，有 ${dailyHistory.length} 项已完成历史记录。`
+                      : "当天暂无排定任务，点击日历其他日期查看。"
                 }}
+                <button
+                  v-if="
+                    !loading && !showCompletedHistory && dailyHistory.length
+                  "
+                  type="button"
+                  class="ep-btn-sm"
+                  @click="showCompletedHistory = true"
+                >
+                  显示已完成历史
+                </button>
               </p>
               <div
                 v-else
@@ -4804,123 +4831,132 @@ const draftSummary = computed(() => {
                 :key="dateKey(selectedDay)"
                 class="ep-scroll-list agenda-list"
               >
-                <div
-                  v-for="{ item, source } in dailyTasks"
-                  :key="item.key"
-                  class="agenda-item"
-                  :class="[
-                    colorClass(item.courseId),
-                    { picked: item.key === chosenKey },
-                  ]"
-                >
-                  <button
-                    class="agenda-pick"
-                    :aria-expanded="
-                      item.key === chosenKey && collapsedTask !== item.key
-                    "
-                    @click="
-                      collapsedTask =
-                        item.key === chosenKey && collapsedTask !== item.key
-                          ? item.key
-                          : '';
-                      selectedKey = item.key;
-                    "
-                  >
-                    <i /><strong>{{ item.title }}</strong
-                    ><small
-                      >{{ clock(item.start) }} – {{ clock(item.end) }} ·
-                      {{ taskKindLabel(item.kind) }}</small
-                    >
-                    <span>{{
-                      item.done
-                        ? "已完成"
-                        : showDraft
-                          ? "草案"
-                          : source
-                            ? taskStatusLabels[source.status]
-                            : "待复习"
-                    }}</span>
-                  </button>
+                <template v-for="group in agendaGroups" :key="group.key">
+                  <p v-if="group.history" class="agenda-history-title">
+                    <strong>已完成历史记录</strong>
+                    <small>保留原完成时间，不参与当前排程</small>
+                  </p>
                   <div
-                    v-if="item.key === chosenKey && collapsedTask !== item.key"
-                    class="agenda-expanded"
+                    v-for="{ item, source } in group.rows"
+                    :key="item.key"
+                    class="agenda-item"
+                    :data-completed="item.done ? 'true' : undefined"
+                    :class="[
+                      colorClass(item.courseId),
+                      { picked: item.key === chosenKey },
+                    ]"
                   >
-                    <p
-                      v-if="source?.reason || item.reason"
-                      class="agenda-reason"
+                    <button
+                      class="agenda-pick"
+                      :aria-expanded="
+                        item.key === chosenKey && collapsedTask !== item.key
+                      "
+                      @click="
+                        collapsedTask =
+                          item.key === chosenKey && collapsedTask !== item.key
+                            ? item.key
+                            : '';
+                        selectedKey = item.key;
+                      "
                     >
-                      {{ source?.reason || item.reason }}
-                    </p>
-                    <div class="ep-actions">
-                      <RouterLink
-                        v-if="source && source.kind === 'practice'"
-                        class="ep-button primary ep-btn-sm"
-                        :to="{
-                          path: '/assessment',
-                          query: { course: source.courseId, kind: 'retest' },
-                        }"
-                        >去定向练习</RouterLink
+                      <i /><strong>{{ item.title }}</strong
+                      ><small
+                        >{{ clock(item.start) }} – {{ clock(item.end) }} ·
+                        {{ taskKindLabel(item.kind) }}</small
                       >
-                      <button
-                        v-else-if="
-                          source &&
-                          !showDraft &&
-                          !viewingHistory &&
-                          source.kind !== 'optional_diagnostic'
-                        "
-                        type="button"
-                        class="primary ep-btn-sm"
-                        @click="inspectTask(source.taskKey)"
+                      <span>{{
+                        item.done
+                          ? "已完成"
+                          : showDraft
+                            ? "草案"
+                            : source
+                              ? taskStatusLabels[source.status]
+                              : "待复习"
+                      }}</span>
+                    </button>
+                    <div
+                      v-if="
+                        item.key === chosenKey && collapsedTask !== item.key
+                      "
+                      class="agenda-expanded"
+                    >
+                      <p
+                        v-if="source?.reason || item.reason"
+                        class="agenda-reason"
                       >
-                        打开复习资料
-                      </button>
-                      <RouterLink
-                        v-else-if="source && taskReading(source)"
-                        class="ep-button primary ep-btn-sm"
-                        :to="taskReading(source)!"
-                        >打开复习资料</RouterLink
-                      >
-                      <button
-                        v-if="
-                          source &&
-                          !showDraft &&
-                          !viewingHistory &&
-                          canStudy(source) &&
-                          !item.done
-                        "
-                        class="ep-btn-sm"
-                        :disabled="busy"
-                        @click="handleRemoteTaskProgress(source, 'completed')"
-                      >
-                        标为已完成
-                      </button>
-                      <button
-                        v-else-if="
-                          source?.undoCompletion &&
-                          !showDraft &&
-                          !viewingHistory
-                        "
-                        class="ep-btn-sm"
-                        :disabled="busy"
-                        @click="
-                          handleRemoteTaskProgress(
-                            source,
-                            source.undoCompletion.status,
-                          )
-                        "
-                      >
-                        撤销完成
-                      </button>
-                      <button
-                        type="button"
-                        class="ep-btn-sm"
-                        @click="inspectTask(item.key)"
-                      >
-                        详情
-                      </button>
+                        {{ source?.reason || item.reason }}
+                      </p>
+                      <div class="ep-actions">
+                        <RouterLink
+                          v-if="source && source.kind === 'practice'"
+                          class="ep-button primary ep-btn-sm"
+                          :to="{
+                            path: '/assessment',
+                            query: { course: source.courseId, kind: 'retest' },
+                          }"
+                          >去定向练习</RouterLink
+                        >
+                        <button
+                          v-else-if="
+                            source &&
+                            !showDraft &&
+                            !viewingHistory &&
+                            source.kind !== 'optional_diagnostic'
+                          "
+                          type="button"
+                          class="primary ep-btn-sm"
+                          @click="inspectTask(source.taskKey)"
+                        >
+                          打开复习资料
+                        </button>
+                        <RouterLink
+                          v-else-if="source && taskReading(source)"
+                          class="ep-button primary ep-btn-sm"
+                          :to="taskReading(source)!"
+                          >打开复习资料</RouterLink
+                        >
+                        <button
+                          v-if="
+                            source &&
+                            !showDraft &&
+                            !viewingHistory &&
+                            canStudy(source) &&
+                            !item.done
+                          "
+                          class="ep-btn-sm"
+                          :disabled="busy"
+                          @click="handleRemoteTaskProgress(source, 'completed')"
+                        >
+                          标为已完成
+                        </button>
+                        <button
+                          v-else-if="
+                            source?.undoCompletion &&
+                            !showDraft &&
+                            !viewingHistory
+                          "
+                          class="ep-btn-sm"
+                          :disabled="busy"
+                          @click="
+                            handleRemoteTaskProgress(
+                              source,
+                              source.undoCompletion.status,
+                            )
+                          "
+                        >
+                          撤销完成
+                        </button>
+                        <button
+                          type="button"
+                          class="ep-btn-sm"
+                          @click="inspectTask(item.key)"
+                        >
+                          详情
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
+                </template>
               </div>
             </div>
 
@@ -6080,6 +6116,30 @@ const draftSummary = computed(() => {
   font-size: 12px;
   color: var(--muted);
   line-height: 1.5;
+}
+.agenda-history-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 14px 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.agenda-history-title strong {
+  color: var(--text);
+  font-size: 13px;
+}
+.agenda-item[data-completed="true"] {
+  background: var(--surface-alt);
+  color: var(--muted);
+}
+.agenda-item[data-completed="true"] .agenda-pick strong {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.agenda-item[data-completed="true"] .agenda-pick span {
+  color: var(--muted);
 }
 
 /* Shared Draft / Dialog / Banner Styles */

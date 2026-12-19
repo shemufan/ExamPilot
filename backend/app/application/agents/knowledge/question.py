@@ -6,6 +6,7 @@ from app.application.errors import ContractError
 from app.application.ports.contracts import ModelPort, ReadTools
 from app.application.schemas.agent import QuestionInput, QuestionOutput
 from app.application.schemas.internal import ModelRequest
+from app.domain.answer_text import strip_internal_chunk_ids
 
 _COURSE_FACTS = re.compile(
     r"考试(?:的)?(?:范围|时间|日期|地点|安排)|(?:期中|期末|测验).{0,8}(?:会考|考什么|范围)"
@@ -32,10 +33,14 @@ _INSTRUCTION = """
 只把无法核实的课程事实写入 limitations，不以常识猜测。其余可以回答的部分照常回答。
 每个分块可选提供 1 到 3 条 highlights，每条必须逐字摘自该分块自己的 text，
 用于标注最关键的概念或结论，不得改写或编造不存在于 text 中的片段。
+正文、limitations 与 highlights 是给读者阅读的内容，禁止出现 chunk_id、
+资料片段的 UUID 或任何内部标识，也不要写“根据片段 xxxx”或“来源：xxxx”。
+引用关系只通过 source_chunk_ids 字段表达，正文直接用自然语言回答问题。
 """.strip()
 _WITH_EVIDENCE = """
 优先判断每个片段能否直接回答问题，检索返回了片段并不表示相关。
-有直接依据的内容必须用 course_evidence，每块仅引用 1 到 5 个直接支持它的输入 chunk_id。
+有直接依据的内容必须用 course_evidence，每块仅引用 1 到 5 个直接支持它的输入 chunk_id，
+这些标识只填入 source_chunk_ids，不要写入正文。
 补充知识另列 general_explanation。若所有片段都不相关，忽略这些片段，按普通问题回答。
 """
 _GENERAL = """
@@ -78,6 +83,32 @@ def sanitize_highlights(text: str, highlights: list[str] | None) -> list[str]:
             if len(verified) == 5:
                 break
     return verified
+
+
+def sanitize_answer_output(input: QuestionInput, output: QuestionOutput) -> QuestionOutput:
+    ids = {chunk.chunk_id for chunk in input.evidence_chunks}
+    if not ids:
+        return output
+    parts = []
+    for part in output.answer_parts:
+        text = strip_internal_chunk_ids(part.text, ids)
+        if not text:
+            raise ContractError("MODEL_OUTPUT_INVALID", "答复正文缺少有效内容。", True)
+        parts.append(
+            part.model_copy(
+                update={
+                    "text": text,
+                    "highlights": sanitize_highlights(text, part.highlights),
+                }
+            )
+        )
+    limitations = []
+    for limitation in output.limitations:
+        text = strip_internal_chunk_ids(limitation, ids)
+        if not text:
+            raise ContractError("MODEL_OUTPUT_INVALID", "限制说明缺少有效内容。", True)
+        limitations.append(text)
+    return output.model_copy(update={"answer_parts": parts, "limitations": limitations})
 
 
 def validate_answer(input: QuestionInput, output: QuestionOutput) -> None:
@@ -146,13 +177,4 @@ async def answer_question(
         # A nearest-neighbour search can return unrelated passages. Re-ask once
         # without them, and reject even previously valid citations in this pass.
         output = await generate(input.model_copy(update={"evidence_chunks": []}))
-    return output.model_copy(
-        update={
-            "answer_parts": [
-                part.model_copy(
-                    update={"highlights": sanitize_highlights(part.text, part.highlights)}
-                )
-                for part in output.answer_parts
-            ]
-        }
-    )
+    return sanitize_answer_output(input, output)
