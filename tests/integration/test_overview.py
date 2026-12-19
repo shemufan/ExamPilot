@@ -122,6 +122,7 @@ def test_overview_uses_the_users_day_and_current_plan_progress(database_url, tmp
                     "courseIds": courses,
                     "basePlanVersionId": None,
                     "consentId": consent,
+                    "userInstruction": "关闭自动休息",
                     "idempotencyKey": "overview_plan",
                 },
             )

@@ -268,9 +268,10 @@ def test_scope_changes_flag_pending_tasks_and_preserve_the_active_plan(database_
                 ),
                 200,
             )["plan"]
-            completed, remaining = [
-                task for task in version["tasks"] if task["courseId"] == course_id
-            ]
+            course_tasks = [task for task in version["tasks"] if task["courseId"] == course_id]
+            completed, *remaining = course_tasks
+            assert remaining
+            remaining_keys = sorted(task["taskKey"] for task in remaining)
             marked = _assert_status(
                 await client.patch(
                     f"/api/plans/current/tasks/{completed['taskKey']}/progress",
@@ -315,7 +316,7 @@ def test_scope_changes_flag_pending_tasks_and_preserve_the_active_plan(database_
             assert replaced["inputRevision"] == marked["inputRevision"] + 1
             assert replaced["planImpact"] == {
                 "reviewSuggested": True,
-                "affectedTaskKeys": [remaining["taskKey"]],
+                "affectedTaskKeys": remaining_keys,
                 "reasons": ["PLANNING_INPUT_CHANGED"],
             }
 
@@ -365,6 +366,6 @@ def test_scope_changes_flag_pending_tasks_and_preserve_the_active_plan(database_
             replan = _assert_status(await client.get(replan_url), 200)
             assert all(task["courseId"] != course_id for task in replan["tasks"])
             removed = [item["taskKey"] for item in replan["diff"] if item["change"] == "removed"]
-            assert removed == [remaining["taskKey"]]
+            assert sorted(removed) == remaining_keys
 
     asyncio.run(exercise())
