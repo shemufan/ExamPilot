@@ -62,3 +62,29 @@ export function taskRecordPage<T>(records: readonly T[], requested: number) {
     items: records.slice(start, start + recordsPerPage),
   };
 }
+
+// FullCalendar interpolates event coordinates within each half-hour row.
+// Enlarge only rows touched by short tasks, keeping all days on a common axis.
+export function calendarSlotHeights(
+  tasks: readonly { start: string; end: string }[],
+  range: { start: number; end: number } | null,
+) {
+  const heights = Array<number>(48).fill(36);
+  for (const task of tasks) {
+    const start = Date.parse(task.start),
+      end = Date.parse(task.end);
+    const minutes = (end - start) / 60000;
+    if (
+      !(minutes > 0 && minutes < 45) ||
+      (range && (end <= range.start || start >= range.end))
+    )
+      continue;
+    const date = new Date(start);
+    const first = date.getHours() * 60 + date.getMinutes();
+    const height = Math.ceil((58 * 30) / Math.max(5, minutes));
+    for (let i = Math.floor(first / 30); i * 30 < first + minutes; i++) {
+      heights[i % 48] = Math.max(heights[i % 48], height);
+    }
+  }
+  return heights;
+}

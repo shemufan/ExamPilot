@@ -9,7 +9,7 @@ from app.application.schemas.api.generated import (
     ModelConsent,
 )
 from app.application.services.model_consents import ModelConsentService
-from app.domain.contract_types import ConsentStatus, Identifier
+from app.domain.contract_types import ConsentPurpose, ConsentStatus, Identifier
 from app.entrypoints.api.dependencies import (
     SESSION_WRITE_HEADERS,
     AccountSessionRequest,
@@ -77,6 +77,7 @@ async def revoke_model_consent(
     account_session: Annotated[AccountSessionRequest, Depends(get_account_session_request)],
     csrf_token: Annotated[str | None, Depends(get_csrf_header)],
     service: Annotated[ModelConsentService, Depends(get_model_consent_service)],
+    purpose: Annotated[ConsentPurpose | None, Query()] = None,
 ) -> Response:
-    await service.revoke(account_session.token_hash, csrf_token, consent_id)
+    await service.revoke(account_session.token_hash, csrf_token, consent_id, purpose)
     return Response(status_code=204, headers={"Cache-Control": "no-store"})

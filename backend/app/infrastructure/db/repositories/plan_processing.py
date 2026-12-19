@@ -25,10 +25,11 @@ from app.domain.scheduling.schemas import (
 from app.infrastructure.db.models.job import JobRow
 from app.infrastructure.db.models.material_result import MaterialCheckpointRow
 from app.infrastructure.db.models.plan import PlanDraftRow
+from app.infrastructure.db.models.preferences import PreferencesRow
 from app.infrastructure.db.models.user import UserRow
 from app.infrastructure.db.repositories.material_jobs import PostgresMaterialJobs
 
-from .plan_data import Timing, load_scope, schedule_input, timestamp
+from .plan_data import Timing, load_scope, schedule_input, timestamp, with_rhythm
 from .plans import new_draft
 
 _STAGE = "generate_tasks"
@@ -107,6 +108,8 @@ class PostgresPlanProcessing:
             if input != PlanningInput.model_validate_json(dumps(detail.snapshot)):
                 raise ContractError("INPUT_CHANGED", "候选任务的规划快照已变化。")
             scope = await load_scope(database, ctx.user_id, detail.course_ids)
+            preferences = await database.get(PreferencesRow, ctx.user_id)
+            sprint = preferences.auto_sprint_days if preferences else 3
         scores = {item.knowledge_point_id: item.score for item in input.mastery}
         keys = {
             task.local_key: task.existing_task_key or str(uuid5(UUID(ctx.job_id), task.local_key))
@@ -138,7 +141,7 @@ class PostgresPlanProcessing:
                     else "SOURCE_UNAVAILABLE",
                 )
             )
-        return schedule_input(
+        data = schedule_input(
             [
                 ScheduleCourse(
                     course_id=course.course_id, exam_at=course.exam_at, priority=course.priority
@@ -149,6 +152,10 @@ class PostgresPlanProcessing:
             input.now_at,
             tasks,
             input.completed_tasks,
+        )
+
+        return with_rhythm(
+            data, scope, input.preferred_task_minutes, sprint, input.user_instruction
         )
 
     async def check_job(self, ctx: JobContext) -> None:

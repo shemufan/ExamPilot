@@ -102,6 +102,36 @@ export const PLAN_JOB_STAGE_ORDER = [
 
 export type PlanJobStage = (typeof PLAN_JOB_STAGE_ORDER)[number];
 
+type StageEntry = {
+  stage: string;
+  title: string;
+  detail: string;
+  done: boolean;
+};
+
+// Rebuild from the current server stage so polling, retries and restored chats
+// cannot accumulate duplicate rows or leave later stages marked complete.
+export function planningHistory(
+  previous: readonly StageEntry[],
+  stage: string,
+  courses: readonly string[],
+  instruction?: string,
+  finished = false,
+): StageEntry[] {
+  const order: readonly string[] = PLAN_JOB_STAGE_ORDER;
+  const index = order.indexOf(stage);
+  const route = previous.find((entry) => entry.stage === "route_intent");
+  const steps = index < 0 ? [stage] : order.slice(0, index + 1);
+  return [
+    ...(route && stage !== "route_intent" ? [{ ...route, done: true }] : []),
+    ...steps.map((key) => ({
+      stage: key,
+      ...describePlanningStage(key, courses, instruction),
+      done: finished || key !== stage,
+    })),
+  ];
+}
+
 export function describePlanningStage(
   stage: string,
   courseNames: readonly string[],
@@ -127,7 +157,7 @@ export function describePlanningStage(
       };
     case "generate_tasks":
       return {
-        title: "AI 规划智能体分析并编排候选任务",
+        title: "整理复习任务与依赖关系",
         detail: userInstruction?.trim()
           ? `正在结合你的诉求「${userInstruction.trim().slice(0, 48)}${userInstruction.trim().length > 48 ? "…" : ""}」权衡优先级、时长与先修依赖`
           : "正在根据考期紧迫度与掌握度差距，拆解复习/练习任务并构建依赖关系",

@@ -117,9 +117,7 @@ async def require_material_consent(
     if (
         consent is None
         or consent.user_id != user_id
-        or consent.purpose != "material_processing"
-        or consent.course_ids != [course_id]
-        or set(consent.data_categories) != {"course_text", "source_metadata"}
+        or not consent.covers("material_processing", [course_id])
         or consent.expires_at <= now
     ):
         raise ContractError("MODEL_CONSENT_REQUIRED", "请先授权处理该课程资料。", details=details)

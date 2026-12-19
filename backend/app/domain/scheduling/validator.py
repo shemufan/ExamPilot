@@ -4,6 +4,7 @@ from datetime import UTC, date
 from app.domain.contract_types import ViolationCode
 
 from .constraints import MINUTE, ScheduleConstraints, covered, overlaps
+from .rhythm import REST
 from .schemas import Placement, ScheduleInput, ValidationResult, Violation
 
 
@@ -65,6 +66,19 @@ def validate_schedule(data: ScheduleInput, placements: list[Placement]) -> Valid
             users_by_day[day].add(key)
 
     ordered = sorted((start, end, key) for key, (start, end) in intervals.items() if key in tasks)
+    if data.focus_minutes:
+        previous = None
+        streak = []
+        minutes = 0
+        for start, end, key in ordered:
+            if previous is None or start - previous >= REST:
+                streak = []
+                minutes = 0
+            streak.append(key)
+            minutes += (end - start) // MINUTE
+            if len(streak) > 1 and minutes > data.focus_minutes:
+                record("FIXED_SLOT_CONFLICT", *streak)
+            previous = end
     for index, (_, end, key) in enumerate(ordered):
         for next_start, _, next_key in ordered[index + 1 :]:
             if next_start >= end:

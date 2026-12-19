@@ -152,15 +152,30 @@ def test_availability_reports_only_conflicts_added_by_the_write(database_url, tm
             completed, affected, *_ = version["tasks"]
             await _complete_task(owner, headers, version, completed)
             plan_date = datetime.fromisoformat(affected["startAt"]).date()
+            day_pending = {
+                task["taskKey"]
+                for task in version["tasks"]
+                if task["taskKey"] != completed["taskKey"]
+                and datetime.fromisoformat(task["startAt"]).date() == plan_date
+            }
+            expected_affected = sorted(
+                task["taskKey"]
+                for task in version["tasks"]
+                if task["taskKey"] != completed["taskKey"]
+                and (
+                    task["taskKey"] in day_pending
+                    or any(dep in day_pending for dep in task.get("dependencyTaskKeys", []))
+                )
+            )
             excluded_slot = {
                 "date": plan_date.isoformat(),
-                "slots": [{"start": "09:00", "end": "09:30"}, {"start": "10:00", "end": "12:00"}],
+                "slots": [],
             }
             restrictive = {**availability, "revision": 1, "dateOverrides": [excluded_slot]}
             narrowed = _assert_status(
                 await owner.put("/api/availability", headers=headers, json=restrictive), 200
             )
-            assert narrowed["planImpact"] == _impact([affected["taskKey"]])
+            assert narrowed["planImpact"] == _impact(expected_affected)
             unchanged = _assert_status(
                 await owner.put(
                     "/api/availability",
@@ -176,8 +191,11 @@ def test_availability_reports_only_conflicts_added_by_the_write(database_url, tm
             assert unchanged["planImpact"] == _impact([])
 
             # Persist a different configuration while leaving the existing conflict intact.
+            last_task_date = max(
+                datetime.fromisoformat(task["startAt"]).date() for task in version["tasks"]
+            )
             unrelated = {
-                "date": (plan_date + timedelta(days=1)).isoformat(),
+                "date": (last_task_date + timedelta(days=1)).isoformat(),
                 "slots": [],
             }
             later_day = _assert_status(
@@ -202,7 +220,7 @@ def test_availability_reports_only_conflicts_added_by_the_write(database_url, tm
                     json={
                         **restrictive,
                         "revision": later_day["availability"]["revision"],
-                        "dateOverrides": [{**excluded_slot, "dailyLimitMinutes": 20}],
+                        "dailyLimitMinutes": 5,
                     },
                 ),
                 200,
@@ -254,12 +272,15 @@ def test_course_delete_impact_invalidates_preview_after_task_completion(database
         ):
             courses, _, consent = await _world(runtime, owner, headers, course)
             version = await _publish_plan(runtime, owner, other, headers, courses, consent)
-            completed, pending = [task for task in version["tasks"] if task["courseId"] == course]
+            course_tasks = [task for task in version["tasks"] if task["courseId"] == course]
+            completed, *pending = course_tasks
+            assert pending
+            pending_keys = sorted(task["taskKey"] for task in pending)
             path = f"/api/courses/{course}"
             preview_path = f"{path}/delete-preview"
             preview = _assert_status(await owner.get(preview_path), 200)
-            assert preview["affectedTaskKeys"] == sorted([completed["taskKey"], pending["taskKey"]])
-            assert preview["counts"]["affectedTasks"] == 2
+            assert preview["affectedTaskKeys"] == sorted(task["taskKey"] for task in course_tasks)
+            assert preview["counts"]["affectedTasks"] == len(course_tasks)
             assert (await other.get(preview_path)).status_code == 404
 
             await _complete_task(owner, headers, version, completed)
@@ -278,8 +299,8 @@ def test_course_delete_impact_invalidates_preview_after_task_completion(database
             assert (await owner.get(path)).status_code == 200
 
             refreshed = _assert_status(await owner.get(preview_path), 200)
-            assert refreshed["counts"]["affectedTasks"] == 1
-            assert refreshed["affectedTaskKeys"] == [pending["taskKey"]]
+            assert refreshed["counts"]["affectedTasks"] == len(pending)
+            assert refreshed["affectedTaskKeys"] == pending_keys
             confirmation = {
                 **headers,
                 "X-Delete-Token": refreshed["deleteToken"],
@@ -287,13 +308,15 @@ def test_course_delete_impact_invalidates_preview_after_task_completion(database
             }
             removed = _assert_status(await owner.delete(path, headers=confirmation), 200)
             assert removed["counts"] == refreshed["counts"]
-            assert removed["planImpact"] == _impact([pending["taskKey"]])
+            assert removed["planImpact"] == _impact(pending_keys)
             assert _assert_status(await owner.delete(path, headers=confirmation), 200) == removed
             current = _assert_status(await owner.get("/api/plans/current"), 200)["plan"]
             assert current["id"] == version["id"] and _timing(current) == _timing(version)
             after = {task["taskKey"]: task for task in current["tasks"]}
             assert after[completed["taskKey"]]["status"] == "completed"
-            assert after[pending["taskKey"]]["executionState"] == "unavailable"
+            assert all(
+                after[task["taskKey"]]["executionState"] == "unavailable" for task in pending
+            )
 
     asyncio.run(exercise())
 
@@ -373,7 +396,8 @@ def test_material_delete_reports_lost_references_and_retains_alternatives(databa
             stale = _assert_status(await owner.delete(path, headers=old_confirmation), 409)
             assert stale["error"]["code"] == "DELETE_PREVIEW_STALE"
             preview = _assert_status(await owner.get(f"{path}/delete-preview"), 200)
-            assert preview["counts"]["affectedTasks"] == 2
+            assert preview["counts"]["affectedTasks"] == len(keys)
+            assert len(keys) >= 2
             assert preview["affectedTaskKeys"] == sorted(keys)
             assert (await other.get(f"{path}/delete-preview")).status_code == 404
 

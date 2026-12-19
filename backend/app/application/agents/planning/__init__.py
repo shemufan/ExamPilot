@@ -56,7 +56,8 @@ async def generate_plan(
 
     scope = validate_scope(snapshot, allowed_new_points=allowed_new_points)
     if repair_batch and (
-        snapshot.mode != "initial"
+        snapshot.remaining_tasks
+        or snapshot.completed_tasks
         or len(snapshot.courses) != 1
         or set(snapshot.required_knowledge_point_ids) != scope.points.keys()
     ):
@@ -99,6 +100,11 @@ async def generate_plan(
                 not in {"planning_truncated", "planning_invalid_structure"}
             ):
                 raise
+            if snapshot.mode == "replan" and error.details.get("reason") == "planning_truncated":
+                # No second generation of the same oversized delta. Rebuild only this
+                # validated batch, then apply the normal scope and coverage checks.
+                output = rebuild_review_batch(snapshot)
+                break
             issue = "输出过长或结构不完整。"
         else:
             try:

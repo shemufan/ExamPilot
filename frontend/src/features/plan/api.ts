@@ -4,6 +4,7 @@ import type { components } from "../../types/api.generated";
 import { ensureCsrfToken } from "../../workspace/session";
 import { findActiveConsent } from "../consents/data";
 
+import { planningInstruction } from "../assessment/memory";
 type Schema = components["schemas"];
 
 export function getCurrentPlan() {
@@ -31,6 +32,17 @@ export function getPlanVersion(id: string) {
   );
 }
 
+export class PlanConsentRequired extends Error {
+  constructor() {
+    super("当前没有覆盖所选课程的计划生成授权。");
+  }
+}
+async function requirePlanningConsent(courseIds: string[]) {
+  const consent = await findActiveConsent("plan_generation", courseIds);
+  if (!consent) throw new PlanConsentRequired();
+  return consent;
+}
+
 export async function requestInitialPlan(
   courseIds: string[],
   idempotencyKey: string,
@@ -40,12 +52,9 @@ export async function requestInitialPlan(
   } = {},
 ) {
   const csrfToken = await ensureCsrfToken();
-  const consent = await findActiveConsent("plan_generation", courseIds);
-  if (!consent) {
-    throw new Error("所选课程尚无有效的计划规划授权，请先前往“模型授权”开通。");
-  }
+  const consent = await requirePlanningConsent(courseIds);
   const planName = options.planName?.trim();
-  const userInstruction = options.userInstruction?.trim();
+  const userInstruction = planningInstruction(options.userInstruction);
   const payload: Schema["InitialPlanRequest"] = {
     mode: "initial",
     courseIds,
@@ -73,12 +82,9 @@ export async function requestReplan(
   } = {},
 ) {
   const csrfToken = await ensureCsrfToken();
-  const consent = await findActiveConsent("plan_generation", courseIds);
-  if (!consent) {
-    throw new Error("所选课程尚无有效的计划规划授权，请先前往“模型授权”开通。");
-  }
+  const consent = await requirePlanningConsent(courseIds);
   const planName = options.planName?.trim();
-  const userInstruction = options.userInstruction?.trim();
+  const userInstruction = planningInstruction(options.userInstruction);
   const payload: Schema["ReplanRequest"] = {
     mode: "replan",
     courseIds,

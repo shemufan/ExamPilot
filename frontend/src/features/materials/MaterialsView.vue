@@ -1052,10 +1052,7 @@ const statuses = {
               ><UploadFilled aria-hidden="true"
             /></span>
             <div>
-              <strong>上传新资料</strong
-              ><span class="ep-muted"
-                >每批最多 5 份 PDF · 每份 ≤ 20 MiB · ≤ 50 页</span
-              >
+              <strong>上传新资料</strong>
             </div>
             <button
               type="button"
@@ -1144,7 +1141,7 @@ const statuses = {
           >
             <span>已保留选择，可授权后直接上传。</span
             ><button type="button" @click="uploadConsent?.open()">
-              创建课程授权
+              开启 AI 智能学习服务
             </button>
           </div>
         </form>
@@ -1245,7 +1242,7 @@ const statuses = {
                         needsConsent: false,
                       }
                     "
-                    >为当前课程补授权</ConsentAction
+                    >开启 AI 智能学习服务</ConsentAction
                   >
                 </div>
                 <div class="ep-actions">

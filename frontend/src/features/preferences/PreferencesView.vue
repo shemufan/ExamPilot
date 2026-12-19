@@ -21,6 +21,11 @@ import {
 import { useSession } from "../../workspace/session";
 import { showToast } from "../../workspace/toast";
 
+import { reviewOptions, saveOptions } from "../assessment/memory";
+const options = ref({ ...reviewOptions.value });
+watch(reviewOptions, (value) => {
+  options.value = { ...value };
+});
 const props = defineProps<{ embedded?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const { user } = useSession();
@@ -69,7 +74,11 @@ const appearanceOptions = [
   { value: "dark", label: "夜间" },
   { value: "system", label: "跟随系统" },
 ] as const;
-const dirty = computed(() => Object.keys(changedFields()).length > 0);
+const dirty = computed(
+  () =>
+    Object.keys(changedFields()).length > 0 ||
+    JSON.stringify(options.value) !== JSON.stringify(reviewOptions.value),
+);
 const leaveDialog = ref<HTMLDialogElement>();
 const form = ref<HTMLFormElement>();
 let resolveLeave: ((ok: boolean) => void) | undefined;
@@ -114,6 +123,7 @@ async function save() {
     try {
       const result = await savePreferencesRemote(payload);
       if (!result) return;
+      saveOptions(options.value);
       showToast("偏好设置已保存");
       if (props.embedded) emit("close");
       else saved.value = true;
@@ -124,6 +134,7 @@ async function save() {
   }
 
   update(payload);
+  saveOptions(options.value);
   showToast("偏好设置已保存");
   if (props.embedded) emit("close");
   else saved.value = true;
@@ -352,6 +363,40 @@ function adjust(days: number) {
             }}<strong><Right class="ep-icon" />配置时段</strong></RouterLink
           >
         </div>
+        <div class="review-options">
+          <label
+            >自动安排休息<input
+              type="checkbox"
+              role="switch"
+              v-model="options.breaks"
+            /><small
+              >累计学习 {{ draft.preferredTaskMinutes }} 分钟后休息 10
+              分钟，切换课程继续累计。</small
+            ></label
+          >
+          <label
+            >学习后测验<input
+              type="checkbox"
+              role="switch"
+              v-model="options.quiz"
+            /><small
+              >完成任务后，使用已授权的课程资料生成 3～5
+              道题并提供错题解析。</small
+            ></label
+          >
+          <label
+            >智能间隔复习<input
+              type="checkbox"
+              role="switch"
+              v-model="options.spaced"
+            /><small
+              >根据测验表现建议复习日期，确认草案后更新日历。</small
+            ></label
+          >
+          <small
+            >以上三个开关按账号保存在此浏览器。排程选项用于新生成的方案，不改变已发布计划。</small
+          >
+        </div>
       </section>
       <footer>
         <span role="status">{{
@@ -372,6 +417,43 @@ function adjust(days: number) {
   </div>
 </template>
 <style scoped>
+.review-options {
+  display: grid;
+  gap: 13px;
+  margin-top: 16px;
+}
+.review-options label {
+  display: grid;
+  grid-template-columns: 8em 40px 1fr;
+  gap: 12px;
+  align-items: center;
+}
+.review-options input {
+  appearance: none;
+  border-radius: 16px;
+  width: 34px;
+  height: 20px;
+  border: 0;
+  background: #8996aa;
+  cursor: pointer;
+  padding: 3px;
+  margin: 0;
+}
+.review-options input:checked {
+  background: var(--accent-fill);
+}
+.review-options input:before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  background: white;
+  border-radius: 100%;
+}
+.review-options input:checked:before {
+  margin-left: auto;
+}
+
 .prefs {
   max-width: 1020px;
   margin: auto;

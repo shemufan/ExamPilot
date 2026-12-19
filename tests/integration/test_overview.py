@@ -122,6 +122,7 @@ def test_overview_uses_the_users_day_and_current_plan_progress(database_url, tmp
                     "courseIds": courses,
                     "basePlanVersionId": None,
                     "consentId": consent,
+                    "userInstruction": "关闭自动休息",
                     "idempotencyKey": "overview_plan",
                 },
             )
@@ -154,13 +155,29 @@ def test_overview_uses_the_users_day_and_current_plan_progress(database_url, tmp
                 ),
                 200,
             )["plan"]
+            yesterday_only = [
+                task
+                for task in confirmed["tasks"]
+                if datetime.fromisoformat(task["endAt"]).astimezone(zone) <= midnight
+            ]
+            expected_today = [
+                task
+                for task in confirmed["tasks"]
+                if datetime.fromisoformat(task["endAt"]).astimezone(zone) > midnight
+            ]
+            assert yesterday_only and expected_today
+            crossing_task = next(
+                task
+                for task in expected_today
+                if datetime.fromisoformat(task["startAt"]).astimezone(zone) < midnight
+            )
             updated = _assert_status(
                 await owner.patch(
-                    f"/api/plans/current/tasks/{crossing['taskKey']}/progress",
+                    f"/api/plans/current/tasks/{crossing_task['taskKey']}/progress",
                     headers=headers,
                     json={
                         "planVersionId": confirmed["id"],
-                        "progressRevision": crossing["progressRevision"],
+                        "progressRevision": crossing_task["progressRevision"],
                         "status": "completed",
                         "remainingMinutes": 0,
                         "idempotencyKey": "overview_done",
@@ -185,13 +202,19 @@ def test_overview_uses_the_users_day_and_current_plan_progress(database_url, tmp
             assert body["currentPlan"] == {
                 key: value for key, value in confirmed.items() if key != "tasks"
             }
-            assert first["taskKey"] not in {task["taskKey"] for task in body["todayTasks"]}
+            today_keys = {task["taskKey"] for task in body["todayTasks"]}
+            assert all(task["taskKey"] not in today_keys for task in yesterday_only)
             assert [task["taskKey"] for task in body["todayTasks"]] == [
-                crossing["taskKey"],
-                third["taskKey"],
-                last["taskKey"],
+                task["taskKey"] for task in expected_today
             ]
-            assert body["todayTasks"][0]["status"] == "completed"
+            assert (
+                next(
+                    task
+                    for task in body["todayTasks"]
+                    if task["taskKey"] == crossing_task["taskKey"]
+                )["status"]
+                == "completed"
+            )
             assert body["courses"] == _assert_status(await owner.get("/api/courses"), 200)["items"]
             assert (
                 body["progress"] == _assert_status(await owner.get("/api/progress"), 200)["items"]

@@ -24,7 +24,9 @@ _SYSTEM_INSTRUCTION = """你是 ExamPilot 的多课程学习规划智能体。
 执行的复习建议。对薄弱或较复杂的有来源知识点，鼓励合理搭配先复习（review）后练习
 （practice）并通过 dependency_keys 建立清晰先后顺序。
 
-preferred_task_minutes 是用户期望的单次学习分钟数，仅用于新任务。优先按此时长组织
+preferred_task_minutes 是用户期望的单次学习分钟数，仅用于新任务。
+请确保每个新任务不超过该时长。默认每累计学习一个偏好时长会预留10分钟休息，
+休息不计入任务时长。优先按此时长组织
 知识点，长任务尽量拆为目标明确的若干段。结合连续可用时段、每日上限和考试期限灵活调
 整。不要为了凑时长而增加或删减学习量，不改变已有任务的剩余时长。
 
@@ -136,6 +138,13 @@ def build_planning_messages(
             ),
         )
     if snapshot.mode == "replan":
+        if batch:
+            system = ModelMessage(
+                role="system",
+                content=system.content
+                + "\n这是增量重规划，原任务与依赖已由系统保留。本批只输出新增任务，"
+                "existing_task_key 均为 null，填写简短的 adjustment_reason，不要重复创建原任务。",
+            )
         payload["allowed_new_knowledge_point_ids"] = sorted(new_task_point_ids)
     for course in payload["courses"]:
         for point in course["knowledge_points"]:

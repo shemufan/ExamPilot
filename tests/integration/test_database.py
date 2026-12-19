@@ -14,6 +14,7 @@ from alembic.script import ScriptDirectory
 from argon2 import PasswordHasher
 from pydantic import SecretStr
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.errors import ContractError
 from app.application.ports import ToolError
@@ -29,8 +30,18 @@ from app.entrypoints.api.dependencies import get_login_service
 from app.entrypoints.api.main import create_app
 from app.entrypoints.worker.materials import execute_material_job
 from app.infrastructure.db.models.availability import AvailabilityRow
+from app.infrastructure.db.repositories.assessment_processing import (
+    require_assessment_consent,
+)
+from app.infrastructure.db.repositories.course_questions import (
+    require_course_question_consent,
+)
 from app.infrastructure.db.repositories.material_jobs import PostgresMaterialJobs
-from app.infrastructure.db.repositories.material_processing import PostgresMaterialProcessing
+from app.infrastructure.db.repositories.material_processing import (
+    PostgresMaterialProcessing,
+)
+from app.infrastructure.db.repositories.materials import require_material_consent
+from app.infrastructure.db.repositories.plan_data import require_plan_consent
 from app.infrastructure.db.session import configure_event_loop
 
 pytestmark = pytest.mark.integration
@@ -1619,10 +1630,10 @@ def test_model_consent_lifecycle_is_transactional_and_scoped_to_the_account(data
     app = create_app(Settings(app_env="test", database_url=database_url))
     consents_path = "/api/model-consents"
 
-    async def create_course(client, headers):
+    async def create_course(client, headers, key="course"):
         response = await client.post(
             "/api/courses",
-            json={"name": "测试课程", "examAt": None, "idempotencyKey": "course"},
+            json={"name": "测试课程", "examAt": None, "idempotencyKey": key},
             headers=headers,
         )
         assert response.status_code == 201, response.text
@@ -1685,12 +1696,20 @@ def test_model_consent_lifecycle_is_transactional_and_scoped_to_the_account(data
 
                 expiring = await owner.post(
                     consents_path,
-                    json={**payload, "idempotencyKey": "expire"},
+                    json={
+                        **payload,
+                        "courseIds": [await create_course(owner, owner_headers, "expire")],
+                        "idempotencyKey": "expire",
+                    },
                     headers=owner_headers,
                 )
                 revoking = await owner.post(
                     consents_path,
-                    json={**payload, "idempotencyKey": "revoke"},
+                    json={
+                        **payload,
+                        "courseIds": [await create_course(owner, owner_headers, "revoke")],
+                        "idempotencyKey": "revoke",
+                    },
                     headers=owner_headers,
                 )
                 assert expiring.status_code == revoking.status_code == 201
@@ -1754,6 +1773,97 @@ def test_model_consent_lifecycle_is_transactional_and_scoped_to_the_account(data
                 assert [item["id"] for item in page.json()["items"]] == [revoked["id"]]
                 empty_page = await owner.get(consents_path, params={"offset": 10**20})
                 assert empty_page.json() == {"items": [], "total": 3}
+
+                global_payload = {
+                    "purpose": "ai_learning_v1",
+                    "courseIds": [],
+                    "expiresInSeconds": -1,
+                    "dataCategories": [
+                        "course_text",
+                        "source_metadata",
+                        "knowledge_summary",
+                        "mastery_summary",
+                        "exam_schedule",
+                        "availability",
+                        "task_progress",
+                        "user_question",
+                    ],
+                }
+
+                async def enable(client, headers, key):
+                    result = await client.post(
+                        consents_path,
+                        json={**global_payload, "idempotencyKey": key},
+                        headers=headers,
+                    )
+                    assert result.status_code == 201, result.text
+                    return result.json()
+
+                first, second = await asyncio.gather(
+                    enable(owner, owner_headers, "global"),
+                    enable(owner_retry, retry_headers, "global-retry"),
+                )
+                assert first == second
+                assert first["expiresAt"] == "9999-01-01T00:00:00Z"
+                future = await create_course(owner, owner_headers, "future")
+                async with AsyncSession(engine) as db:
+                    user_id = str(
+                        await db.scalar(
+                            text("SELECT user_id FROM courses WHERE id = :id"), {"id": future}
+                        )
+                    )
+                    now = datetime.now(UTC)
+                    for check in (
+                        require_material_consent,
+                        require_assessment_consent,
+                        require_course_question_consent,
+                    ):
+                        await check(db, user_id, future, first["id"], now)
+                    await require_plan_consent(
+                        db, user_id, [owner_course, future], first["id"], now
+                    )
+                path = f"{consents_path}/{first['id']}"
+                assert (await other.delete(path, headers=other_headers)).status_code == 404
+                assert (await owner.delete(path, headers=owner_headers)).status_code == 204
+                assert (await owner.get(consents_path + "?status=active")).json()["total"] == 0
+                assert (await other.get(consents_path + "?status=active")).json()["total"] == 1
+                renewed = await enable(owner, owner_headers, "renew")
+                assert renewed["id"] != first["id"]
+                disable_qa = f"{consents_path}/{renewed['id']}?purpose=course_question"
+                assert (await owner.delete(disable_qa, headers=owner_headers)).status_code == 204
+                assert (await owner.delete(disable_qa, headers=owner_headers)).status_code == 204
+                items = (await owner.get(consents_path + "?status=active")).json()["items"]
+                by_purpose = {item["purpose"]: item["id"] for item in items}
+                assert len(items) == 3 and set(by_purpose) == {
+                    "material_processing",
+                    "plan_generation",
+                    "assessment_generation",
+                }
+                async with AsyncSession(engine) as db:
+                    await require_plan_consent(
+                        db, user_id, [owner_course, future], by_purpose["plan_generation"], now
+                    )
+                    await require_material_consent(
+                        db, user_id, future, by_purpose["material_processing"], now
+                    )
+                    await require_assessment_consent(
+                        db, user_id, future, by_purpose["assessment_generation"], now
+                    )
+                qa = await owner.post(
+                    consents_path,
+                    headers=owner_headers,
+                    json={
+                        "purpose": "course_question",
+                        "courseIds": [],
+                        "expiresInSeconds": -1,
+                        "dataCategories": ["course_text", "source_metadata", "user_question"],
+                        "idempotencyKey": "restore-qa",
+                    },
+                )
+                assert qa.status_code == 201, qa.text
+                async with AsyncSession(engine) as db:
+                    await require_course_question_consent(db, user_id, future, qa.json()["id"], now)
+                assert (await owner.get(consents_path + "?status=active")).json()["total"] == 4
             finally:
                 for username in usernames:
                     await _delete_test_account(app, username)

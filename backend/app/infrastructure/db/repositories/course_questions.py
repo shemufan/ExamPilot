@@ -43,9 +43,7 @@ async def require_course_question_consent(
     if (
         consent is None
         or consent.user_id != user_id
-        or consent.course_ids != [course_id]
-        or consent.purpose != "course_question"
-        or set(consent.data_categories) != {"course_text", "source_metadata", "user_question"}
+        or not consent.covers("course_question", [course_id])
     ):
         raise ContractError("MODEL_CONSENT_REQUIRED", "请先授权此课程的答疑。", details=details)
     if consent.revoked_at is not None:

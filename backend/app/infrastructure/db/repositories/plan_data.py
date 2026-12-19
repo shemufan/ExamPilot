@@ -2,6 +2,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from json import dumps
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +18,7 @@ from app.application.schemas.agent.common import (
 from app.application.schemas.api.generated import SourceRef, StudyTask
 from app.domain.scheduling.availability import expand_availability
 from app.domain.scheduling.constraints import ceil_minute
+from app.domain.scheduling.rhythm import interval_days
 from app.domain.scheduling.schemas import (
     CompletedTask,
     DayLimit,
@@ -41,13 +43,6 @@ from app.infrastructure.db.models.user import UserRow
 
 PLAN_JOB_KINDS = frozenset({"plan_generation", "replan"})
 PLAN_BUDGET_MICROS = 500_000
-_DATA_CATEGORIES = {
-    "knowledge_summary",
-    "mastery_summary",
-    "exam_schedule",
-    "availability",
-    "task_progress",
-}
 
 
 def timestamp(value: datetime) -> datetime:
@@ -67,14 +62,7 @@ async def require_plan_consent(
 ) -> None:
     row = await database.get(ModelConsentRow, consent_id) if canonical_uuid(consent_id) else None
     details = {"purpose": "plan_generation", "courseIds": course_ids}
-    if (
-        row is None
-        or row.user_id != user_id
-        or row.purpose != "plan_generation"
-        or not course_ids
-        or not set(row.course_ids).issuperset(course_ids)
-        or set(row.data_categories) != _DATA_CATEGORIES
-    ):
+    if row is None or row.user_id != user_id or not row.covers("plan_generation", course_ids):
         raise ContractError(
             "MODEL_CONSENT_REQUIRED", "请先授权本次规划所选的课程。", details=details
         )
@@ -292,6 +280,33 @@ def schedule_input(
     )
 
 
+def with_rhythm(
+    data: ScheduleInput, scope: Scope, minutes: int, sprint: int, instruction: str | None
+) -> ScheduleInput:
+    lines = (instruction or "").splitlines()
+    zone = ZoneInfo(data.timezone)
+    due = {}
+    exams = {c.course_id: c.exam_at.astimezone(zone).date() for c in data.courses}
+    for key, row in scope.mastery.items():
+        score = mastery_snapshot(key, row).score
+        if score is not None and row.measured_at is not None:
+            target = row.measured_at.astimezone(zone).date() + timedelta(
+                days=interval_days(score, row.sample_count)
+            )
+            point = scope.points.get(key)
+            exam = exams.get(point.course_id) if point else None
+            due[key] = min(target, exam - timedelta(days=1)) if exam else target
+    return data.model_copy(
+        update={
+            "balanced": True,
+            "focus_minutes": 0 if "关闭自动休息" in lines else minutes,
+            "sprint_days": sprint,
+            "spaced": "关闭智能间隔复习" not in lines,
+            "review_dates": due,
+        }
+    )
+
+
 def build_planning_snapshot(
     user: UserRow,
     current: PlanVersionRow | None,
@@ -314,6 +329,32 @@ def build_planning_snapshot(
         if task.task_key in completed_keys and task.required
         for point in task.knowledge_point_ids
     }
+    # A subsequent test can make previously completed material due again.
+    if "关闭智能间隔复习" not in (user_instruction or "").splitlines():
+        for item in previous:
+            if item.task_key not in completed_keys:
+                continue
+            for key in item.knowledge_point_ids:
+                row = scope.mastery.get(key)
+                if (
+                    row is None
+                    or row.measured_at is None
+                    or (
+                        row.measured_at < progress[item.task_key].completed_at
+                        and not (item.kind == "practice" and row.measured_at >= item.start_at)
+                    )
+                ):
+                    continue
+                score = mastery_snapshot(key, row).score
+                exam = scope.courses.get(item.course_id)
+                if (
+                    score is not None
+                    and exam
+                    and exam.exam_at
+                    and row.measured_at + timedelta(days=interval_days(score, row.sample_count))
+                    < exam.exam_at
+                ):
+                    completed_points.discard(key)
     remaining = []
     excluded = []
     for task in previous:

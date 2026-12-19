@@ -30,7 +30,7 @@ from app.application.schemas.internal import (
 from app.application.workflows.common import WorkflowContext
 from app.application.workflows.dispatcher import run_workflow
 from app.application.workflows.plan_capacity import has_verified_capacity_gap
-from app.application.workflows.plan_generation import _generate_initial_in_batches
+from app.application.workflows.plan_generation import _generate_in_batches, _incremental_replan
 from app.domain.scheduling.schemas import (
     BusyWindow,
     DayLimit,
@@ -284,9 +284,8 @@ def test_large_initial_plan_batches_repair_coverage_and_restore_checkpoints(larg
     ports.checkpoints = FakeCheckpointStore()
     ports.model = SequenceModel([model_response(output) for output in [incomplete, *outputs]])
     run = WorkflowContext(ctx, ports)
-    model = JobBoundModelPort(ctx, ports.model)
 
-    merged = asyncio.run(_generate_initial_in_batches(run, snapshot, model))
+    merged = asyncio.run(_generate_in_batches(run, snapshot))
     assert len(ports.model.calls) == len(batches) + 1
     repair_request = ports.model.calls[1][1]
     assert "遗漏" in repair_request.messages[-1].content
@@ -303,7 +302,7 @@ def test_large_initial_plan_batches_repair_coverage_and_restore_checkpoints(larg
     assert merged.tasks[1].dependency_keys == [merged.tasks[0].local_key]
     assert merged.tasks[5].dependency_keys == [merged.tasks[4].local_key]
 
-    restored = asyncio.run(_generate_initial_in_batches(run, snapshot, model))
+    restored = asyncio.run(_generate_in_batches(run, snapshot))
     assert restored == merged
     assert len(ports.model.calls) == len(batches) + 1
 
@@ -333,8 +332,7 @@ def test_rebuild_invalid_batches_from_original_chapters(large_initial_plan):
     attempts = [duplicated] * 2 + [unknown] * 2 + outputs[2:-1] + [foreign] * 2
     ports.checkpoints = FakeCheckpointStore()
     ports.model = SequenceModel([model_response(item) for item in attempts])
-    model = JobBoundModelPort(ctx, ports.model)
-    rebuilt = asyncio.run(_generate_initial_in_batches(run, snapshot, model))
+    rebuilt = asyncio.run(_generate_in_batches(run, snapshot))
     assert sorted(key for t in rebuilt.tasks for key in t.knowledge_point_ids) == sorted(point_ids)
     assert all(t.course_id == course.course_id for t in rebuilt.tasks)
     for i in (0, 1, -1):
@@ -344,7 +342,7 @@ def test_rebuild_invalid_batches_from_original_chapters(large_initial_plan):
     assert sum(len(t.knowledge_point_ids) for t in local) == 57
     assert all(t.required and t.kind == "review" and not t.dependency_keys for t in local)
     assert all(t.estimated_minutes == snapshot.preferred_task_minutes for t in local)
-    assert asyncio.run(_generate_initial_in_batches(run, snapshot, model)) == rebuilt
+    assert asyncio.run(_generate_in_batches(run, snapshot)) == rebuilt
 
 
 @pytest.mark.parametrize(
@@ -365,6 +363,71 @@ def test_batch_repair_never_hides_model_call_errors(planning_examples, code):
     assert caught.value.code == code
 
 
+@pytest.mark.parametrize("scenario", ["recall", "model", "truncated"])
+def test_incremental_replan_keeps_old_work_out_of_the_model(planning_examples, scenario):
+    recall = scenario == "recall"
+    ctx, _, ports, snapshot, output = planning_setup(planning_examples, mode="replan")
+    course = snapshot.courses[0]
+    point = course.knowledge_points[0].model_copy(
+        update={
+            "knowledge_point_id": "new_point",
+            "title": "Stream",
+            "source_chunk_ids": ["source"],
+        }
+    )
+    mastery = snapshot.mastery[0].model_copy(update={"knowledge_point_id": "new_point"})
+    instruction = "根据最新测验，为「Stream」补充一次间隔巩固，保留已完成进度和未完成任务。"
+    snapshot = snapshot.model_copy(
+        update={
+            "courses": [
+                course.model_copy(update={"knowledge_points": [*course.knowledge_points, point]}),
+                *snapshot.courses[1:],
+            ],
+            "mastery": [*snapshot.mastery, mastery],
+            "required_knowledge_point_ids": [*snapshot.required_knowledge_point_ids, "new_point"],
+            "user_instruction": instruction if recall else "补充新内容",
+        }
+    )
+    added = output.tasks[0].model_copy(
+        update={
+            "existing_task_key": None,
+            "local_key": "rp_1",
+            "knowledge_point_ids": ["p1"],
+            "dependency_keys": [],
+            "estimated_minutes": 15,
+            "course_id": course.course_id,
+        }
+    )
+    if scenario == "truncated":
+        ports.model = SequenceModel(
+            [
+                ContractError(
+                    "MODEL_OUTPUT_INVALID", "length", True, details={"reason": "planning_truncated"}
+                )
+            ]
+        )
+    else:
+        ports.model = SequenceModel([model_response(output.model_copy(update={"tasks": [added]}))])
+    ports.checkpoints = FakeCheckpointStore()
+    result = asyncio.run(
+        _incremental_replan(WorkflowContext(ctx, ports), snapshot, frozenset({"new_point"}))
+    )
+    old, new = result.tasks
+    assert old.existing_task_key == snapshot.remaining_tasks[0].task_key
+    assert old.estimated_minutes == snapshot.remaining_tasks[0].remaining_minutes
+    assert new.knowledge_point_ids == ["new_point"] and new.existing_task_key is None
+    if scenario == "truncated":
+        assert new.kind == "review" and new.estimated_minutes == snapshot.preferred_task_minutes
+    if recall:
+        assert not ports.model.calls
+    else:
+        assert len(ports.model.calls) == 1
+        payload = json.loads(ports.model.calls[0][1].messages[1].content)
+        assert payload["remaining_tasks"] == payload["completed_tasks"] == []
+        assert payload["allowed_new_knowledge_point_ids"] == ["p1"]
+        assert len(payload["courses"][0]["knowledge_points"]) == 1
+
+
 def test_replan_uses_snapshot_and_explicit_empty_new_scope_from_same_revision(planning_examples):
     ctx, request, ports, snapshot, output = planning_setup(planning_examples, mode="replan")
     scheduler_result(ports)
@@ -375,9 +438,11 @@ def test_replan_uses_snapshot_and_explicit_empty_new_scope_from_same_revision(pl
     ports.data.load_replanning_snapshot.assert_awaited_once_with(
         ctx, request.course_ids, request.base_plan_version_id
     )
-    ports.data.normalize_plan.assert_awaited_once_with(ctx, snapshot, output)
-    payload = json.loads(ports.model.calls[0][1].messages[1].content)
-    assert payload["allowed_new_knowledge_point_ids"] == []
+    assert not ports.model.calls
+    _, original, merged = ports.data.normalize_plan.await_args.args
+    assert original == snapshot
+    assert merged.tasks[0].existing_task_key == snapshot.remaining_tasks[0].task_key
+    assert merged.tasks[0].title == snapshot.remaining_tasks[0].title
     schedule = ports.scheduler.schedule_tasks.call_args.args[0]
     assert [task.task_key for task in schedule.tasks] == ["task_01"]
     assert schedule.tasks[0].estimated_minutes == 20
@@ -762,3 +827,37 @@ def test_capacity_proof_rounds_current_time_up_to_the_next_minute(planning_examp
     )
     assert has_verified_capacity_gap(case, 16)
     assert not has_verified_capacity_gap(case, 15)
+
+
+def test_study_sessions_split_long_work_and_add_optional_recall(planning_examples):
+    from app.application.agents.planning.sessions import study_sessions
+
+    snapshot, output = planning_examples[:2]
+    task = output.tasks[0].model_copy(update={"estimated_minutes": 85, "dependency_keys": []})
+    snapshot = snapshot.model_copy(update={"preferred_task_minutes": 30})
+    result = study_sessions(snapshot, output.model_copy(update={"tasks": [task]}))
+    assert [t.estimated_minutes for t in result.tasks] == [30, 30, 25]
+    assert result.tasks[-1].local_key == task.local_key
+    assert result.tasks[-1].dependency_keys == [result.tasks[1].local_key]
+    start = snapshot.now_at.replace(hour=8, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    days = [start + timedelta(days=i) for i in range(5)]
+    snapshot = snapshot.model_copy(
+        update={
+            "planning_start_at": start,
+            "daily_limits": [DayLimit(date=d.date(), max_minutes=120) for d in days],
+            "availability": [TimeWindow(start_at=d, end_at=d + timedelta(hours=2)) for d in days],
+            "courses": [
+                c.model_copy(update={"exam_at": start + timedelta(days=6)})
+                for c in snapshot.courses
+            ],
+            "mastery": [],
+        }
+    )
+    task = task.model_copy(update={"estimated_minutes": 30, "required": True})
+    base = output.model_copy(update={"tasks": [task]})
+    recall = study_sessions(snapshot, base).tasks[1]
+    assert not recall.required and recall.dependency_keys == [task.local_key]
+    assert (
+        study_sessions(snapshot.model_copy(update={"user_instruction": "关闭智能间隔复习"}), base)
+        == base
+    )

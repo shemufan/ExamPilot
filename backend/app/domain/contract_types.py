@@ -12,7 +12,11 @@ type AssessmentKind = Literal["diagnostic", "retest"]
 type AssessmentStatus = Literal["ready", "submitted", "deleted"]
 
 type ConsentPurpose = Literal[
-    "material_processing", "assessment_generation", "plan_generation", "course_question"
+    "material_processing",
+    "assessment_generation",
+    "plan_generation",
+    "course_question",
+    "ai_learning_v1",
 ]
 
 type ConsentStatus = Literal["active", "revoked", "expired"]

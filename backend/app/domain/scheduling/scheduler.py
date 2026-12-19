@@ -15,6 +15,7 @@ from .constraints import (
     subtract,
     union,
 )
+from .rhythm import Rhythm, rested
 from .schemas import (
     Placement,
     ScheduleInput,
@@ -130,6 +131,18 @@ def _find_slot(
 
 
 def schedule_tasks(data: ScheduleInput) -> ScheduleResult:
+    result = _schedule(data, data.balanced)
+    if data.balanced and result.feasibility != "feasible":
+        # A soft target must not consume the last feasible slot of a dependent task.
+        compact = _schedule(data, False)
+        if compact.feasibility == "feasible" or len(compact.scheduled_tasks) > len(
+            result.scheduled_tasks
+        ):
+            return compact
+    return result
+
+
+def _schedule(data: ScheduleInput, balance: bool) -> ScheduleResult:
     limits = ScheduleConstraints(data)
     tasks = {task.task_key: task for task in data.tasks}
     dependencies = {
@@ -155,10 +168,17 @@ def schedule_tasks(data: ScheduleInput) -> ScheduleResult:
             for predecessor in dependencies[key]:
                 fixed_bounds[predecessor] = min(bound, fixed_bounds.get(predecessor, bound))
 
+    rhythm = Rhythm(data, limits) if balance else None
+    last_course = None
+    for fixed_key, window in reserved.items():
+        if rhythm:
+            rhythm.add(tasks[fixed_key], window)
+
     def priority(key: str) -> tuple:
         task = tasks[key]
         return (
             not task.required,
+            task.course_id == last_course if balance else False,
             limits.exams[task.course_id],
             -limits.courses[task.course_id].priority,
             task.mastery_score is None,
@@ -186,6 +206,16 @@ def schedule_tasks(data: ScheduleInput) -> ScheduleResult:
         ]
         earliest = max(limits.lower, *finished) if finished else limits.lower
         earliest = ceil_minute(earliest)
+        if (
+            data.spaced
+            and not task.required
+            and task.kind == "review"
+            and finished
+            and key not in reserved
+        ):
+            earliest = max(
+                earliest, day_end(max(finished).astimezone(limits.zone).date(), limits.zone)
+            )
         exam = limits.exams[task.course_id]
         latest = min(exam, fixed_bounds.get(key, exam))
         if key in reserved:
@@ -198,9 +228,30 @@ def schedule_tasks(data: ScheduleInput) -> ScheduleResult:
                 placed[key] = (start, end)
             continue
         free = list(subtract(limits.free, occupied))
+        free = rested(
+            [(max(a, earliest), min(b, latest)) for a, b in free if a < latest and b > earliest],
+            occupied,
+            task.estimated_minutes,
+            data.focus_minutes,
+        )
         interval, failure = _find_slot(task, earliest, latest, free, limits, usage)
+        if interval and rhythm:
+            target = rhythm.target(task)
+            options = [interval]
+            for start, stop in rhythm.daily_windows(free, earliest, latest):
+                end = start + MINUTE * task.estimated_minutes
+                day = rhythm.local(start)
+                if end <= stop and usage[day] + task.estimated_minutes <= limits.capacity.get(
+                    day, 0
+                ):
+                    options.append((start, end))
+            interval = min(options, key=lambda w: rhythm.rank(task, w, target, usage))
+            rhythm.add(task, interval)
+            last_course = task.course_id
         if interval is None:
             rejected[key] = _rejection(key, failure)
+            if failure == "NO_CONTIGUOUS_SLOT" and data.focus_minutes:
+                rejected[key].reason = "连续时段不足，请核对任务时长和学习周期之间的 10 分钟休息。"
         else:
             placed[key] = interval
             occupied = union([*occupied, interval])

@@ -106,6 +106,7 @@ from .plan_data import (
     task_progress,
     timestamp,
     timing,
+    with_rhythm,
 )
 
 
@@ -798,6 +799,23 @@ class PostgresPlans:
                             )
                 self._validate_dependencies(tasks, {task.task_key for task in completed})
                 data = schedule_input(courses, time, now, tasks, completed)
+                settings = await database.get(PreferencesRow, user.id)
+                prior = await database.get(PlanDraftRow, current.draft_id)
+                old = _decode(prior)[0] if prior else None
+                data = with_rhythm(
+                    data,
+                    scope,
+                    settings.preferred_task_minutes if settings else 45,
+                    settings.auto_sprint_days if settings else 3,
+                    None,
+                )
+                if old and old.balanced:
+                    data = data.model_copy(
+                        update={
+                            "focus_minutes": data.focus_minutes if old.focus_minutes else 0,
+                            "spaced": old.spaced,
+                        }
+                    )
                 row = new_draft(
                     user.id,
                     payload.mode,
@@ -1021,7 +1039,9 @@ class PostgresPlans:
                 raise ContractError("STALE_DRAFT", "任务进度已变化，请重新生成。")
             effective_completed = data.completed_tasks if is_fresh_plan else completed
             validation = validate_schedule(
-                schedule_input(courses, time, now, refreshed, effective_completed),
+                schedule_input(courses, time, now, refreshed, effective_completed).model_copy(
+                    update={"focus_minutes": data.focus_minutes}
+                ),
                 result.scheduled_tasks,
             )
             if result.feasibility != "feasible" or not validation.valid:
@@ -1447,14 +1467,13 @@ class PostgresPlans:
                 await database.scalars(
                     select(ModelConsentRow).where(
                         ModelConsentRow.user_id == user.id,
-                        ModelConsentRow.purpose == "plan_generation",
+                        ModelConsentRow.purpose.in_(("plan_generation", "ai_learning_v1")),
                         ModelConsentRow.revoked_at.is_(None),
                         ModelConsentRow.expires_at > now,
                     )
                 )
             ).all()
-            wanted = set(payload.course_ids)
-            allow_llm = any(wanted.issubset(set(c.course_ids or [])) for c in consents)
+            allow_llm = any(c.covers("plan_generation", payload.course_ids) for c in consents)
 
             facts = PlanChatFacts(
                 courses=tuple(course_facts),

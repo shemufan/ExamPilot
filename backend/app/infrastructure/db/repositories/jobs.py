@@ -206,7 +206,12 @@ def _to_job(row: JobDetailRow, now: datetime) -> Job:
     elif assessment is not None:
         stage = "generate_questions" if checkpoint_time is not None else "load_scope"
     elif plan is not None:
-        stage = "schedule" if checkpoint_time is not None else "load_snapshot"
+        if job.status == "pending":
+            stage = "load_snapshot"
+        elif checkpoint_time is None:
+            stage = "generate_tasks"
+        else:
+            stage = "schedule"
     elif embedded:
         stage = "extract_knowledge"
     elif parsed:

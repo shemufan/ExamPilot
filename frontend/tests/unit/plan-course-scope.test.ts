@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { components } from "../../src/types/api.generated";
 import {
   PLAN_JOB_STAGE_ORDER,
+  planningHistory,
   buildAssistantPlanSummary,
   defaultPlanNameForCourses,
   describePlanningStage,
@@ -241,4 +242,30 @@ describe("plan courseScope & semantic helpers", () => {
       { materialId: "m1", fileName: "Chapter_01-new.pdf", page: 6 },
     ]);
   });
+});
+
+it("renders each planning step once after polling, retry and completion", () => {
+  const initial = planningHistory([], "load_snapshot", ["Java"]);
+  const duplicate = [...initial, ...initial];
+  const generating = planningHistory(duplicate, "generate_tasks", ["Java"]);
+  expect(generating.map((s) => s.stage)).toEqual([
+    "load_snapshot",
+    "generate_tasks",
+  ]);
+  expect(generating.map((s) => s.done)).toEqual([true, false]);
+  expect(planningHistory(generating, "generate_tasks", ["Java"])).toEqual(
+    generating,
+  );
+  expect(planningHistory(generating, "load_snapshot", ["Java"])).toEqual(
+    initial,
+  );
+  const done = planningHistory(
+    generating,
+    "save_draft",
+    ["Java"],
+    undefined,
+    true,
+  );
+  expect(done.map((s) => s.stage)).toEqual(PLAN_JOB_STAGE_ORDER);
+  expect(done.every((s) => s.done)).toBe(true);
 });

@@ -2,16 +2,18 @@ import json
 from datetime import UTC, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.application.errors import ContractError
 from app.application.schemas.api.generated import ConsentCreateRequest, ConsentList, ModelConsent
-from app.domain.contract_types import ConsentStatus
+from app.domain.consent_scope import CATEGORIES, V1_PURPOSES
+from app.domain.contract_types import ConsentPurpose, ConsentStatus
 from app.infrastructure.db.models.course import CourseRow
 from app.infrastructure.db.models.idempotency import IdempotencyRow
-from app.infrastructure.db.models.model_consent import ModelConsentRow
+from app.infrastructure.db.models.job import JobRow
+from app.infrastructure.db.models.model_consent import LONG_TERM_EXPIRY, ModelConsentRow
 from app.infrastructure.db.repositories.account_sessions import (
     check_csrf,
     lock_account_for_session,
@@ -80,18 +82,37 @@ class PostgresModelConsentRepository:
                         )
                     return ModelConsent.model_validate_json(json.dumps(previous.response_body))
 
-                created_at = now.astimezone(UTC).replace(microsecond=0)
-                row = ModelConsentRow(
-                    id=str(uuid4()),
-                    user_id=user.id,
-                    purpose=payload.purpose,
-                    course_ids=payload.course_ids,
-                    data_categories=payload.data_categories,
-                    created_at=created_at,
-                    expires_at=created_at + timedelta(seconds=payload.expires_in_seconds),
+                # Scope and categories are canonicalized by ModelConsentService.
+                # The account lock serializes concurrent grants with different keys.
+                row = await database.scalar(
+                    select(ModelConsentRow)
+                    .where(
+                        ModelConsentRow.user_id == user.id,
+                        ModelConsentRow.purpose == payload.purpose,
+                        ModelConsentRow.course_ids == payload.course_ids,
+                        ModelConsentRow.data_categories == payload.data_categories,
+                        ModelConsentRow.revoked_at.is_(None),
+                        ModelConsentRow.expires_at > now,
+                    )
+                    .order_by(ModelConsentRow.expires_at.desc(), ModelConsentRow.id)
+                    .limit(1)
                 )
+                permanent = payload.expires_in_seconds == -1
+                if row is None:
+                    created_at = now.astimezone(UTC).replace(microsecond=0)
+                    row = ModelConsentRow(
+                        id=str(uuid4()),
+                        user_id=user.id,
+                        purpose=payload.purpose,
+                        course_ids=payload.course_ids,
+                        data_categories=payload.data_categories,
+                        created_at=created_at,
+                        expires_at=LONG_TERM_EXPIRY
+                        if permanent
+                        else (created_at + timedelta(seconds=payload.expires_in_seconds)),
+                    )
+                    database.add(row)
                 response = _response(row, "active")
-                database.add(row)
                 database.add(
                     IdempotencyRow(
                         user_id=user.id,
@@ -146,7 +167,11 @@ class PostgresModelConsentRepository:
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None
 
     async def revoke_consent(
-        self, token_hash: bytes, csrf_token: str | None, consent_id: str
+        self,
+        token_hash: bytes,
+        csrf_token: str | None,
+        consent_id: str,
+        purpose: ConsentPurpose | None = None,
     ) -> None:
         try:
             async with self.sessions.begin() as database:
@@ -162,8 +187,72 @@ class PostgresModelConsentRepository:
                 )
                 if row is None:
                     raise ContractError("NOT_FOUND", "模型授权不存在。")
+                if purpose is not None and row.purpose not in (purpose, "ai_learning_v1"):
+                    raise ContractError("INVALID_INPUT", "授权记录与功能不匹配。")
                 if row.revoked_at is None:
                     row.revoked_at = now.astimezone(UTC).replace(microsecond=0)
+                    if purpose is not None and row.expires_at > now:
+                        # Split a legacy bundle atomically. Keep jobs for other features usable.
+                        bundle = (
+                            await database.scalar(
+                                select(ModelConsentRow).where(
+                                    ModelConsentRow.user_id == user.id,
+                                    ModelConsentRow.purpose == "ai_learning_v1",
+                                    ModelConsentRow.revoked_at.is_(None),
+                                    ModelConsentRow.expires_at > now,
+                                )
+                            )
+                            if row.purpose != "ai_learning_v1"
+                            else row
+                        )
+                        if bundle is not None:
+                            bundle.revoked_at = row.revoked_at
+                            for keep in V1_PURPOSES:
+                                if keep == purpose:
+                                    continue
+                                retained = await database.scalar(
+                                    select(ModelConsentRow).where(
+                                        ModelConsentRow.user_id == user.id,
+                                        ModelConsentRow.purpose == keep,
+                                        ModelConsentRow.course_ids == [],
+                                        ModelConsentRow.revoked_at.is_(None),
+                                        ModelConsentRow.expires_at == LONG_TERM_EXPIRY,
+                                    )
+                                )
+                                if retained is None:
+                                    retained = ModelConsentRow(
+                                        id=str(uuid4()),
+                                        user_id=user.id,
+                                        purpose=keep,
+                                        course_ids=[],
+                                        data_categories=list(CATEGORIES[keep]),
+                                        created_at=bundle.created_at,
+                                        expires_at=bundle.expires_at,
+                                    )
+                                    database.add(retained)
+                                    await database.flush()
+                                kinds = (keep, "replan") if keep == "plan_generation" else (keep,)
+                                await database.execute(
+                                    update(JobRow)
+                                    .where(
+                                        JobRow.consent_id == bundle.id,
+                                        JobRow.kind.in_(kinds),
+                                        JobRow.status.in_(("pending", "running")),
+                                    )
+                                    .values(consent_id=retained.id)
+                                )
+                    if row.purpose == "ai_learning_v1" or purpose is not None:
+                        # Prevent fallback to any duplicate or course-specific grant.
+                        await database.execute(
+                            update(ModelConsentRow)
+                            .where(
+                                ModelConsentRow.user_id == user.id,
+                                ModelConsentRow.purpose.in_((purpose,) if purpose else V1_PURPOSES),
+                                ModelConsentRow.revoked_at.is_(None),
+                                ModelConsentRow.expires_at > now,
+                            )
+                            .values(revoked_at=row.revoked_at)
+                        )
                 refresh_idle_expiration(current_session, now)
         except (InterfaceError, OperationalError):
             raise ContractError("SERVICE_UNAVAILABLE", "数据库暂不可用。", True) from None

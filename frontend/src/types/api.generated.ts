@@ -230,7 +230,7 @@ export interface paths {
     put?: never;
     /**
      * 公共授权
-     * @description 公共授权。用户明确授权后创建。purpose 对应 dataCategories 必须与下表一致；expiresInSeconds 默认86400，范围60–86400；courseIds 1–10，必须本人课程，非规划用途仅一门。不得通过授权扩大用户本身权限。
+     * @description 公共授权。用户明确授权后创建。ai_learning_v1 需明确同意，courseIds 为空，expiresInSeconds 为 -1，覆盖本人现在和以后的课程，仅限资料处理、测评解析、排程与课程问答及这四项规定的八类数据，长期有效（expiresAt 为 9999-01-01T00:00:00Z）。撤销全局授权时同时撤销上述用途的有效旧授权。单功能长期授权使用对应用途、原表规定的数据类别、空 courseIds 和 -1，覆盖当前及未来课程。指定课程时仍为 1–10 门（非规划仅一门），60–86400 秒。撤销时可传 purpose，仅停用该功能（含旧授权），其余功能继续生效。相同范围复用生效记录。不得通过授权扩大用户本身权限。
      *     INVALID_INPUT、FORBIDDEN。
      */
     post: operations["api14"];
@@ -1285,7 +1285,8 @@ export interface components {
       | "material_processing"
       | "assessment_generation"
       | "plan_generation"
-      | "course_question";
+      | "course_question"
+      | "ai_learning_v1";
     /** @enum {string} */
     ConsentStatus: "active" | "revoked" | "expired";
     /** @enum {string} */
@@ -1556,7 +1557,7 @@ export interface components {
       courseIds: components["schemas"]["Identifier"][];
       dataCategories: components["schemas"]["DataCategory"][];
       /** @default 86400 */
-      expiresInSeconds: number;
+      expiresInSeconds: -1 | number;
       idempotencyKey: components["schemas"]["IdempotencyKey"];
     } & (unknown & unknown & unknown & unknown);
     ModelConsent: ({
@@ -3314,7 +3315,14 @@ export interface operations {
   };
   api16: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description 仅撤销此功能，包括同一功能的旧课程授权。 */
+        purpose?:
+          | "material_processing"
+          | "assessment_generation"
+          | "plan_generation"
+          | "course_question";
+      };
       header: {
         /** @description 必须与应用同源；由服务端校验。 */
         Origin: components["parameters"]["Origin"];

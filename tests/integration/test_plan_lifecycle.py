@@ -298,7 +298,12 @@ def test_two_course_plan_drafts_replan_and_progress(database_url, tmp_path):
             )
             draft_path = await _run_plan(runtime, owner, other, headers, initial)
             draft = _assert_status(await owner.get(draft_path), 200)
-            assert draft["canConfirm"] and len(draft["tasks"]) == 4
+            assert draft["canConfirm"]
+            required = [task for task in draft["tasks"] if task["required"]]
+            recalls = [task for task in draft["tasks"] if not task["required"]]
+            assert len(required) == 4
+            assert len(recalls) == 2
+            assert all(t["estimatedMinutes"] == 10 and t["dependencyTaskKeys"] for t in recalls)
             assert len({entry["courseId"] for entry in draft["tasks"]}) == 2
             assert all(task["sourceRefs"] for task in draft["tasks"])
             assert (await other.get(draft_path)).status_code == 404
@@ -400,7 +405,7 @@ def test_two_course_plan_drafts_replan_and_progress(database_url, tmp_path):
                 )
             ).status_code == 404
 
-            done, active = first["tasks"][:2]
+            done, active = [task for task in first["tasks"] if task["required"]][:2]
             for task, state, remaining in ((done, "completed", 0), (active, "in_progress", 20)):
                 updated = _assert_status(
                     await owner.patch(
@@ -434,7 +439,7 @@ def test_two_course_plan_drafts_replan_and_progress(database_url, tmp_path):
             manual = _assert_status(
                 await owner.post("/api/plan-drafts", headers=headers, json=manual_payload), 201
             )
-            assert len(manual["tasks"]) == 3
+            assert len(manual["tasks"]) == len(first["tasks"]) - 1
             _assert_status(
                 await owner.put(
                     "/api/availability",
@@ -490,6 +495,9 @@ def test_two_course_plan_drafts_replan_and_progress(database_url, tmp_path):
             )
             replan = _assert_status(await owner.get(replan_path), 200)
             assert replan["canConfirm"]
+            assert {t["taskKey"] for t in replan["tasks"]} == {
+                t["taskKey"] for t in first["tasks"] if t["taskKey"] != done["taskKey"]
+            }
             assert done["taskKey"] not in {task["taskKey"] for task in replan["tasks"]}
             assert (
                 next(task for task in replan["tasks"] if task["taskKey"] == active["taskKey"])[

@@ -237,3 +237,73 @@ def test_availability_resolves_fall_back_and_rejects_nonexistent_wall_time():
         expand_availability(
             "America/New_York", spring_start, spring_end, 180, {7: [("02:30", "03:30")]}, {}
         )
+
+
+def test_focus_follows_preference_across_courses_and_does_not_use_quota():
+    data = _input(edits={"task_a": {"estimated_minutes": 30}})
+    data.balanced = True
+    data.focus_minutes = 60
+    data.daily_limits[0].max_minutes = 90
+    data.tasks.append(data.tasks[0].model_copy(update={"task_key": "task_c"}))
+    result = schedule_tasks(data)
+    assert [p.start_at for p in result.scheduled_tasks] == [_at(19, 0), _at(19, 30), _at(20, 10)]
+    assert result.feasibility == "feasible"
+    assert validate_schedule(data, result.scheduled_tasks).valid
+    data.focus_minutes = 30
+    assert [p.start_at for p in schedule_tasks(data).scheduled_tasks] == [
+        _at(19, 0),
+        _at(19, 40),
+        _at(20, 20),
+    ]
+    assert not validate_schedule(data, result.scheduled_tasks).valid
+
+
+def test_existing_gap_counts_and_reservations_keep_breaks():
+    data = _input(slots=[(_at(19, 0), _at(19, 45)), (_at(20, 0), _at(21, 0))])
+    data.focus_minutes = 45
+    assert schedule_tasks(data).scheduled_tasks[-1].start_at == _at(20, 0)
+    data = _input(
+        edits={"task_a": {"estimated_minutes": 35}, "task_b": {"fixed_start_at": _at(19, 40)}}
+    )
+    data.focus_minutes = 45
+    assert schedule_tasks(data).scheduled_tasks[-1].start_at == _at(20, 20)
+
+
+def test_balance_and_recall_dates_preserve_dependencies():
+    from datetime import timedelta
+
+    data = _input()
+    data.balanced = data.spaced = True
+    data.focus_minutes = 45
+    days = [timedelta(days=i) for i in range(4)]
+    for c in data.courses:
+        c.exam_at += days[-1]
+    data.availability = [TimeWindow(start_at=_at(19, 0) + d, end_at=_at(21, 0) + d) for d in days]
+    data.daily_limits = [
+        data.daily_limits[0].model_copy(update={"date": _at(19, 0).date() + d}) for d in days
+    ]
+    data.tasks[1].dependency_task_keys = ["task_a"]
+    data.tasks[1].knowledge_point_ids = ["task_a"]
+    result = schedule_tasks(data)
+    assert result.scheduled_tasks[1].start_at == _at(19, 0) + days[1]
+    data.tasks[1].knowledge_point_ids = ["task_b"]
+    data.review_dates = {"task_b": (_at(19, 0) + days[2]).date()}
+    assert schedule_tasks(data).scheduled_tasks[1].start_at == _at(19, 0) + days[2]
+    data.review_dates = {}
+    data.tasks = [
+        data.tasks[0].model_copy(
+            update={"task_key": f"item_{i}", "knowledge_point_ids": [f"point_{i}"]}
+        )
+        for i in range(4)
+    ]
+    result = schedule_tasks(data)
+    assert len({p.start_at.date() for p in result.scheduled_tasks}) == 4
+    assert schedule_tasks(data.model_copy(update={"tasks": data.tasks[::-1]})) == result
+
+
+def test_rest_only_shortfall_is_not_proof_of_missing_study_minutes():
+    data = _input(slots=[(_at(19, 0), _at(20, 15))])
+    data.focus_minutes = 45
+    assert schedule_tasks(data).feasibility == "not_found"
+    data.focus_minutes = 0
+    assert schedule_tasks(data).feasibility == "feasible"

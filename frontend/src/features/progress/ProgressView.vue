@@ -10,9 +10,14 @@ import { useCourses } from "../../workspace/courses";
 import type { components } from "../../types/api.generated";
 
 type Schema = components["schemas"];
+import { useMemory, dateLabel, resultLink } from "../assessment/memory";
 const { courses, refresh } = useCourses();
 const items = ref<Schema["CourseProgress"][]>([]);
 const plan = ref<Schema["PlanVersion"] | null>(null);
+const { rows: memories, error: memoryError } = useMemory(
+  () => plan.value,
+  () => courses.value.map((c) => c.id),
+);
 function nextTask(id: string) {
   const tasks =
     plan.value?.tasks
@@ -239,6 +244,60 @@ onMounted(() => {
         </ul>
       </article>
     </div>
+    <article v-if="!mockEnabled && ready" class="ep-card memory">
+      <header class="ep-card-head">
+        <h2>记忆状态</h2>
+        <small>按最近有效测验、样本量和经过时间估算，仅供参考</small
+        ><RouterLink class="ep-button ep-btn-sm" to="/plan"
+          >查看复习计划</RouterLink
+        >
+      </header>
+      <p v-if="memoryError" role="alert">{{ memoryError }}</p>
+      <p v-else-if="!memories.length" class="ep-empty">
+        提交测验后，可在这里查看各知识点的复习建议。
+      </p>
+      <div v-if="memories.length" class="memtable">
+        <table>
+          <thead>
+            <tr>
+              <th>知识点</th>
+              <th>所属课程</th>
+              <th>预计记忆保持率</th>
+              <th>最近测验</th>
+              <th>当前复习日</th>
+              <th>建议复习日</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="m in memories" :key="m.id">
+              <td>{{ m.title }}</td>
+              <td>{{ courseName(m.course) }}</td>
+              <td>
+                <progress
+                  max="100"
+                  :value="m.estimated"
+                  :class="{ weak: m.estimated < 60 }"
+                />
+                {{ m.estimated }}%
+              </td>
+              <td>
+                {{ m.correct }} / {{ m.total }}
+                <RouterLink v-if="m.paper" :to="resultLink(m.course, m.paper)"
+                  >查看解析</RouterLink
+                >
+              </td>
+              <td>
+                {{ m.task ? dateLabel(Date.parse(m.task.startAt)) : "未安排" }}
+              </td>
+              <td>
+                {{ dateLabel(m.due) }}
+                <span v-if="m.suggest" class="ep-badge">待核对</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </article>
     <div class="ep-grid progress-courses">
       <article
         v-for="item in display"
@@ -331,6 +390,36 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.memtable {
+  overflow: auto;
+  max-height: 330px;
+  margin-top: 14px;
+}
+.memtable table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+}
+.memtable td,
+.memtable th {
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.memtable th {
+  background: var(--surface-alt);
+  position: sticky;
+  top: 0;
+}
+.memtable progress {
+  width: 90px;
+  accent-color: var(--accent);
+  margin-right: 8px;
+}
+.memtable .weak {
+  accent-color: #d88c27;
+}
+
 .progress-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(270px, 0.65fr);

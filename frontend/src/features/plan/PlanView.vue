@@ -16,6 +16,7 @@ import {
 import { taskReading as readingLink } from "../../workspace/studyLinks";
 import { useRoute, useRouter } from "vue-router";
 import {
+  calendarSlotHeights,
   examEvents,
   firstStudyDay,
   pendingFirst,
@@ -65,7 +66,12 @@ import {
 } from "../../workspace/jobPresentation";
 import { browserState } from "../../workspace/storage";
 import type { components } from "../../types/api.generated";
-import { notifyJobSubmitted, getJob, retryJob } from "../materials/data";
+import {
+  notifyJobSubmitted,
+  getJob,
+  retryJob,
+  cancelJob,
+} from "../materials/data";
 import { getAvailability } from "../availability/data";
 import { checkPlanningTime } from "./planningTime";
 import {
@@ -82,6 +88,7 @@ import PlanCopilotChat, {
 import PlanLibraryPanel from "./PlanLibraryPanel.vue";
 import {
   PLAN_JOB_STAGE_ORDER,
+  planningHistory,
   buildAssistantPlanSummary,
   defaultPlanNameForCourses,
   describePlanningStage,
@@ -105,6 +112,7 @@ import {
   patchPlanDraft,
   rejectPlanDraft,
   renamePlanVersion,
+  PlanConsentRequired,
   requestInitialPlan,
   requestReplan,
   routePlanChat,
@@ -154,7 +162,66 @@ const router = useRouter();
 const route = useRoute();
 
 const expandedTasks = ref(false);
+import LearningQuiz from "../assessment/LearningQuiz.vue";
+import {
+  useMemory,
+  dateLabel,
+  dismiss as dismissSuggestion,
+  resultLink,
+  reviewRevision,
+  type MemoryRow,
+} from "../assessment/memory";
+const learningQuiz = ref<InstanceType<typeof LearningQuiz>>();
 const remote = ref<Schema["PlanVersion"] | null>(null);
+const { rows: memoryRows } = useMemory(() => remote.value);
+const suggestion = computed(() => memoryRows.value.find((r) => r.suggest));
+function ignoreReview(row: MemoryRow) {
+  dismissSuggestion(row.key);
+  reviewRevision.value++;
+}
+async function previewReview(row: MemoryRow) {
+  const plan = remote.value;
+  if (!plan || busy.value) return;
+  if (!row.task) {
+    scopeMode.value = "continue";
+    planCourseIds.value = [...plan.courseIds];
+    await nextTick();
+    await handleChatSend({
+      instruction:
+        "根据最新测验，为「" +
+        row.title +
+        "」补充一次间隔巩固，保留已完成进度和未完成任务。",
+      forcePlan: true,
+      bypassGuard: activePlanAllCompleted.value,
+    });
+    return;
+  }
+  busy.value = true;
+  try {
+    const base = await createManualAdjustmentDraft(
+      plan.courseIds,
+      plan.id,
+      crypto.randomUUID(),
+      { planName: plan.name ?? undefined },
+    );
+    const adjusted = await patchPlanDraft(
+      base.draftId,
+      base.revision,
+      [{ taskKey: row.task.taskKey, fixedStartAt: null }],
+      crypto.randomUUID(),
+    );
+    remoteDraft.value = adjusted;
+    switchView(true);
+    railOpen.value = true;
+    railTab.value = "issues";
+    await nextTick();
+    showDecision();
+  } catch (e) {
+    error.value = formatError(e, "无法生成巩固草案，请核对考期和未完成任务。");
+  } finally {
+    busy.value = false;
+  }
+}
 const remoteDraft = ref<Schema["PlanDraft"] | null>(null);
 const openDrafts = ref<Schema["PlanDraftSummary"][]>([]);
 const remoteVersions = ref<Schema["PlanVersionSummary"][]>([]);
@@ -167,7 +234,24 @@ const scopeMode = ref<"continue" | "fresh">("fresh");
 const planConsentReady = ref<boolean | null>(null);
 const consentCheckFailed = ref(false);
 const activePlanConsents = ref<Schema["ModelConsent"][]>([]);
-const consentRecovery = ref(false);
+const recoveryConsent = ref<InstanceType<typeof ConsentAction>>();
+const consentRecovery = ref<{
+  aiTurnId: string;
+  instruction: string;
+  courseIds: string[];
+  chosenName: string;
+  context: string;
+}>();
+const recoveryContext = computed(() =>
+  JSON.stringify([
+    sessionUser.value?.id,
+    remote.value?.id,
+    scopeMode.value,
+    [...planCourseIds.value].sort(),
+    activeChatPlanVersionId.value,
+  ]),
+);
+
 const viewingHistory = ref<Schema["PlanVersion"] | null>(null);
 const pendingJobId = ref("");
 const pendingQaJobId = ref("");
@@ -177,6 +261,22 @@ const checkingTime = ref(false);
 const timeError = ref("");
 const checkedAt = ref(Date.now());
 const pendingJobStatus = ref("");
+const cancellingPlan = ref(false);
+async function cancelPlan() {
+  const id = pendingJobId.value;
+  if (!id || cancellingPlan.value) return;
+  cancellingPlan.value = true;
+  try {
+    await cancelJob(id, crypto.randomUUID());
+    if (pendingJobId.value === id)
+      showToast("已请求取消，正在核对任务状态", "info");
+  } catch (cause) {
+    if (pendingJobId.value === id)
+      error.value = formatError(cause, "无法取消任务，请稍后重试。");
+  } finally {
+    cancellingPlan.value = false;
+  }
+}
 const loading = ref(false);
 const busy = ref(false);
 const error = ref("");
@@ -428,16 +528,16 @@ async function checkPlanConsent(courseIds: string[]) {
 }
 
 watch(
-  planCourseIds,
-  (ids) => {
+  () => JSON.stringify([...planCourseIds.value].sort()),
+  () => {
     failedJob.value = null;
     if (consentRecovery.value) {
-      consentRecovery.value = false;
+      consentRecovery.value = undefined;
       error.value = "";
     }
-    void checkPlanConsent(ids);
+    void checkPlanConsent([...planCourseIds.value]);
   },
-  { deep: true, immediate: true },
+  { immediate: true },
 );
 
 const hasDraft = computed(() =>
@@ -677,7 +777,7 @@ async function openPanel(kind: Panel) {
 }
 function dismiss() {
   if (busy.value) return;
-  consentRecovery.value = false;
+  consentRecovery.value = undefined;
   if (panel.value === "planning" || panel.value === "settings")
     planCourseIds.value = [...savedScope.value];
   error.value = "";
@@ -920,6 +1020,19 @@ const timeBounds = computed(() => {
 
 const multipleCoursesInView = computed(() => legend.value.length > 1);
 
+const calendarSlots = computed(() => {
+  const heights = calendarSlotHeights(calendarTasks.value, calendarRange.value);
+  return ({ date }: { date?: Date }) => {
+    if (!date) return {};
+    const height =
+      heights[date.getHours() * 2 + Math.floor(date.getMinutes() / 30)];
+    if (height <= 36) return {};
+    const spacer = document.createElement("div");
+    spacer.style.height = height + "px";
+    spacer.setAttribute("aria-hidden", "true");
+    return { domNodes: [spacer] };
+  };
+});
 const calendar = computed<CalendarOptions>(() => ({
   plugins: [dayGrid, timeGrid, interaction],
   initialView: viewType.value,
@@ -942,7 +1055,11 @@ const calendar = computed<CalendarOptions>(() => ({
   slotLabelFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
   dayHeaderFormat: { weekday: "short", day: "numeric" },
   displayEventTime: false,
-  eventMinHeight: 24,
+  slotDuration: "00:30:00",
+  slotLabelInterval: "00:30:00",
+  slotLaneContent: calendarSlots.value,
+  slotEventOverlap: false,
+  eventMinHeight: 0,
   datesSet: updateCalendarRange,
   dateClick: ({ date }) => {
     selectedDay.value = date;
@@ -981,6 +1098,7 @@ const calendar = computed<CalendarOptions>(() => ({
         end: item.end,
         classNames: [
           colorClass(item.courseId),
+          ...(durationMin < 45 ? ["short-study"] : []),
           `tone-${tone}`,
           item.done
             ? "task-done"
@@ -1062,57 +1180,26 @@ function advanceTurnToStage(
 ) {
   const turn = findTurn(turnId);
   if (!turn) return;
-  const order = PLAN_JOB_STAGE_ORDER as readonly string[];
-  const idx = order.indexOf(stage);
-  const existing = turn.stageHistory ?? [];
-  const nextHistory = [...existing];
-
-  const stagesToEnsure = idx >= 0 ? order.slice(0, idx + 1) : [stage];
-  for (const s of stagesToEnsure) {
-    const info = describePlanningStage(s, turn.courseNames ?? [], instruction);
-    const found = nextHistory.find((entry) => entry.stage === s);
-    const isCompleted = idx >= 0 && order.indexOf(s) < idx;
-    if (found) {
-      found.done = found.done || isCompleted;
-      found.title = info.title;
-      found.detail = info.detail;
-    } else {
-      nextHistory.push({
-        stage: s,
-        title: info.title,
-        detail: info.detail,
-        done: isCompleted,
-      });
-    }
-  }
   turn.activeStage = stage;
-  turn.stageHistory = nextHistory;
+  turn.stageHistory = planningHistory(
+    turn.stageHistory ?? [],
+    stage,
+    turn.courseNames ?? [],
+    instruction,
+  );
 }
 
 function completeAllTurnStages(turnId: string, instruction?: string) {
   const turn = findTurn(turnId);
   if (!turn) return;
-  const routeEntry = (turn.stageHistory ?? []).find(
-    (entry) => entry.stage === "route_intent",
-  );
-  const nextHistory = [
-    ...(routeEntry ? [{ ...routeEntry, done: true }] : []),
-    ...PLAN_JOB_STAGE_ORDER.map((stage) => {
-      const info = describePlanningStage(
-        stage,
-        turn.courseNames ?? [],
-        instruction,
-      );
-      return {
-        stage,
-        title: info.title,
-        detail: info.detail,
-        done: true,
-      };
-    }),
-  ];
-  turn.stageHistory = nextHistory;
   turn.activeStage = "save_draft";
+  turn.stageHistory = planningHistory(
+    turn.stageHistory ?? [],
+    "save_draft",
+    turn.courseNames ?? [],
+    instruction,
+    true,
+  );
 }
 
 function streamAssistantReply(turnId: string, fullText: string) {
@@ -1240,6 +1327,9 @@ const activeChatPlanVersionId = computed<string | null>(() => {
   return remote.value?.id ?? null;
 });
 
+watch(recoveryContext, () => {
+  consentRecovery.value = undefined;
+});
 const activeThreadLabel = computed(() => {
   if (mockEnabled) return "";
   if (viewingHistory.value)
@@ -1591,17 +1681,37 @@ watch(pendingJobId, (jobId, _, onCleanup) => {
   });
   pendingJobStatus.value = "";
   if (!jobId || mockEnabled) return;
+  let failures = 0;
+  let lastProgress = "",
+    lastChange = Date.now();
+  pendingJobStatus.value = "正在提交排程任务";
 
   async function tick() {
     try {
       const job = await getJob(jobId);
       if (!active) return;
-      pendingJobStatus.value = describeJob(job);
+      pendingJobStatus.value =
+        (job.attempt > 1 ? "第 " + job.attempt + " 次尝试 · " : "") +
+        describeJob(job);
       const turnId = activeAssistantTurnId.value;
       if (turnId && job.stage) {
         advanceTurnToStage(turnId, job.stage, activeInstruction.value);
       }
       if (job.status === "pending" || job.status === "running") {
+        failures = 0;
+        const progress = [
+          job.status,
+          job.stage,
+          job.attempt,
+          job.updatedAt,
+        ].join("/");
+        if (progress !== lastProgress) {
+          lastProgress = progress;
+          lastChange = Date.now();
+        }
+        if (Date.now() - lastChange >= 90000) {
+          pendingJobStatus.value = "进度暂未更新，可取消排程";
+        }
         timer = setTimeout(tick, 1200);
         return;
       }
@@ -1697,10 +1807,14 @@ watch(pendingJobId, (jobId, _, onCleanup) => {
       pendingJobId.value = "";
     } catch (cause) {
       if (!active) return;
-      if (cause instanceof ApiError && !cause.retryable) {
-        clearInFlightPlanJob(sessionUser.value?.id);
+      const permanent = cause instanceof ApiError && !cause.retryable;
+      failures++;
+      if (permanent || failures >= 5) {
+        if (permanent) clearInFlightPlanJob(sessionUser.value?.id);
         pendingJobId.value = "";
-        const msg = formatError(cause, "无法查询计划任务或读取草案。");
+        const msg = permanent
+          ? formatError(cause, "无法查询计划任务或读取草案。")
+          : "连续五次未能读取进度，后台任务可能仍在运行。请刷新页面恢复查询，无需重复提交。";
         error.value = msg;
         const turnId = activeAssistantTurnId.value;
         if (turnId) {
@@ -1710,9 +1824,10 @@ watch(pendingJobId, (jobId, _, onCleanup) => {
             turn.status = "error";
             turn.errorMessage = msg;
             turn.canRetry = false;
-            void persistTurn(turn, activeTurnTargetVersionId.value, {
-              status: "error",
-            });
+            if (permanent)
+              void persistTurn(turn, activeTurnTargetVersionId.value, {
+                status: "error",
+              });
           }
         }
       } else {
@@ -1876,20 +1991,20 @@ async function submitPlanJobForTurn(
   chosenName: string,
 ) {
   const courseNames = selectedPlanCourses.value.map((c) => c.name);
-  if (timeBlocked.value || !planConsentReady.value) {
+  // The background consent indicator may still be loading or stale.
+  // Both plan APIs await a fresh lookup for the exact submitted course scope.
+  if (timeBlocked.value) {
     clearThinkingTimers();
     const turn = findTurn(aiTurnId);
     if (turn) {
       turn.intent = "plan";
-      turn.suggestedAction = timeBlocked.value ? "open_availability" : "none";
+      turn.suggestedAction = "open_availability";
       turn.stageHistory = (turn.stageHistory ?? []).map((s) => ({
         ...s,
         done: true,
       }));
     }
-    const hint = !planConsentReady.value
-      ? "已识别为排程规划诉求，但所选课程尚未开启「计划生成」模型授权，请先点击下方提示条完成授权后再发送。"
-      : `已识别为排程规划诉求，但当前学习时段暂不可用：${timeError.value || timeIssue.value?.message || "请先配置可用学习时段"}。`;
+    const hint = `当前学习时段暂不可用：${timeError.value || timeIssue.value?.message || "请先配置可用学习时段"}。`;
     revealThinkingAndReply(aiTurnId, [], hint);
     return;
   }
@@ -1908,16 +2023,7 @@ async function submitPlanJobForTurn(
   const turn = findTurn(aiTurnId);
   if (turn) {
     turn.intent = "plan";
-    const info = describePlanningStage(
-      "load_snapshot",
-      courseNames,
-      instruction,
-    );
-    turn.activeStage = "load_snapshot";
-    turn.stageHistory = [
-      ...(turn.stageHistory ?? []).map((s) => ({ ...s, done: true })),
-      { stage: "load_snapshot", ...info, done: false },
-    ];
+    advanceTurnToStage(aiTurnId, "load_snapshot", instruction);
   }
 
   const requestOpts = {
@@ -1926,15 +2032,61 @@ async function submitPlanJobForTurn(
     scopeMode: scopeMode.value,
   };
 
-  const receipt = remote.value
-    ? await requestReplan(
-        courseIds,
-        remote.value.id,
-        crypto.randomUUID(),
-        requestOpts,
+  const context = recoveryContext.value;
+  let receipt: Schema["JobReceipt"];
+  try {
+    receipt = remote.value
+      ? await requestReplan(
+          courseIds,
+          remote.value.id,
+          crypto.randomUUID(),
+          requestOpts,
+        )
+      : await requestInitialPlan(courseIds, crypto.randomUUID(), requestOpts);
+  } catch (cause) {
+    if (
+      !(
+        cause instanceof PlanConsentRequired ||
+        (cause instanceof ApiError &&
+          ["MODEL_CONSENT_REQUIRED", "MODEL_CONSENT_REVOKED"].includes(
+            cause.code,
+          ))
       )
-    : await requestInitialPlan(courseIds, crypto.randomUUID(), requestOpts);
-
+    )
+      throw cause;
+    if (
+      context !== recoveryContext.value ||
+      aiTurnId !== activeAssistantTurnId.value ||
+      JSON.stringify([...courseIds].sort()) !==
+        JSON.stringify([...planCourseIds.value].sort())
+    )
+      throw new Error("课程或计划已变化，请重新核对排程范围。", { cause });
+    ++consentCheckSeq;
+    planConsentReady.value = false;
+    consentCheckFailed.value = false;
+    consentRecovery.value = {
+      aiTurnId,
+      instruction,
+      courseIds,
+      chosenName,
+      context,
+    };
+    clearThinkingTimers();
+    if (turn) {
+      turn.status = "done";
+      turn.thinkingOpen = false;
+      turn.content = turn.displayedContent =
+        "本次排程需要一份覆盖「" +
+        formatPlanCourseNames(courseIds) +
+        "」的授权。开启 AI 智能学习服务后即可继续。";
+    }
+    await nextTick();
+    recoveryConsent.value?.open();
+    return;
+  }
+  ++consentCheckSeq;
+  planConsentReady.value = true;
+  consentCheckFailed.value = false;
   notifyJobSubmitted();
   setInFlightPlanJob(sessionUser.value?.id, {
     kind: "plan",
@@ -1973,7 +2125,7 @@ async function submitCourseQaForTurn(
     revealThinkingAndReply(
       aiTurnId,
       [],
-      `已识别为「**${cname}**」的课程知识提问。请先点击下方按钮开启该课程的「资料问答」模型授权，授权后我会立即检索课件原文为你作答。`,
+      `已识别为「**${cname}**」的课程知识提问。请先开启 AI 智能学习服务，授权后我会立即检索课件原文为你作答。`,
     );
     return;
   }
@@ -1985,7 +2137,9 @@ async function submitCourseQaForTurn(
     const info = describePlanningStage("course_qa", [cname], question);
     turn.activeStage = "course_qa";
     turn.stageHistory = [
-      ...(turn.stageHistory ?? []).map((s) => ({ ...s, done: true })),
+      ...(turn.stageHistory ?? [])
+        .filter((s) => s.stage !== "course_qa")
+        .map((s) => ({ ...s, done: true })),
       { stage: "course_qa", ...info, done: false },
     ];
   }
@@ -2108,7 +2262,7 @@ async function handleChatSend(payload: {
 
   busy.value = true;
   error.value = "";
-  consentRecovery.value = false;
+  consentRecovery.value = undefined;
   notice.value = "";
 
   const userTurnId = `user-${Date.now()}`;
@@ -2311,10 +2465,6 @@ async function handleChatSend(payload: {
       turn.canSwitchAuto = guided.canSwitchAuto;
       void persistTurn(turn, targetPlanVersionId, { status: "error" });
     }
-    consentRecovery.value =
-      cause instanceof ApiError
-        ? /CONSENT/.test(cause.code)
-        : rawMsg.includes("授权");
   } finally {
     busy.value = false;
   }
@@ -2453,13 +2603,51 @@ async function startRemoteDraft(mode: "initial" | "replan") {
   await handleChatSend({ instruction: defaultInstruction, forcePlan: true });
 }
 
+async function resumeAuthorizedPlan() {
+  const request = consentRecovery.value;
+  if (
+    !request ||
+    request.context !== recoveryContext.value ||
+    request.aiTurnId !== activeAssistantTurnId.value ||
+    busy.value ||
+    pendingJobId.value
+  )
+    return;
+  const turn = findTurn(request.aiTurnId);
+  if (!turn) return;
+  consentRecovery.value = undefined;
+  busy.value = true;
+  error.value = "";
+  turn.status = "thinking";
+  turn.startedAt = Date.now();
+  turn.content = turn.displayedContent = "";
+  startElapsedTicker(turn.id);
+  try {
+    await submitPlanJobForTurn(
+      request.aiTurnId,
+      request.instruction,
+      request.courseIds,
+      request.chosenName,
+    );
+  } catch (cause) {
+    clearThinkingTimers();
+    turn.status = "error";
+    turn.errorMessage = error.value = formatError(
+      cause,
+      "提交计划失败，请稍后重试。",
+    );
+  } finally {
+    busy.value = false;
+  }
+}
+
 function grantAndGenerate() {
   planConsentReady.value = true;
   void startRemoteDraft(remote.value ? "replan" : "initial");
 }
 
 function planConsentGranted() {
-  consentRecovery.value = false;
+  consentRecovery.value = undefined;
   planConsentReady.value = true;
   error.value = "";
   showToast("授权已生效，现在可以直接对话生成计划", "success");
@@ -2744,6 +2932,7 @@ async function handleRemoteTaskProgress(
           : `任务「${task.title}」进度已更新。`;
     await refresh();
     if (nextStatus === "completed") {
+      void learningQuiz.value?.open(res.task);
       undoToastTaskKey.value = task.taskKey;
       undoToastMessage.value = `已完成「${task.title}」`;
     }
@@ -3094,7 +3283,7 @@ const currentHeadingTitle = computed(() => {
 
 const planStatus = computed(() => {
   if (loading.value) return "加载中";
-  if (pendingJobId.value) return "AI 思考规划中";
+  if (pendingJobId.value) return pendingJobStatus.value || "排程中";
   if (needsUpdate.value) return "需要更新";
   if (showDraft.value) return "草案待确认";
   if (viewingHistory.value)
@@ -3126,6 +3315,7 @@ const draftSummary = computed(() => {
 
 <template>
   <section class="plan-page" aria-labelledby="plan-title">
+    <LearningQuiz ref="learningQuiz" @view-plan="quickDialog?.close()" />
     <header class="ep-page-head planner-head">
       <div class="ep-row plan-title-row">
         <form
@@ -3309,8 +3499,20 @@ const draftSummary = computed(() => {
         />
 
         <div class="ep-actions">
+          <button
+            v-if="
+              quickIsEditable &&
+              quickTask.kind === 'practice' &&
+              quickTask.status !== 'completed' &&
+              canStudy(quickTask)
+            "
+            class="primary"
+            @click="learningQuiz?.open(quickTask)"
+          >
+            开始定向练习
+          </button>
           <RouterLink
-            v-if="quickTask.kind === 'practice'"
+            v-else-if="quickTask.kind === 'practice'"
             :to="{
               path: '/assessment',
               query: { course: quickTask.courseId, kind: 'retest' },
@@ -3651,7 +3853,7 @@ const draftSummary = computed(() => {
                 }}）
               </button>
               <ConsentAction
-                v-if="!planConsentReady && panel === 'planning'"
+                v-if="planConsentReady === false && panel === 'planning'"
                 :action="
                   !timeBlocked && !blocked && availability
                     ? '生成计划草案'
@@ -3670,7 +3872,7 @@ const draftSummary = computed(() => {
                 @proceed="grantAndGenerate"
                 @granted="planConsentGranted"
               >
-                授权所选课程
+                开启 AI 智能学习服务
               </ConsentAction>
             </div>
           </fieldset>
@@ -3875,21 +4077,22 @@ const draftSummary = computed(() => {
       <button v-else type="button" @click="refresh">刷新计划</button>
     </p>
 
-    <div
-      v-if="consentRecovery && !dialog?.open"
-      class="ep-banner plan-consent-recovery"
-    >
+    <div v-if="consentRecovery" class="ep-banner plan-consent-recovery">
       <div>
         <strong>当前授权不覆盖所选课程范围。</strong>
         <p>请核对所选课程并补充计划生成授权。</p>
       </div>
       <ConsentAction
+        ref="recoveryConsent"
         class="tone-amber"
         purpose="plan_generation"
         :courses="selectedPlanCourses"
+        :request-key="consentRecovery.aiTurnId"
+        action="生成计划"
+        @proceed="resumeAuthorizedPlan"
         @granted="planConsentGranted"
       >
-        授权所选课程
+        开启 AI 智能学习服务
       </ConsentAction>
     </div>
 
@@ -4030,6 +4233,13 @@ const draftSummary = computed(() => {
                 <button
                   v-else
                   class="calendar-task-content"
+                  :aria-label="
+                    event.title +
+                    ' · ' +
+                    event.extendedProps.hours +
+                    ' · ' +
+                    event.extendedProps.course
+                  "
                   type="button"
                   :title="
                     event.title +
@@ -4046,7 +4256,12 @@ const draftSummary = computed(() => {
                 >
                   <span class="event-title-line">
                     <i class="event-course-dot" aria-hidden="true" />
-                    <strong>{{ event.title }}</strong>
+                    <strong>{{
+                      event.extendedProps.durationMin < 45 &&
+                      viewType !== "dayGridMonth"
+                        ? event.title.replace(/^(?:间隔巩固[：:]|↻)\s*/, "")
+                        : event.title
+                    }}</strong>
                     <span
                       v-if="event.extendedProps.done"
                       class="event-check"
@@ -4056,6 +4271,14 @@ const draftSummary = computed(() => {
                   </span>
                   <small
                     v-if="
+                      event.extendedProps.durationMin < 45 &&
+                      viewType !== 'dayGridMonth'
+                    "
+                    class="short-task-hours"
+                    >{{ event.extendedProps.hours }}</small
+                  >
+                  <small
+                    v-else-if="
                       multipleCoursesInView &&
                       event.extendedProps.course &&
                       event.extendedProps.durationMin >= 45
@@ -4347,6 +4570,9 @@ const draftSummary = computed(() => {
           :turns="chatTurns"
           :busy="busy"
           :pending-job-id="pendingJobId || pendingQaJobId"
+          :plan-progress="pendingJobId ? pendingJobStatus : ''"
+          :cancelling-plan="cancellingPlan"
+          @cancel-plan="cancelPlan"
           :overdue-count="overdueTaskCount"
           :conflict-count="conflictCount"
           :weekly-available-hours="weeklyAvailableHours"
@@ -4377,7 +4603,48 @@ const draftSummary = computed(() => {
           @open-settings="openPanel('settings')"
           @clear-chat="handleClearChat"
           @quick-overdue-replan="handleQuickOverdueReplan"
-        />
+        >
+          <template #review>
+            <div
+              v-if="suggestion && !showDraft && !viewingHistory"
+              class="review-suggestion"
+            >
+              <div class="ep-card-head">
+                <b>间隔复习建议</b
+                ><span class="ep-badge"
+                  >答对 {{ suggestion.correct }} / {{ suggestion.total }}</span
+                >
+              </div>
+              <p>
+                「{{ suggestion.title }}」{{
+                  suggestion.task
+                    ? "原定 " + dateLabel(Date.parse(suggestion.task.startAt))
+                    : "暂无后续任务"
+                }}，建议{{
+                  dateLabel(suggestion.due)
+                }}巩固。实际时间以草案为准。
+              </p>
+              <RouterLink
+                v-if="suggestion.paper"
+                :to="resultLink(suggestion.course, suggestion.paper)"
+                >查看答卷与解析 →</RouterLink
+              >
+              <div class="ep-actions">
+                <button
+                  class="primary ep-btn-sm"
+                  :disabled="busy"
+                  @click="previewReview(suggestion)"
+                >
+                  {{
+                    suggestion.task ? "预览调整" : "延续重排并补充巩固"
+                  }}</button
+                ><button class="ep-btn-sm" @click="ignoreReview(suggestion)">
+                  保持原计划
+                </button>
+              </div>
+            </div></template
+          ></PlanCopilotChat
+        >
 
         <!-- Tab 2: Issues & Draft Decision / Fine-tuning -->
         <section
@@ -5092,6 +5359,23 @@ const draftSummary = computed(() => {
 </template>
 
 <style scoped>
+.review-suggestion {
+  margin: 10px 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface-alt);
+  border-radius: 9px;
+  font-size: 13px;
+  line-height: 1.65;
+  max-height: 35%;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.review-suggestion p,
+.review-suggestion .ep-actions {
+  margin-top: 8px;
+}
+
 .plan-page {
   min-width: 0;
 }
@@ -5741,6 +6025,7 @@ const draftSummary = computed(() => {
   height: 36px;
 }
 .plan-calendar-shell :deep(.fc-timegrid-slot-label) {
+  vertical-align: top;
   color: var(--muted);
   padding: 0 4px;
 }
@@ -5890,6 +6175,46 @@ const draftSummary = computed(() => {
   text-overflow: ellipsis;
   max-width: 100%;
   padding-left: 12px;
+}
+.plan-calendar-shell
+  :deep(.fc-timegrid-event.short-study .calendar-task-content) {
+  justify-content: flex-start;
+  gap: 3px;
+  padding: 4px 3px;
+}
+.plan-calendar-shell :deep(.fc-timegrid-event.short-study .event-title-line) {
+  align-items: flex-start;
+  gap: 3px;
+}
+.plan-calendar-shell :deep(.fc-timegrid-event.short-study .event-course-dot) {
+  margin-top: 4px;
+  width: 6px;
+  height: 6px;
+}
+.plan-calendar-shell :deep(.fc-timegrid-event.short-study strong) {
+  line-height: 1.2;
+  font-size: 11.5px;
+}
+.plan-calendar-shell :deep(.fc-timegrid-event.short-study) {
+  container-type: size;
+}
+@container (min-height: 80px) {
+  .plan-calendar-shell :deep(.fc-timegrid-event.short-study strong) {
+    -webkit-line-clamp: 4;
+  }
+}
+.plan-calendar-shell :deep(.short-task-hours) {
+  letter-spacing: -0.2px;
+  font:
+    10px Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: var(--event-sub, var(--event-ink));
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .plan-calendar-shell :deep(.task-done strong) {
   text-decoration: line-through;

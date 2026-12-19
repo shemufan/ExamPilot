@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.application.schemas.api.generated import ConsentCreateRequest, ConsentList, ModelConsent
 from app.application.services.model_consents import ModelConsentService
 from app.config import Settings
-from app.domain.contract_types import ConsentStatus
+from app.domain.contract_types import ConsentPurpose, ConsentStatus
 from app.entrypoints.api.dependencies import get_model_consent_service
 from app.entrypoints.api.main import create_app
 
@@ -55,7 +55,11 @@ class RecordingConsents:
         return ConsentList(items=[], total=0)
 
     async def revoke_consent(
-        self, token_hash: bytes, csrf_token: str | None, consent_id: str
+        self,
+        token_hash: bytes,
+        csrf_token: str | None,
+        consent_id: str,
+        purpose: ConsentPurpose | None = None,
     ) -> None:
         self.revocations.append((token_hash, csrf_token, consent_id))
 
@@ -120,6 +124,9 @@ def test_create_normalizes_scope_and_default_expiry_for_idempotency(consent_clie
         {"courseIds": ["course_01", "course_02"]},
         {"dataCategories": ["course_text", "mastery_summary"]},
         {"dataCategories": ["course_text", "course_text", "source_metadata"]},
+        {"expiresInSeconds": -1},
+        {"purpose": "ai_learning_v1", "courseIds": [], "expiresInSeconds": -1},
+        {"purpose": "ai_learning_v1", "courseIds": []},
         {"expiresInSeconds": 59},
         {"expiresInSeconds": 86401},
         {"expiresInSeconds": "60"},

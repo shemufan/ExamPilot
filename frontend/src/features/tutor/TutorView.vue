@@ -495,7 +495,7 @@ async function ask(append = false) {
       if (token !== generation) return;
       if (!consent) {
         consentHint.value = true;
-        error.value = "请先授权当前课程使用资料问答。";
+        error.value = "请先开启 AI 智能学习服务。";
         busy.value = false;
         void keepLatestVisible();
         return;
@@ -925,6 +925,7 @@ function switchToSourceSearch() {
                   <div class="ep-actions">
                     <ConsentAction
                       v-if="consentHint"
+                      auto-open
                       :action="!query.trim() ? '发送问题' : undefined"
                       :request-key="submitted"
                       @proceed="
@@ -1090,7 +1091,7 @@ function switchToSourceSearch() {
             class="ep-banner ep-card-head tutor-consent-bar"
             role="status"
           >
-            <span>当前课程尚未开通「课程资料问答」授权</span>
+            <span>开启 AI 智能学习服务后即可提问</span>
             <ConsentAction
               ref="qaConsent"
               :action="query.trim() ? '发送问题' : undefined"
@@ -1100,7 +1101,7 @@ function switchToSourceSearch() {
               purpose="course_question"
               :courses="selected ? [selected] : []"
               @granted="consentGranted"
-              >授权课程问答</ConsentAction
+              >开启 AI 智能学习服务</ConsentAction
             >
           </div>
           <div v-if="suggestions.length" class="ep-actions tutor-suggestions">

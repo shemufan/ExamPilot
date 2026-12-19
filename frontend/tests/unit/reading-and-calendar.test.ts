@@ -4,6 +4,7 @@ import {
   regionStyle,
 } from "../../src/features/learning/regions";
 import {
+  calendarSlotHeights,
   examEvents,
   firstStudyDay,
   pendingFirst,
@@ -99,5 +100,29 @@ describe("复习日历", () => {
       expect(Date.parse(event.end) - Date.parse(event.start)).toBe(3600000);
       expect(event.editable).toBe(false);
     }
+  });
+});
+
+describe("短任务日历行高", () => {
+  const at = (time: string) => "2026-12-20T" + time + ":00";
+  it("keeps consecutive ten-minute tasks readable without growing unrelated rows", () => {
+    const tasks = ["09:00", "09:10", "09:20"].map((t, i) => ({
+      start: at(t),
+      end: at(["09:10", "09:20", "09:30"][i]),
+    }));
+    const heights = calendarSlotHeights(tasks, null);
+    expect(heights[18] / 3).toBeGreaterThanOrEqual(58);
+    expect(heights[17]).toBe(36);
+    expect(heights[19]).toBe(36);
+  });
+  it("reserves space across a half hour boundary and ignores tasks outside the view", () => {
+    const tasks = [{ start: at("09:25"), end: at("09:35") }];
+    expect(calendarSlotHeights(tasks, null).slice(18, 20)).toEqual([174, 174]);
+    expect(
+      calendarSlotHeights(tasks, {
+        start: Date.parse(at("10:00")),
+        end: Date.parse(at("11:00")),
+      })[18],
+    ).toBe(36);
   });
 });

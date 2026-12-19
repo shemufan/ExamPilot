@@ -1,524 +1,317 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { mockEnabled } from "../../api";
-import type { components } from "../../types/api.generated";
+import { useSession } from "../../workspace/session";
 import { useCourses } from "../../workspace/courses";
 import { formatUserError } from "../../workspace/jobPresentation";
-import { showToast } from "../../workspace/toast";
-import { isCourseExamExpired } from "../plan/courseScope";
 import {
-  CONSENT_CATEGORY_LABELS,
+  FEATURES,
+  type Feature,
   CONSENT_DATA_CATEGORIES,
+  CONSENT_CATEGORY_LABELS,
   CONSENT_PURPOSE_LABELS,
+  coversFeature,
   createConsent,
+  LONG_TERM,
   listConsents,
   revokeConsent,
 } from "./data";
-
-type Schema = components["schemas"];
-
-const allPurposes = Object.keys(
-  CONSENT_PURPOSE_LABELS,
-) as Schema["ConsentPurpose"][];
-
-const { courses, refresh: loadCourses } = useCourses();
-const consents = ref<Schema["ModelConsent"][]>([]);
-const selectedPurposes = ref<Schema["ConsentPurpose"][]>([...allPurposes]);
-const selectedCourseIds = ref<string[]>([]);
-const coursesInitialized = ref(false);
-const durationHours = ref(24);
-const expiresInSeconds = computed(() => {
-  const hours = Number(durationHours.value);
-  if (!Number.isFinite(hours)) return 86400;
-  return Math.min(86400, Math.max(60, Math.round(hours * 3600)));
-});
-// 严禁默认勾选授权确认（遵循 interface-contracts.md 公共授权约定）
-const explicitAgree = ref(false);
-const loading = ref(false);
-const busy = ref(false);
+const { user } = useSession();
+const { courses, refresh } = useCourses();
+const records = ref<Awaited<ReturnType<typeof listConsents>>>([]);
+const selected = ref<Feature[]>([]);
+const agreed = ref(false);
 const error = ref("");
 const notice = ref("");
-const recordFilter = ref<"active" | "all">("active");
-const filteredConsents = computed(() =>
-  recordFilter.value === "active"
-    ? consents.value.filter((item) => item.status === "active")
-    : consents.value,
-);
-const activeConsentCount = computed(
-  () => consents.value.filter((item) => item.status === "active").length,
-);
-
-const requiredCategories = computed<Schema["DataCategory"][]>(() => {
-  const seen = new Set<Schema["DataCategory"]>();
-  for (const purpose of selectedPurposes.value) {
-    for (const cat of CONSENT_DATA_CATEGORIES[purpose]) {
-      seen.add(cat);
-    }
-  }
-  return Array.from(seen);
-});
-
-const activeCourses = computed(() =>
-  courses.value.filter((course) => !isCourseExamExpired(course)),
-);
-const expiredCourses = computed(() =>
-  courses.value.filter((course) => isCourseExamExpired(course)),
-);
-const planningOnlyPurpose = computed(
-  () =>
-    selectedPurposes.value.length === 1 &&
-    selectedPurposes.value[0] === "plan_generation",
-);
-
-const plannedGrants = computed(() => {
-  const courseIds = selectedCourseIds.value.slice(0, 10);
-  if (!courseIds.length || !selectedPurposes.value.length) return [];
-  const plan: Array<{
-    purpose: Schema["ConsentPurpose"];
-    courseIds: string[];
-  }> = [];
-  for (const purpose of selectedPurposes.value) {
-    if (purpose === "plan_generation") {
-      plan.push({ purpose, courseIds });
-    } else {
-      for (const courseId of courseIds) {
-        plan.push({ purpose, courseIds: [courseId] });
-      }
-    }
-  }
-  return plan;
-});
-
-watch(
-  courses,
-  (items) => {
-    const validIds = new Set(items.map((item) => item.id));
-    selectedCourseIds.value = selectedCourseIds.value.filter((id) =>
-      validIds.has(id),
+const busy = ref(false);
+const loading = ref(false);
+const loaded = ref(false);
+const filter = ref<"active" | "all">("active");
+const confirm = ref<HTMLDialogElement>();
+const target = ref<{ purpose: Feature; id: string }>();
+let revision = 0;
+const rows = computed(() =>
+  FEATURES.map((purpose) => {
+    const account = records.value.find((item) => coversFeature(item, purpose));
+    const legacy = records.value.filter(
+      (item) =>
+        item.status === "active" &&
+        item.purpose === purpose &&
+        item.courseIds.length,
     );
-    if (!coursesInitialized.value && items.length) {
-      selectedCourseIds.value = items
-        .filter((item) => !isCourseExamExpired(item))
-        .slice(0, 10)
-        .map((item) => item.id);
-      coursesInitialized.value = true;
-    }
-  },
-  { immediate: true },
-);
-
-watch(planningOnlyPurpose, (onlyPlan) => {
-  if (!onlyPlan) return;
-  const expiredIds = new Set(expiredCourses.value.map((c) => c.id));
-  if (selectedCourseIds.value.some((id) => expiredIds.has(id))) {
-    selectedCourseIds.value = selectedCourseIds.value.filter(
-      (id) => !expiredIds.has(id),
+    const names = [...new Set(legacy.flatMap((item) => item.courseIds))].map(
+      (id) => courses.value.find((c) => c.id === id)?.name ?? id.slice(0, 8),
     );
-  }
-});
-
+    const current = account ?? legacy[0];
+    const past = records.value.find(
+      (item) => item.purpose === purpose || item.purpose === "ai_learning_v1",
+    );
+    return {
+      purpose,
+      account,
+      current,
+      names,
+      status: current
+        ? "生效中"
+        : past?.status === "expired"
+          ? "已过期"
+          : past
+            ? "已撤销"
+            : "未开启",
+    };
+  }),
+);
+const pending = computed(() =>
+  rows.value.filter((row) => !row.account).map((row) => row.purpose),
+);
+const active = computed(() => rows.value.filter((row) => row.current));
+const visible = computed(() =>
+  filter.value === "active" ? active.value : rows.value,
+);
+const categories = computed(() => [
+  ...new Set(selected.value.flatMap((key) => CONSENT_DATA_CATEGORIES[key])),
+]);
 watch(
-  [selectedPurposes, selectedCourseIds, durationHours],
+  selected,
   () => {
-    explicitAgree.value = false;
+    agreed.value = false;
   },
   { deep: true },
 );
-
 async function load() {
-  if (mockEnabled || loading.value) return;
+  const seq = ++revision;
+  error.value = "";
+  loaded.value = false;
+  agreed.value = false;
+  selected.value = [];
+  if (mockEnabled || !user.value) return;
   loading.value = true;
-  error.value = "";
   try {
-    consents.value = await listConsents();
+    const items = await listConsents();
+    if (seq !== revision) return;
+    records.value = items;
+    loaded.value = true;
+    if (!active.value.length) filter.value = "all";
   } catch (cause) {
-    error.value = formatUserError(cause, "无法读取模型授权记录。");
+    if (seq === revision)
+      error.value = formatUserError(cause, "无法读取授权记录。");
   } finally {
-    loading.value = false;
+    if (seq === revision) loading.value = false;
   }
 }
-
-onMounted(() => {
-  void loadCourses();
-  void load();
-});
-
-function togglePurpose(purpose: Schema["ConsentPurpose"]) {
-  selectedPurposes.value = selectedPurposes.value.includes(purpose)
-    ? selectedPurposes.value.filter((item) => item !== purpose)
-    : [...selectedPurposes.value, purpose];
-}
-
-function toggleCourse(courseId: string) {
-  if (selectedCourseIds.value.includes(courseId)) {
-    selectedCourseIds.value = selectedCourseIds.value.filter(
-      (id) => id !== courseId,
-    );
-    return;
+watch(
+  () => user.value?.id,
+  () => {
+    confirm.value?.close();
+    records.value = [];
+    busy.value = false;
+    notice.value = "";
+    if (user.value && !mockEnabled) void refresh();
+    void load();
+  },
+  { immediate: true },
+);
+async function change(action: () => Promise<void>, message: string) {
+  if (busy.value || !loaded.value) return;
+  const seq = revision;
+  busy.value = true;
+  error.value = "";
+  notice.value = "";
+  try {
+    await action();
+    if (seq === revision) notice.value = message;
+  } catch (cause) {
+    if (seq === revision)
+      notice.value = formatUserError(
+        cause,
+        "未能完成全部操作，请核对当前授权状态。",
+      );
+  } finally {
+    if (seq === revision) {
+      busy.value = false;
+      await load();
+    }
   }
-  if (selectedCourseIds.value.length >= 10) return;
-  selectedCourseIds.value = [...selectedCourseIds.value, courseId];
 }
-
 async function grant() {
-  if (
-    mockEnabled ||
-    busy.value ||
-    !explicitAgree.value ||
-    !plannedGrants.value.length
-  )
-    return;
-  busy.value = true;
-  error.value = "";
-  notice.value = "";
-  const tasks = [...plannedGrants.value];
-  let succeeded = 0;
-  const failures: string[] = [];
-  try {
-    for (const item of tasks) {
-      try {
-        await createConsent(
-          item.purpose,
-          item.courseIds,
-          Number(expiresInSeconds.value),
-          crypto.randomUUID(),
-        );
-        succeeded++;
-      } catch (cause) {
-        failures.push(
-          `${CONSENT_PURPOSE_LABELS[item.purpose]}（${formatCourseNames(item.courseIds)}：${formatUserError(cause, "创建失败")}）`,
-        );
-      }
+  if (!agreed.value || !selected.value.length) return;
+  const tasks = [...selected.value];
+  const seq = revision;
+  await change(async () => {
+    if (tasks.length === FEATURES.length) {
+      await createConsent("ai_learning_v1", [], LONG_TERM, crypto.randomUUID());
+      return;
     }
-    explicitAgree.value = false;
-    if (failures.length) {
-      error.value = `已创建 ${succeeded} / ${tasks.length} 条授权；以下项未创建：${failures.join("；")}`;
-    } else {
-      notice.value = `已创建 ${succeeded} 条模型授权。`;
-      showToast(`已创建 ${succeeded} 条模型授权`);
+    for (const key of tasks) {
+      if (seq !== revision) return;
+      await createConsent(key, [], LONG_TERM, crypto.randomUUID());
     }
-    await load();
-  } finally {
-    busy.value = false;
-  }
+  }, "已更新所选功能的长期授权。");
 }
-
-const statusLabels: Record<Schema["ConsentStatus"], string> = {
-  active: "生效中",
-  revoked: "已撤销",
-  expired: "已过期",
-};
-
-const durationPresets = [
-  { label: "1 小时", hours: 1, seconds: 3600 },
-  { label: "6 小时", hours: 6, seconds: 21600 },
-  { label: "12 小时", hours: 12, seconds: 43200 },
-  { label: "24 小时", hours: 24, seconds: 86400 },
-] as const;
-
-function formatCourseNames(ids: string[]) {
-  return ids
-    .map(
-      (id) =>
-        courses.value.find((course) => course.id === id)?.name ??
-        id.slice(0, 8),
-    )
-    .join("、");
-}
-
-function formatExpiry(iso: string) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date);
-}
-
-async function revoke(id: string) {
-  if (mockEnabled || busy.value) return;
-  busy.value = true;
-  error.value = "";
-  notice.value = "";
-  try {
-    await revokeConsent(id);
-    notice.value = "模型授权已撤销。";
-    showToast("模型授权已撤销");
-    await load();
-  } catch (cause) {
-    error.value = formatUserError(cause, "撤销授权失败。");
-  } finally {
-    busy.value = false;
-  }
+function revoke() {
+  const item = target.value;
+  confirm.value?.close();
+  if (item)
+    void change(
+      () => revokeConsent(item.id, item.purpose),
+      "已撤销「" + CONSENT_PURPOSE_LABELS[item.purpose] + "」，其他功能不变。",
+    );
 }
 </script>
-
 <template>
   <section aria-labelledby="consents-title">
     <nav class="ep-breadcrumb" aria-label="面包屑">
-      <RouterLink to="/settings">设置中心</RouterLink>
-      <span aria-hidden="true">/</span>
-      <strong aria-current="page">模型授权</strong>
+      <RouterLink to="/settings">设置中心</RouterLink
+      ><span aria-hidden="true">/</span
+      ><strong aria-current="page">模型授权</strong>
     </nav>
     <header class="ep-page-head">
-      <div>
-        <h1 id="consents-title">模型授权管理</h1>
-      </div>
+      <h1 id="consents-title">模型授权管理</h1>
     </header>
     <p v-if="mockEnabled" class="ep-banner">当前为本地演示模式。</p>
     <p v-if="loading" class="ep-banner" role="status">正在加载授权记录…</p>
     <p v-if="error" class="ep-error" role="alert">
-      {{ error }}
-      <button v-if="!mockEnabled" type="button" @click="load">重试</button>
+      {{ error }} <button @click="load">重试</button>
     </p>
     <p v-if="notice" class="ep-banner" role="status">{{ notice }}</p>
-
-    <div v-if="!mockEnabled" class="ep-grid consents-grid">
+    <div v-if="loaded" class="ep-grid consents-grid">
       <form class="ep-card ep-fields" @submit.prevent="grant">
         <h2>新建外部模型授权</h2>
         <div class="consent-group">
           <div class="ep-card-head">
-            <strong class="consent-label">
-              授权用途（已选 {{ selectedPurposes.length }} /
-              {{ allPurposes.length }}）
-            </strong>
+            <strong class="consent-label"
+              >授权用途（已选 {{ selected.length }} /
+              {{ FEATURES.length }}）</strong
+            >
             <div class="ep-actions consent-presets">
               <button
                 type="button"
-                class="ep-btn-sm tone-teal"
-                @click="selectedPurposes = [...allPurposes]"
+                :disabled="busy || !pending.length"
+                @click="selected = [...pending]"
               >
                 全选
               </button>
               <button
                 type="button"
-                class="ep-btn-sm"
-                @click="selectedPurposes = []"
+                :disabled="busy || !selected.length"
+                @click="selected = []"
               >
                 清空
               </button>
             </div>
           </div>
           <ul class="ep-list consent-course-list">
-            <li v-for="key in allPurposes" :key="key">
-              <label class="consent-course-option">
-                <input
+            <li v-for="row in rows" :key="row.purpose">
+              <label class="consent-course-option"
+                ><input
                   type="checkbox"
-                  :checked="selectedPurposes.includes(key)"
-                  @change="togglePurpose(key)"
+                  v-model="selected"
+                  :value="row.purpose"
+                  :disabled="busy || !!row.account"
                 />
-                <span>{{ CONSENT_PURPOSE_LABELS[key] }}</span>
+                <span>{{ CONSENT_PURPOSE_LABELS[row.purpose] }}</span>
+                <span v-if="row.account" class="ep-badge" data-state="ready"
+                  >已授权</span
+                >
+                <span v-else-if="row.current" class="ep-badge">部分课程</span>
               </label>
             </li>
           </ul>
         </div>
         <div class="consent-group">
-          <div class="ep-card-head">
-            <strong class="consent-label">
-              授权课程（已选 {{ selectedCourseIds.length }} /
-              {{ Math.min(activeCourses.length, 10) }}）
-            </strong>
-            <div
-              v-if="activeCourses.length > 1"
-              class="ep-actions consent-presets"
-            >
-              <button
-                type="button"
-                class="ep-btn-sm tone-teal"
-                @click="
-                  selectedCourseIds = activeCourses
-                    .slice(0, 10)
-                    .map((item) => item.id)
-                "
-              >
-                全选进行中课程
-              </button>
-              <button
-                type="button"
-                class="ep-btn-sm"
-                @click="selectedCourseIds = []"
-              >
-                清空
-              </button>
-            </div>
+          <strong class="consent-label">授权范围</strong>
+          <div class="consent-tags">
+            <span class="ep-badge">当前及新增课程</span
+            ><span class="ep-badge">长期有效</span>
           </div>
-          <div v-if="!courses.length" class="ep-empty ep-card-head">
-            <span>暂无课程</span>
-            <RouterLink class="ep-button ep-btn-sm tone-teal" to="/courses"
-              >创建课程</RouterLink
-            >
-          </div>
-          <template v-else>
-            <p v-if="!activeCourses.length" class="consent-meta">
-              当前没有尚未结束考试的课程。
-            </p>
-            <ul v-else class="ep-list consent-course-list ep-scroll-list">
-              <li v-for="course in activeCourses" :key="course.id">
-                <label class="consent-course-option">
-                  <input
-                    type="checkbox"
-                    :checked="selectedCourseIds.includes(course.id)"
-                    @change="toggleCourse(course.id)"
-                  />
-                  <span>{{ course.name }}</span>
-                </label>
-              </li>
-            </ul>
-            <details v-if="expiredCourses.length" class="consent-expired-group">
-              <summary class="consent-meta">
-                已结束考试的课程（{{ expiredCourses.length }}
-                门，默认不参与新授权）
-              </summary>
-              <ul class="ep-list consent-course-list">
-                <li v-for="course in expiredCourses" :key="course.id">
-                  <label
-                    class="consent-course-option consent-course-expired"
-                    :data-disabled="planningOnlyPurpose || undefined"
-                  >
-                    <input
-                      type="checkbox"
-                      :disabled="planningOnlyPurpose"
-                      :checked="selectedCourseIds.includes(course.id)"
-                      @change="toggleCourse(course.id)"
-                    />
-                    <span>{{ course.name }}</span>
-                    <span class="ep-badge">考试已结束</span>
-                  </label>
-                </li>
-              </ul>
-            </details>
-          </template>
+          <p class="consent-meta">
+            可随时按功能撤销。再次开启某一项不会恢复其他已撤销的功能。
+          </p>
         </div>
         <div class="consent-group">
           <strong class="consent-label">本批授权涉及的数据类别</strong>
-          <div v-if="requiredCategories.length" class="consent-tags">
-            <span
-              v-for="cat in requiredCategories"
-              :key="cat"
-              class="ep-badge"
-              >{{ CONSENT_CATEGORY_LABELS[cat] ?? cat }}</span
-            >
+          <div class="consent-tags" v-if="categories.length">
+            <span v-for="cat in categories" :key="cat" class="ep-badge">{{
+              CONSENT_CATEGORY_LABELS[cat]
+            }}</span>
           </div>
-          <span v-else class="ep-muted">请至少选择一项授权用途</span>
+          <p v-else class="consent-meta">
+            {{ pending.length ? "请选择要开启的功能" : "全部功能均已长期授权" }}
+          </p>
         </div>
-        <div class="consent-group">
-          <strong class="consent-label">授权有效时长</strong>
-          <div class="ep-actions consent-presets">
-            <button
-              v-for="preset in durationPresets"
-              :key="preset.hours"
-              type="button"
-              :aria-pressed="durationHours === preset.hours"
-              @click="durationHours = preset.hours"
-            >
-              {{ preset.label }}
-            </button>
-          </div>
-          <div class="consent-duration-custom">
-            <label for="consent-hours">自定义时长</label>
-            <input
-              id="consent-hours"
-              v-model.number="durationHours"
-              type="number"
-              class="ep-control consent-hours-input"
-              min="0.5"
-              max="24"
-              step="0.5"
-              required
-            />
-            <span class="consent-meta">小时（0.5–24 小时）</span>
-          </div>
-        </div>
-        <p v-if="plannedGrants.length" class="consent-meta">
-          将按当前选择创建 {{ plannedGrants.length }} 条授权记录<template
-            v-if="
-              selectedPurposes.includes('plan_generation') &&
-              selectedCourseIds.length > 1
-            "
-            >（计划用途合并为 1
-            条多课授权，可覆盖所选课程的全部及任意局部组合；其余用途按课程逐条创建）</template
-          >。
-        </p>
-        <label class="consent-confirm">
-          <input v-model="explicitAgree" type="checkbox" />
-          我已确认上述用途、课程范围和数据类别，同意发起本次外部模型授权
-        </label>
+        <label class="consent-confirm"
+          ><input
+            type="checkbox"
+            v-model="agreed"
+            :disabled="busy || !selected.length"
+          />
+          我同意 ExamPilot
+          按所选用途将必要的课程资料和学习数据发送至外部大模型处理。</label
+        >
         <button
           class="primary"
           type="submit"
-          :disabled="busy || !explicitAgree || !plannedGrants.length"
+          :disabled="busy || !selected.length || !agreed"
         >
-          {{ busy ? "正在提交…" : "确认授权" }}
+          确认授权
         </button>
       </form>
-
       <article class="ep-card">
         <header class="ep-card-head">
           <h2>已有授权记录</h2>
           <div
-            v-if="consents.length"
             class="ep-tabs consent-filter-tabs"
             role="group"
             aria-label="筛选授权状态"
           >
             <button
-              type="button"
-              :aria-pressed="recordFilter === 'active'"
-              @click="recordFilter = 'active'"
+              :aria-pressed="filter === 'active'"
+              @click="filter = 'active'"
             >
-              生效中 {{ activeConsentCount }}
+              生效中 {{ active.length }}
             </button>
-            <button
-              type="button"
-              :aria-pressed="recordFilter === 'all'"
-              @click="recordFilter = 'all'"
-            >
-              全部 {{ consents.length }}
+            <button :aria-pressed="filter === 'all'" @click="filter = 'all'">
+              全部 {{ rows.length }}
             </button>
           </div>
         </header>
-        <p v-if="!consents.length && !loading" class="ep-empty">暂无授权记录</p>
-        <p v-else-if="!filteredConsents.length" class="ep-empty">
-          暂无生效中的授权
-        </p>
+        <p v-if="!visible.length" class="ep-empty">暂无生效中的授权</p>
         <ul v-else class="ep-list consent-record-list ep-scroll-list">
           <li
-            v-for="item in filteredConsents"
-            :key="item.id"
+            v-for="row in visible"
+            :key="row.purpose"
             class="consent-record-row"
-            :data-inactive="item.status !== 'active'"
+            :data-inactive="!row.current"
           >
             <div class="ep-card-head">
-              <strong>{{ CONSENT_PURPOSE_LABELS[item.purpose] }}</strong>
+              <strong>{{ CONSENT_PURPOSE_LABELS[row.purpose] }}</strong>
               <span
                 class="ep-badge"
-                :data-state="item.status === 'active' ? 'ready' : undefined"
-                >{{ statusLabels[item.status] ?? item.status }}</span
+                :data-state="row.current ? 'ready' : undefined"
+                >{{ row.status }}</span
               >
             </div>
-            <p class="consent-meta">
-              课程：{{ formatCourseNames(item.courseIds) }} · 过期时间：{{
-                formatExpiry(item.expiresAt)
-              }}
+            <p v-if="row.account" class="consent-meta">
+              课程：当前及新增课程 · 长期有效
+            </p>
+            <p v-else-if="row.current" class="consent-meta">
+              课程：{{ row.names.join("、") }} · 原限时授权
             </p>
             <p class="consent-meta">
               数据类别：{{
-                item.dataCategories
-                  .map((cat) => CONSENT_CATEGORY_LABELS[cat] ?? cat)
+                CONSENT_DATA_CATEGORIES[row.purpose]
+                  .map((cat) => CONSENT_CATEGORY_LABELS[cat])
                   .join("、")
               }}
             </p>
-            <div v-if="item.status === 'active'" class="ep-actions">
+            <div class="ep-actions" v-if="row.current">
               <button
-                type="button"
                 class="ep-btn-sm tone-danger"
                 :disabled="busy"
-                @click="revoke(item.id)"
+                @click="
+                  target = { purpose: row.purpose, id: row.current.id };
+                  confirm?.showModal();
+                "
               >
                 撤销授权
               </button>
@@ -527,9 +320,20 @@ async function revoke(id: string) {
         </ul>
       </article>
     </div>
+    <dialog class="ep-dialog" ref="confirm" aria-labelledby="revoke-title">
+      <h2 id="revoke-title">撤销此功能的授权？</h2>
+      <p v-if="target">
+        将撤销所有课程的「{{
+          CONSENT_PURPOSE_LABELS[target.purpose]
+        }}」授权，包括原有限时授权。该功能正在执行的任务可能中断，其他功能不受影响。
+      </p>
+      <div class="ep-actions">
+        <button @click="confirm?.close()">取消</button
+        ><button class="tone-danger" @click="revoke">确认撤销</button>
+      </div>
+    </dialog>
   </section>
 </template>
-
 <style scoped>
 .consents-grid {
   align-items: start;
@@ -556,23 +360,6 @@ async function revoke(id: string) {
   background: var(--surface-alt);
   cursor: pointer;
 }
-.consent-expired-group {
-  margin-top: 6px;
-}
-.consent-expired-group summary {
-  cursor: pointer;
-  margin-bottom: 6px;
-}
-.consent-course-expired {
-  opacity: 0.78;
-}
-.consent-course-expired .ep-badge {
-  margin-inline-start: auto;
-}
-.consent-course-expired[data-disabled="true"] {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
 .consent-tags {
   display: flex;
   flex-wrap: wrap;
@@ -587,22 +374,6 @@ async function revoke(id: string) {
   background: var(--soft);
   color: var(--accent);
   border-color: var(--soft-line);
-}
-.consent-duration-custom {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.consent-duration-custom label {
-  display: inline;
-  font-size: var(--text-caption);
-  color: var(--muted);
-}
-.consent-hours-input {
-  width: 88px;
-  min-height: 34px;
-  padding: 5px 10px;
 }
 .consent-confirm {
   transition: border-color var(--ease);
@@ -650,5 +421,27 @@ async function revoke(id: string) {
 .consent-confirm:has(input:checked) {
   background: var(--soft);
   border-color: var(--soft-line);
+}
+.consent-course-option {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.consent-course-option .ep-badge {
+  margin-left: auto;
+}
+.consent-course-option:has(input:disabled) {
+  cursor: default;
+}
+.consent-course-option:has(input:checked) {
+  border-color: var(--soft-line);
+  background: var(--soft);
+}
+dialog {
+  padding: 24px;
+  max-width: min(440px, 90vw);
+}
+dialog p {
+  line-height: 1.7;
 }
 </style>

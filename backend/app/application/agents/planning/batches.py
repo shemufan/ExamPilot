@@ -98,7 +98,11 @@ def rebuild_review_batch(snapshot: PlanningInput) -> PlanningOutput:
                 required=True,
             )
         )
-    return PlanningOutput(schema_version="1.0", tasks=tasks, adjustment_reason=None)
+    return PlanningOutput(
+        schema_version="1.0",
+        tasks=tasks,
+        adjustment_reason=None if snapshot.mode == "initial" else "按章节补齐待复习知识点。",
+    )
 
 
 def merge_initial_batches(
@@ -147,7 +151,7 @@ def merge_initial_batches(
     output = PlanningOutput(
         schema_version="1.0",
         tasks=tasks,
-        adjustment_reason=None,
+        adjustment_reason=None if snapshot.mode == "initial" else "补齐尚未覆盖的知识点。",
         strategy_summary=merged_summary,
         thinking_steps=steps,
     )
