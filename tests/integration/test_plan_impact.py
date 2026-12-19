@@ -152,12 +152,21 @@ def test_availability_reports_only_conflicts_added_by_the_write(database_url, tm
             completed, affected, *_ = version["tasks"]
             await _complete_task(owner, headers, version, completed)
             plan_date = datetime.fromisoformat(affected["startAt"]).date()
-            day_pending = [
+            day_pending = {
                 task["taskKey"]
                 for task in version["tasks"]
                 if task["taskKey"] != completed["taskKey"]
                 and datetime.fromisoformat(task["startAt"]).date() == plan_date
-            ]
+            }
+            expected_affected = sorted(
+                task["taskKey"]
+                for task in version["tasks"]
+                if task["taskKey"] != completed["taskKey"]
+                and (
+                    task["taskKey"] in day_pending
+                    or any(dep in day_pending for dep in task.get("dependencyTaskKeys", []))
+                )
+            )
             excluded_slot = {
                 "date": plan_date.isoformat(),
                 "slots": [],
@@ -166,7 +175,7 @@ def test_availability_reports_only_conflicts_added_by_the_write(database_url, tm
             narrowed = _assert_status(
                 await owner.put("/api/availability", headers=headers, json=restrictive), 200
             )
-            assert narrowed["planImpact"] == _impact(day_pending)
+            assert narrowed["planImpact"] == _impact(expected_affected)
             unchanged = _assert_status(
                 await owner.put(
                     "/api/availability",
