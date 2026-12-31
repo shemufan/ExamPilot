@@ -1,0 +1,105 @@
+[
+  {
+    "name": "two_40_minute_windows",
+    "availability_minutes": [
+      40,
+      40
+    ],
+    "tasks_minutes": [
+      45
+    ],
+    "current": {
+      "schema_version": "1.0",
+      "scheduled_tasks": [],
+      "unscheduled_tasks": [
+        {
+          "task_key": "00000000-0000-0000-0000-000000000065",
+          "reason_code": "NO_CONTIGUOUS_SLOT",
+          "reason": "没有足够长的连续可用时段。",
+          "blocking_task_keys": []
+        }
+      ],
+      "violations": [
+        {
+          "code": "MISSING_REQUIRED_TASK",
+          "task_keys": [
+            "00000000-0000-0000-0000-000000000065"
+          ],
+          "date": null,
+          "details": {}
+        }
+      ],
+      "feasibility": "not_found",
+      "gap_minutes": null
+    },
+    "cp_sat": "INFEASIBLE",
+    "valid": false
+  },
+  {
+    "name": "single_60_for_75",
+    "availability_minutes": [
+      60
+    ],
+    "tasks_minutes": [
+      45,
+      30
+    ],
+    "current": {
+      "schema_version": "1.0",
+      "scheduled_tasks": [
+        {
+          "start_at": "2029-01-01T01:00:00Z",
+          "end_at": "2029-01-01T01:45:00Z",
+          "task_key": "00000000-0000-0000-0000-000000000065"
+        }
+      ],
+      "unscheduled_tasks": [
+        {
+          "task_key": "00000000-0000-0000-0000-00000000006a",
+          "reason_code": "NO_CONTIGUOUS_SLOT",
+          "reason": "没有足够长的连续可用时段。",
+          "blocking_task_keys": []
+        }
+      ],
+      "violations": [
+        {
+          "code": "MISSING_REQUIRED_TASK",
+          "task_keys": [
+            "00000000-0000-0000-0000-00000000006a"
+          ],
+          "date": null,
+          "details": {}
+        }
+      ],
+      "feasibility": "proven_insufficient",
+      "gap_minutes": 15
+    },
+    "cp_sat": "INFEASIBLE",
+    "valid": false
+  },
+  {
+    "name": "single_45_for_45",
+    "availability_minutes": [
+      45
+    ],
+    "tasks_minutes": [
+      45
+    ],
+    "current": {
+      "schema_version": "1.0",
+      "scheduled_tasks": [
+        {
+          "start_at": "2029-01-01T01:00:00Z",
+          "end_at": "2029-01-01T01:45:00Z",
+          "task_key": "00000000-0000-0000-0000-000000000065"
+        }
+      ],
+      "unscheduled_tasks": [],
+      "violations": [],
+      "feasibility": "feasible",
+      "gap_minutes": null
+    },
+    "cp_sat": "OPTIMAL",
+    "valid": true
+  }
+]

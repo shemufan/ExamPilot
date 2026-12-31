@@ -1,0 +1,415 @@
+{
+  "input": {
+    "schema_version": "1.0",
+    "timezone": "UTC",
+    "now_at": "2029-01-01T00:00:00Z",
+    "planning_start_at": "2029-01-01T00:00:00Z",
+    "courses": [
+      {
+        "course_id": "00000000-0000-0000-0000-000000000001",
+        "exam_at": "2029-01-15T00:00:00Z",
+        "priority": 3
+      },
+      {
+        "course_id": "00000000-0000-0000-0000-000000000002",
+        "exam_at": "2029-01-15T00:00:00Z",
+        "priority": 3
+      }
+    ],
+    "availability": [
+      {
+        "start_at": "2029-01-01T18:00:00Z",
+        "end_at": "2029-01-01T18:25:00Z"
+      },
+      {
+        "start_at": "2029-01-02T18:00:00Z",
+        "end_at": "2029-01-02T18:25:00Z"
+      },
+      {
+        "start_at": "2029-01-03T18:00:00Z",
+        "end_at": "2029-01-03T18:15:00Z"
+      },
+      {
+        "start_at": "2029-01-04T18:00:00Z",
+        "end_at": "2029-01-04T18:45:00Z"
+      },
+      {
+        "start_at": "2029-01-05T18:00:00Z",
+        "end_at": "2029-01-05T18:15:00Z"
+      },
+      {
+        "start_at": "2029-01-06T18:00:00Z",
+        "end_at": "2029-01-06T18:45:00Z"
+      },
+      {
+        "start_at": "2029-01-07T18:00:00Z",
+        "end_at": "2029-01-07T18:20:00Z"
+      },
+      {
+        "start_at": "2029-01-08T18:00:00Z",
+        "end_at": "2029-01-08T18:50:00Z"
+      },
+      {
+        "start_at": "2029-01-09T18:00:00Z",
+        "end_at": "2029-01-09T18:25:00Z"
+      },
+      {
+        "start_at": "2029-01-10T18:00:00Z",
+        "end_at": "2029-01-10T18:25:00Z"
+      }
+    ],
+    "daily_limits": [
+      {
+        "date": "2029-01-01",
+        "max_minutes": 25
+      },
+      {
+        "date": "2029-01-02",
+        "max_minutes": 25
+      },
+      {
+        "date": "2029-01-03",
+        "max_minutes": 15
+      },
+      {
+        "date": "2029-01-04",
+        "max_minutes": 45
+      },
+      {
+        "date": "2029-01-05",
+        "max_minutes": 15
+      },
+      {
+        "date": "2029-01-06",
+        "max_minutes": 45
+      },
+      {
+        "date": "2029-01-07",
+        "max_minutes": 20
+      },
+      {
+        "date": "2029-01-08",
+        "max_minutes": 50
+      },
+      {
+        "date": "2029-01-09",
+        "max_minutes": 25
+      },
+      {
+        "date": "2029-01-10",
+        "max_minutes": 25
+      }
+    ],
+    "tasks": [
+      {
+        "task_key": "00000000-0000-0000-0000-000000000069",
+        "course_id": "00000000-0000-0000-0000-000000000002",
+        "knowledge_point_ids": [
+          "00000000-0000-0000-0000-000000000131"
+        ],
+        "title": "复习任务 6",
+        "kind": "review",
+        "reason": "学习日历对照样例",
+        "required": true,
+        "estimated_minutes": 40,
+        "priority": 2,
+        "mastery_score": null,
+        "dependency_task_keys": [],
+        "fixed_start_at": null,
+        "blocked_reason": null
+      },
+      {
+        "task_key": "00000000-0000-0000-0000-00000000006c",
+        "course_id": "00000000-0000-0000-0000-000000000001",
+        "knowledge_point_ids": [
+          "00000000-0000-0000-0000-000000000134"
+        ],
+        "title": "复习任务 9",
+        "kind": "review",
+        "reason": "学习日历对照样例",
+        "required": true,
+        "estimated_minutes": 25,
+        "priority": 3,
+        "mastery_score": null,
+        "dependency_task_keys": [],
+        "fixed_start_at": null,
+        "blocked_reason": null
+      },
+      {
+        "task_key": "00000000-0000-0000-0000-000000000065",
+        "course_id": "00000000-0000-0000-0000-000000000002",
+        "knowledge_point_ids": [
+          "00000000-0000-0000-0000-00000000012d"
+        ],
+        "title": "复习任务 2",
+        "kind": "review",
+        "reason": "学习日历对照样例",
+        "required": true,
+        "estimated_minutes": 25,
+        "priority": 4,
+        "mastery_score": null,
+        "dependency_task_keys": [],
+        "fixed_start_at": null,
+        "blocked_reason": null
+      },
+      {
+        "task_key": "00000000-0000-0000-0000-000000000064",
+        "course_id": "00000000-0000-0000-0000-000000000001",
+        "knowledge_point_ids": [
+          "00000000-0000-0000-0000-00000000012c"
+        ],
+        "title": "复习任务 1",
+        "kind": "review",
+        "reason": "学习日历对照样例",
+        "required": true,
+        "estimated_minutes": 20,
+        "priority": 5,
+        "mastery_score": null,
+        "dependency_task_keys": [],
+        "fixed_start_at": null,
+        "blocked_reason": null
+      },
+      {
+        "task_key": "00000000-0000-0000-0000-000000000066",
+        "course_id": "00000000-0000-0000-0000-000000000001",
+        "knowledge_point_ids": [
+          "00000000-0000-0000-0000-00000000012e"
+        ],
+        "title": "复习任务 3",
+        "kind": "review",
+        "reason": "学习日历对照样例",
+        "required": true,
+        "estimated_minutes": 15,
+        "priority": 3,
+        "mastery_score": null,
+        "dependency_task_keys": [],
+        "fixed_start_at": null,
+        "blocked_reason": null
+      },
+      {
+        "task_key": "00000000-0000-0000-0000-00000000006b",
+        "course_id": "00000000-0000-0000-0000-000000000002",
+        "knowledge_point_ids": [
+          "00000000-0000-0000-0000-000000000133"
+        ],
+        "title": "复习任务 8",
+        "kind": "review",
+        "reason": "学习日历对照样例",
+        "required": true,
+        "estimated_minutes": 45,
+        "priority": 1,
+        "mastery_score": null,
+        "dependency_task_keys": [],
+        "fixed_start_at": null,
+        "blocked_reason": null
+      },
+      {
+        "task_key": "00000000-0000-0000-0000-00000000006a",
+        "course_id": "00000000-0000-0000-0000-000000000001",
+        "knowledge_point_ids": [
+          "00000000-0000-0000-0000-000000000132"
+        ],
+        "title": "复习任务 7",
+        "kind": "review",
+        "reason": "学习日历对照样例",
+        "required": true,
+        "estimated_minutes": 20,
+        "priority": 5,
+        "mastery_score": null,
+        "dependency_task_keys": [],
+        "fixed_start_at": null,
+        "blocked_reason": null
+      },
+      {
+        "task_key": "00000000-0000-0000-0000-000000000067",
+        "course_id": "00000000-0000-0000-0000-000000000002",
+        "knowledge_point_ids": [
+          "00000000-0000-0000-0000-00000000012f"
+        ],
+        "title": "复习任务 4",
+        "kind": "review",
+        "reason": "学习日历对照样例",
+        "required": true,
+        "estimated_minutes": 40,
+        "priority": 4,
+        "mastery_score": null,
+        "dependency_task_keys": [],
+        "fixed_start_at": null,
+        "blocked_reason": null
+      },
+      {
+        "task_key": "00000000-0000-0000-0000-00000000006d",
+        "course_id": "00000000-0000-0000-0000-000000000002",
+        "knowledge_point_ids": [
+          "00000000-0000-0000-0000-000000000135"
+        ],
+        "title": "复习任务 10",
+        "kind": "review",
+        "reason": "学习日历对照样例",
+        "required": true,
+        "estimated_minutes": 20,
+        "priority": 1,
+        "mastery_score": null,
+        "dependency_task_keys": [],
+        "fixed_start_at": null,
+        "blocked_reason": null
+      },
+      {
+        "task_key": "00000000-0000-0000-0000-000000000068",
+        "course_id": "00000000-0000-0000-0000-000000000001",
+        "knowledge_point_ids": [
+          "00000000-0000-0000-0000-000000000130"
+        ],
+        "title": "复习任务 5",
+        "kind": "review",
+        "reason": "学习日历对照样例",
+        "required": true,
+        "estimated_minutes": 15,
+        "priority": 1,
+        "mastery_score": null,
+        "dependency_task_keys": [],
+        "fixed_start_at": null,
+        "blocked_reason": null
+      }
+    ],
+    "completed_tasks": [],
+    "fixed_busy_windows": [],
+    "fixed_daily_used": [],
+    "focus_minutes": 0,
+    "sprint_days": 0,
+    "balanced": false,
+    "spaced": false,
+    "review_dates": {}
+  },
+  "witness": [
+    {
+      "start_at": "2029-01-01T18:00:00Z",
+      "end_at": "2029-01-01T18:20:00Z",
+      "task_key": "00000000-0000-0000-0000-000000000064"
+    },
+    {
+      "start_at": "2029-01-02T18:00:00Z",
+      "end_at": "2029-01-02T18:25:00Z",
+      "task_key": "00000000-0000-0000-0000-000000000065"
+    },
+    {
+      "start_at": "2029-01-03T18:00:00Z",
+      "end_at": "2029-01-03T18:15:00Z",
+      "task_key": "00000000-0000-0000-0000-000000000066"
+    },
+    {
+      "start_at": "2029-01-04T18:00:00Z",
+      "end_at": "2029-01-04T18:40:00Z",
+      "task_key": "00000000-0000-0000-0000-000000000067"
+    },
+    {
+      "start_at": "2029-01-05T18:00:00Z",
+      "end_at": "2029-01-05T18:15:00Z",
+      "task_key": "00000000-0000-0000-0000-000000000068"
+    },
+    {
+      "start_at": "2029-01-06T18:00:00Z",
+      "end_at": "2029-01-06T18:40:00Z",
+      "task_key": "00000000-0000-0000-0000-000000000069"
+    },
+    {
+      "start_at": "2029-01-07T18:00:00Z",
+      "end_at": "2029-01-07T18:20:00Z",
+      "task_key": "00000000-0000-0000-0000-00000000006a"
+    },
+    {
+      "start_at": "2029-01-08T18:00:00Z",
+      "end_at": "2029-01-08T18:45:00Z",
+      "task_key": "00000000-0000-0000-0000-00000000006b"
+    },
+    {
+      "start_at": "2029-01-09T18:00:00Z",
+      "end_at": "2029-01-09T18:25:00Z",
+      "task_key": "00000000-0000-0000-0000-00000000006c"
+    },
+    {
+      "start_at": "2029-01-10T18:00:00Z",
+      "end_at": "2029-01-10T18:20:00Z",
+      "task_key": "00000000-0000-0000-0000-00000000006d"
+    }
+  ],
+  "result": {
+    "schema_version": "1.0",
+    "scheduled_tasks": [
+      {
+        "start_at": "2029-01-01T18:00:00Z",
+        "end_at": "2029-01-01T18:20:00Z",
+        "task_key": "00000000-0000-0000-0000-000000000064"
+      },
+      {
+        "start_at": "2029-01-02T18:00:00Z",
+        "end_at": "2029-01-02T18:20:00Z",
+        "task_key": "00000000-0000-0000-0000-00000000006a"
+      },
+      {
+        "start_at": "2029-01-03T18:00:00Z",
+        "end_at": "2029-01-03T18:15:00Z",
+        "task_key": "00000000-0000-0000-0000-000000000066"
+      },
+      {
+        "start_at": "2029-01-04T18:00:00Z",
+        "end_at": "2029-01-04T18:25:00Z",
+        "task_key": "00000000-0000-0000-0000-000000000065"
+      },
+      {
+        "start_at": "2029-01-04T18:25:00Z",
+        "end_at": "2029-01-04T18:40:00Z",
+        "task_key": "00000000-0000-0000-0000-000000000068"
+      },
+      {
+        "start_at": "2029-01-06T18:00:00Z",
+        "end_at": "2029-01-06T18:40:00Z",
+        "task_key": "00000000-0000-0000-0000-000000000067"
+      },
+      {
+        "start_at": "2029-01-07T18:00:00Z",
+        "end_at": "2029-01-07T18:20:00Z",
+        "task_key": "00000000-0000-0000-0000-00000000006d"
+      },
+      {
+        "start_at": "2029-01-08T18:00:00Z",
+        "end_at": "2029-01-08T18:25:00Z",
+        "task_key": "00000000-0000-0000-0000-00000000006c"
+      }
+    ],
+    "unscheduled_tasks": [
+      {
+        "task_key": "00000000-0000-0000-0000-000000000069",
+        "reason_code": "NO_CONTIGUOUS_SLOT",
+        "reason": "没有足够长的连续可用时段。",
+        "blocking_task_keys": []
+      },
+      {
+        "task_key": "00000000-0000-0000-0000-00000000006b",
+        "reason_code": "NO_CONTIGUOUS_SLOT",
+        "reason": "没有足够长的连续可用时段。",
+        "blocking_task_keys": []
+      }
+    ],
+    "violations": [
+      {
+        "code": "MISSING_REQUIRED_TASK",
+        "task_keys": [
+          "00000000-0000-0000-0000-000000000069"
+        ],
+        "date": null,
+        "details": {}
+      },
+      {
+        "code": "MISSING_REQUIRED_TASK",
+        "task_keys": [
+          "00000000-0000-0000-0000-00000000006b"
+        ],
+        "date": null,
+        "details": {}
+      }
+    ],
+    "feasibility": "not_found",
+    "gap_minutes": null
+  }
+}

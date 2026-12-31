@@ -1,0 +1,52 @@
+[
+  {
+    "course": 0,
+    "pages": 59,
+    "sha256": "689fa2689a1bdda7ed5bdbcdc37bbd7160b71b87f5a0edebf5129b36e6ede161",
+    "samples": {
+      "1": {
+        "characters": 244,
+        "nonempty_pages": 1
+      },
+      "10": {
+        "characters": 6691,
+        "nonempty_pages": 10
+      },
+      "30": {
+        "characters": 22394,
+        "nonempty_pages": 30
+      },
+      "50": {
+        "characters": 38222,
+        "nonempty_pages": 50
+      },
+      "59": {
+        "characters": 44673,
+        "nonempty_pages": 59
+      }
+    }
+  },
+  {
+    "course": 1,
+    "pages": 46,
+    "sha256": "6be42329fe0b35dd34c49dd333d52bcbb4a80e7f64397866215774b3b6ecd2fd",
+    "samples": {
+      "1": {
+        "characters": 116,
+        "nonempty_pages": 1
+      },
+      "10": {
+        "characters": 7848,
+        "nonempty_pages": 10
+      },
+      "30": {
+        "characters": 24525,
+        "nonempty_pages": 30
+      },
+      "46": {
+        "characters": 37351,
+        "nonempty_pages": 46
+      }
+    }
+  }
+]
