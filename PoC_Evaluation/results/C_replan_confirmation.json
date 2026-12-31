@@ -1,0 +1,52 @@
+[
+  {
+    "canConfirm": true,
+    "oldVersion": 1,
+    "oldTasks": 26,
+    "activeVersion": 2,
+    "activeTasks": 26,
+    "confirmedMatches": true,
+    "completedPreserved": true,
+    "round": 1
+  },
+  {
+    "canConfirm": true,
+    "oldVersion": 1,
+    "oldTasks": 33,
+    "activeVersion": 2,
+    "activeTasks": 30,
+    "confirmedMatches": true,
+    "completedPreserved": true,
+    "round": 2
+  },
+  {
+    "canConfirm": true,
+    "oldVersion": 1,
+    "oldTasks": 36,
+    "activeVersion": 2,
+    "activeTasks": 32,
+    "confirmedMatches": true,
+    "completedPreserved": true,
+    "round": 3
+  },
+  {
+    "canConfirm": true,
+    "oldVersion": 1,
+    "oldTasks": 36,
+    "activeVersion": 2,
+    "activeTasks": 36,
+    "confirmedMatches": true,
+    "completedPreserved": true,
+    "round": 4
+  },
+  {
+    "canConfirm": true,
+    "oldVersion": 1,
+    "oldTasks": 31,
+    "activeVersion": 2,
+    "activeTasks": 31,
+    "confirmedMatches": true,
+    "completedPreserved": true,
+    "round": 5
+  }
+]

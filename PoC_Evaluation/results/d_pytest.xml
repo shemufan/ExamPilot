@@ -1,0 +1,24 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites name="pytest tests">
+  <testsuite name="pytest" errors="0" failures="0" skipped="0" tests="19" time="2.423" timestamp="2026-12-29T15:57:43.242213+08:00">
+    <testcase classname="tests.unit.test_plan_workflow" name="test_large_initial_plan_batches_repair_coverage_and_restore_checkpoints" time="0.166" />
+    <testcase classname="tests.unit.test_plan_workflow" name="test_two_infeasibility_kinds_save_an_unconfirmable_draft[proven_insufficient-15]" time="0.053" />
+    <testcase classname="tests.unit.test_plan_workflow" name="test_proven_insufficient_without_positive_gap_is_rejected" time="0.040" />
+    <testcase classname="tests.unit.test_plan_workflow" name="test_study_sessions_split_long_work_and_add_optional_recall" time="0.002" />
+    <testcase classname="tests.unit.test_planning_agent" name="test_confirmed_optional_new_work_is_allowed_outside_required_coverage" time="0.011" />
+    <testcase classname="tests.unit.test_planning_agent" name="test_large_scope_reserves_more_model_output_and_keeps_full_coverage" time="0.031" />
+    <testcase classname="tests.unit.test_planning_agent" name="test_bad_input_fails_before_model_call[unsourced_new-INSUFFICIENT_EVIDENCE]" time="0.005" />
+    <testcase classname="tests.unit.test_planning_agent" name="test_bad_input_fails_before_model_call[initial_empty_scope-INSUFFICIENT_EVIDENCE]" time="0.004" />
+    <testcase classname="tests.unit.test_planning_agent" name="test_invalid_initial_output_fails_whole_result[missing_coverage]" time="0.008" />
+    <testcase classname="tests.unit.test_planning_agent" name="test_invalid_initial_output_fails_whole_result[optional_coverage]" time="0.007" />
+    <testcase classname="tests.unit.test_planning_agent" name="test_invalid_initial_output_fails_whole_result[unknown_dependency]" time="0.007" />
+    <testcase classname="tests.unit.test_planning_agent" name="test_confirmed_edges_and_new_coverage_keep_candidate_order" time="0.006" />
+    <testcase classname="tests.unit.test_planning_agent" name="test_invalid_input_dependency_or_task_scope_is_rejected[unknown]" time="0.005" />
+    <testcase classname="tests.unit.test_planning_agent" name="test_invalid_input_dependency_or_task_scope_is_rejected[duplicate]" time="0.005" />
+    <testcase classname="tests.unit.test_planning_agent" name="test_invalid_input_dependency_or_task_scope_is_rejected[cycle]" time="0.005" />
+    <testcase classname="tests.unit.test_planning_agent" name="test_invalid_input_dependency_or_task_scope_is_rejected[excluded]" time="0.005" />
+    <testcase classname="tests.unit.test_planning_agent" name="test_invalid_input_dependency_or_task_scope_is_rejected[optional_ancestor]" time="0.005" />
+    <testcase classname="tests.unit.test_planning_agent" name="test_invalid_input_dependency_or_task_scope_is_rejected[unknown_task_course]" time="0.005" />
+    <testcase classname="tests.unit.test_scheduling" name="test_capacity_proof_is_distinct_from_fragmentation[slots0-proven_insufficient-15]" time="0.006" />
+  </testsuite>
+</testsuites>

@@ -1,0 +1,1115 @@
+{
+  "a": [
+    {
+      "course": 0,
+      "kind": "pdf",
+      "size": 10,
+      "cap": 4096,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        28.694,
+        26.199,
+        35.067
+      ],
+      "success_dur": [
+        28.694,
+        26.199,
+        35.067
+      ],
+      "tags": [
+        "a_pdf_0_10_4096_0",
+        "block_pdf_0_10_4096_0",
+        "reserve_pdf_0_10_4096_0"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 1,
+      "supplement": 2
+    },
+    {
+      "course": 0,
+      "kind": "pdf",
+      "size": 10,
+      "cap": 16384,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        24.475,
+        27.985,
+        128.934
+      ],
+      "success_dur": [
+        24.475,
+        27.985,
+        128.934
+      ],
+      "tags": [
+        "a_pdf_0_10_16384_0",
+        "block_pdf_0_10_16384_0",
+        "block_pdf_0_10_16384_1"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 1,
+      "supplement": 2
+    },
+    {
+      "course": 0,
+      "kind": "pdf",
+      "size": 30,
+      "cap": 4096,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        104.576,
+        104.456,
+        97.459
+      ],
+      "success_dur": [
+        104.576,
+        104.456,
+        97.459
+      ],
+      "tags": [
+        "a_pdf_0_30_4096_0",
+        "block_pdf_0_30_4096_0",
+        "reserve_pdf_0_30_4096_0"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 1,
+      "supplement": 2
+    },
+    {
+      "course": 0,
+      "kind": "pdf",
+      "size": 30,
+      "cap": 16384,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        80.379,
+        83.106,
+        102.974
+      ],
+      "success_dur": [
+        80.379,
+        83.106,
+        102.974
+      ],
+      "tags": [
+        "a_pdf_0_30_16384_0",
+        "block_pdf_0_30_16384_0",
+        "block_pdf_0_30_16384_1"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 1,
+      "supplement": 2
+    },
+    {
+      "course": 0,
+      "kind": "pdf",
+      "size": 50,
+      "cap": 4096,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        152.023,
+        144.073,
+        168.509
+      ],
+      "success_dur": [
+        152.023,
+        144.073,
+        168.509
+      ],
+      "tags": [
+        "a_pdf_0_50_4096_0",
+        "block_pdf_0_50_4096_0",
+        "reserve_pdf_0_50_4096_0"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 1,
+      "supplement": 2
+    },
+    {
+      "course": 0,
+      "kind": "pdf",
+      "size": 50,
+      "cap": 16384,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        134.423,
+        167.277,
+        165.93
+      ],
+      "success_dur": [
+        134.423,
+        167.277,
+        165.93
+      ],
+      "tags": [
+        "a_pdf_0_50_16384_0",
+        "block_pdf_0_50_16384_0",
+        "block_pdf_0_50_16384_1"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 1,
+      "supplement": 2
+    },
+    {
+      "course": 1,
+      "kind": "pdf",
+      "size": 30,
+      "cap": 4096,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        93.474,
+        90.791,
+        135.559
+      ],
+      "success_dur": [
+        93.474,
+        90.791,
+        135.559
+      ],
+      "tags": [
+        "a_pdf_1_30_4096_0",
+        "block_pdf_1_30_4096_0",
+        "reserve_pdf_1_30_4096_0"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 1,
+      "supplement": 2
+    },
+    {
+      "course": 1,
+      "kind": "pdf",
+      "size": 30,
+      "cap": 16384,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        92.511,
+        96.736,
+        116.81
+      ],
+      "success_dur": [
+        92.511,
+        96.736,
+        116.81
+      ],
+      "tags": [
+        "a_pdf_1_30_16384_0",
+        "block_pdf_1_30_16384_0",
+        "block_pdf_1_30_16384_1"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 1,
+      "supplement": 2
+    },
+    {
+      "course": 0,
+      "kind": "quiz",
+      "size": 1,
+      "cap": 4096,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        3.542,
+        3.359,
+        3.762
+      ],
+      "success_dur": [
+        3.542,
+        3.359,
+        3.762
+      ],
+      "tags": [
+        "paired_quiz_0_1_4096_0",
+        "paired_quiz_0_1_4096_1",
+        "paired_quiz_0_1_4096_2"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 3,
+      "supplement": 0
+    },
+    {
+      "course": 0,
+      "kind": "quiz",
+      "size": 1,
+      "cap": 16384,
+      "n": 3,
+      "success": 0,
+      "timed": 3,
+      "dur": [
+        0.725,
+        1.026,
+        1.546
+      ],
+      "success_dur": [],
+      "tags": [
+        "paired_quiz_0_1_16384_0",
+        "paired_quiz_0_1_16384_1",
+        "paired_quiz_0_1_16384_2"
+      ],
+      "reasons": {
+        "BUDGET_EXCEEDED": 3
+      },
+      "primary": 3,
+      "supplement": 0
+    },
+    {
+      "course": 0,
+      "kind": "quiz",
+      "size": 10,
+      "cap": 4096,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        9.944,
+        18.368,
+        13.503
+      ],
+      "success_dur": [
+        9.944,
+        18.368,
+        13.503
+      ],
+      "tags": [
+        "paired_quiz_0_10_4096_0",
+        "paired_quiz_0_10_4096_1",
+        "paired_quiz_0_10_4096_2"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 3,
+      "supplement": 0
+    },
+    {
+      "course": 0,
+      "kind": "quiz",
+      "size": 10,
+      "cap": 16384,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        15.365,
+        10.321,
+        17.65
+      ],
+      "success_dur": [
+        15.365,
+        10.321,
+        17.65
+      ],
+      "tags": [
+        "paired_quiz_0_10_16384_0",
+        "paired_quiz_0_10_16384_1",
+        "paired_quiz_0_10_16384_2"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 3,
+      "supplement": 0
+    },
+    {
+      "course": 0,
+      "kind": "quiz",
+      "size": 20,
+      "cap": 4096,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        39.544,
+        34.808,
+        35.502
+      ],
+      "success_dur": [
+        39.544,
+        34.808,
+        35.502
+      ],
+      "tags": [
+        "paired_quiz_0_20_4096_0",
+        "paired_quiz_0_20_4096_1",
+        "paired_quiz_0_20_4096_2"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 3,
+      "supplement": 0
+    },
+    {
+      "course": 0,
+      "kind": "quiz",
+      "size": 20,
+      "cap": 16384,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        33.585,
+        35.143,
+        31.849
+      ],
+      "success_dur": [
+        33.585,
+        35.143,
+        31.849
+      ],
+      "tags": [
+        "paired_quiz_0_20_16384_0",
+        "paired_quiz_0_20_16384_1",
+        "paired_quiz_0_20_16384_2"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 3,
+      "supplement": 0
+    },
+    {
+      "course": 1,
+      "kind": "quiz",
+      "size": 1,
+      "cap": 4096,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        7.15,
+        3.05,
+        4.033
+      ],
+      "success_dur": [
+        7.15,
+        3.05,
+        4.033
+      ],
+      "tags": [
+        "paired_quiz_1_1_4096_0",
+        "paired_quiz_1_1_4096_1",
+        "paired_quiz_1_1_4096_2"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 3,
+      "supplement": 0
+    },
+    {
+      "course": 1,
+      "kind": "quiz",
+      "size": 1,
+      "cap": 16384,
+      "n": 3,
+      "success": 0,
+      "timed": 3,
+      "dur": [
+        0.754,
+        0.96,
+        1.523
+      ],
+      "success_dur": [],
+      "tags": [
+        "paired_quiz_1_1_16384_0",
+        "paired_quiz_1_1_16384_1",
+        "paired_quiz_1_1_16384_2"
+      ],
+      "reasons": {
+        "BUDGET_EXCEEDED": 3
+      },
+      "primary": 3,
+      "supplement": 0
+    },
+    {
+      "course": 1,
+      "kind": "quiz",
+      "size": 10,
+      "cap": 4096,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        14.065,
+        14.612,
+        16.056
+      ],
+      "success_dur": [
+        14.065,
+        14.612,
+        16.056
+      ],
+      "tags": [
+        "paired_quiz_1_10_4096_0",
+        "paired_quiz_1_10_4096_1",
+        "paired_quiz_1_10_4096_2"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 3,
+      "supplement": 0
+    },
+    {
+      "course": 1,
+      "kind": "quiz",
+      "size": 10,
+      "cap": 16384,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        15.621,
+        16.032,
+        16.026
+      ],
+      "success_dur": [
+        15.621,
+        16.032,
+        16.026
+      ],
+      "tags": [
+        "paired_quiz_1_10_16384_0",
+        "paired_quiz_1_10_16384_1",
+        "paired_quiz_1_10_16384_2"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 3,
+      "supplement": 0
+    },
+    {
+      "course": 1,
+      "kind": "quiz",
+      "size": 20,
+      "cap": 4096,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        34.443,
+        38.361,
+        35.203
+      ],
+      "success_dur": [
+        34.443,
+        38.361,
+        35.203
+      ],
+      "tags": [
+        "paired_quiz_1_20_4096_0",
+        "paired_quiz_1_20_4096_1",
+        "paired_quiz_1_20_4096_2"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 3,
+      "supplement": 0
+    },
+    {
+      "course": 1,
+      "kind": "quiz",
+      "size": 20,
+      "cap": 16384,
+      "n": 3,
+      "success": 3,
+      "timed": 3,
+      "dur": [
+        40.716,
+        36.46,
+        41.616
+      ],
+      "success_dur": [
+        40.716,
+        36.46,
+        41.616
+      ],
+      "tags": [
+        "paired_quiz_1_20_16384_0",
+        "paired_quiz_1_20_16384_1",
+        "paired_quiz_1_20_16384_2"
+      ],
+      "reasons": {
+        "succeeded": 3
+      },
+      "primary": 3,
+      "supplement": 0
+    }
+  ],
+  "b": {
+    "rows": 4320,
+    "series": [
+      {
+        "n": 1,
+        "path": "courses",
+        "group": "idle",
+        "count": 60,
+        "ok": 60,
+        "p95": 0.02087,
+        "p95_success": 0.02087
+      },
+      {
+        "n": 3,
+        "path": "courses",
+        "group": "idle",
+        "count": 180,
+        "ok": 180,
+        "p95": 0.03516,
+        "p95_success": 0.03516
+      },
+      {
+        "n": 5,
+        "path": "courses",
+        "group": "idle",
+        "count": 300,
+        "ok": 300,
+        "p95": 0.04945,
+        "p95_success": 0.04945
+      },
+      {
+        "n": 1,
+        "path": "courses",
+        "group": "busy",
+        "count": 60,
+        "ok": 60,
+        "p95": 0.04513,
+        "p95_success": 0.04513
+      },
+      {
+        "n": 3,
+        "path": "courses",
+        "group": "busy",
+        "count": 180,
+        "ok": 180,
+        "p95": 0.06404,
+        "p95_success": 0.06404
+      },
+      {
+        "n": 5,
+        "path": "courses",
+        "group": "busy",
+        "count": 300,
+        "ok": 300,
+        "p95": 0.20408,
+        "p95_success": 0.20408
+      },
+      {
+        "n": 1,
+        "path": "plans/current",
+        "group": "idle",
+        "count": 60,
+        "ok": 60,
+        "p95": 0.02682,
+        "p95_success": 0.02682
+      },
+      {
+        "n": 3,
+        "path": "plans/current",
+        "group": "idle",
+        "count": 180,
+        "ok": 180,
+        "p95": 0.03399,
+        "p95_success": 0.03399
+      },
+      {
+        "n": 5,
+        "path": "plans/current",
+        "group": "idle",
+        "count": 300,
+        "ok": 300,
+        "p95": 0.05505,
+        "p95_success": 0.05505
+      },
+      {
+        "n": 1,
+        "path": "plans/current",
+        "group": "busy",
+        "count": 60,
+        "ok": 60,
+        "p95": 0.04585,
+        "p95_success": 0.04585
+      },
+      {
+        "n": 3,
+        "path": "plans/current",
+        "group": "busy",
+        "count": 180,
+        "ok": 180,
+        "p95": 0.0657,
+        "p95_success": 0.0657
+      },
+      {
+        "n": 5,
+        "path": "plans/current",
+        "group": "busy",
+        "count": 300,
+        "ok": 300,
+        "p95": 0.27671,
+        "p95_success": 0.27671
+      },
+      {
+        "n": 1,
+        "path": "progress",
+        "group": "idle",
+        "count": 60,
+        "ok": 60,
+        "p95": 0.06123,
+        "p95_success": 0.06123
+      },
+      {
+        "n": 3,
+        "path": "progress",
+        "group": "idle",
+        "count": 180,
+        "ok": 180,
+        "p95": 0.06196,
+        "p95_success": 0.06196
+      },
+      {
+        "n": 5,
+        "path": "progress",
+        "group": "idle",
+        "count": 300,
+        "ok": 300,
+        "p95": 0.08615,
+        "p95_success": 0.08615
+      },
+      {
+        "n": 1,
+        "path": "progress",
+        "group": "busy",
+        "count": 60,
+        "ok": 60,
+        "p95": 0.08412,
+        "p95_success": 0.08412
+      },
+      {
+        "n": 3,
+        "path": "progress",
+        "group": "busy",
+        "count": 180,
+        "ok": 180,
+        "p95": 0.18137,
+        "p95_success": 0.18137
+      },
+      {
+        "n": 5,
+        "path": "progress",
+        "group": "busy",
+        "count": 300,
+        "ok": 300,
+        "p95": 0.33153,
+        "p95_success": 0.33153
+      },
+      {
+        "n": 1,
+        "path": "availability",
+        "group": "idle",
+        "count": 60,
+        "ok": 60,
+        "p95": 0.02877,
+        "p95_success": 0.02877
+      },
+      {
+        "n": 3,
+        "path": "availability",
+        "group": "idle",
+        "count": 180,
+        "ok": 180,
+        "p95": 0.03464,
+        "p95_success": 0.03464
+      },
+      {
+        "n": 5,
+        "path": "availability",
+        "group": "idle",
+        "count": 300,
+        "ok": 300,
+        "p95": 0.05914,
+        "p95_success": 0.05914
+      },
+      {
+        "n": 1,
+        "path": "availability",
+        "group": "busy",
+        "count": 60,
+        "ok": 60,
+        "p95": 0.04746,
+        "p95_success": 0.04746
+      },
+      {
+        "n": 3,
+        "path": "availability",
+        "group": "busy",
+        "count": 180,
+        "ok": 180,
+        "p95": 0.09014,
+        "p95_success": 0.09014
+      },
+      {
+        "n": 5,
+        "path": "availability",
+        "group": "busy",
+        "count": 300,
+        "ok": 300,
+        "p95": 0.24175,
+        "p95_success": 0.24175
+      }
+    ],
+    "successful": 4320,
+    "max_slots": 3,
+    "jobs": 45,
+    "statuses": {
+      "succeeded": 45
+    },
+    "completed_rounds": 18,
+    "timeline": "b2_busy_5_0",
+    "first_sample_jobs": 5
+  },
+  "c": [
+    {
+      "stage": {
+        "material_processing": 0.041648000000000004,
+        "assessment_generation": 0.015889,
+        "course_question": 0.010735999999999999,
+        "plan_generation": 0.014499,
+        "replan": 0.0
+      },
+      "total": 0.082772,
+      "observed": 17,
+      "statuses": {
+        "succeeded": 17
+      },
+      "qa": 12,
+      "replan": true,
+      "initial": true,
+      "pdf": 2,
+      "quiz": true,
+      "round": 1
+    },
+    {
+      "stage": {
+        "material_processing": 0.04354,
+        "assessment_generation": 0.014159,
+        "course_question": 0.010683,
+        "plan_generation": 0.016234,
+        "replan": 0.0
+      },
+      "total": 0.084616,
+      "observed": 17,
+      "statuses": {
+        "succeeded": 17
+      },
+      "qa": 12,
+      "replan": true,
+      "initial": true,
+      "pdf": 2,
+      "quiz": true,
+      "round": 2
+    },
+    {
+      "stage": {
+        "material_processing": 0.044352,
+        "assessment_generation": 0.012487,
+        "course_question": 0.011408,
+        "plan_generation": 0.022094,
+        "replan": 0.0
+      },
+      "total": 0.090341,
+      "observed": 17,
+      "statuses": {
+        "succeeded": 17
+      },
+      "qa": 12,
+      "replan": true,
+      "initial": true,
+      "pdf": 2,
+      "quiz": true,
+      "round": 3
+    },
+    {
+      "stage": {
+        "material_processing": 0.041243,
+        "assessment_generation": 0.012344,
+        "course_question": 0.010563,
+        "plan_generation": 0.015911,
+        "replan": 0.0
+      },
+      "total": 0.080061,
+      "observed": 17,
+      "statuses": {
+        "succeeded": 17
+      },
+      "qa": 12,
+      "replan": true,
+      "initial": true,
+      "pdf": 2,
+      "quiz": true,
+      "round": 4
+    },
+    {
+      "stage": {
+        "material_processing": 0.043653,
+        "assessment_generation": 0.013641,
+        "course_question": 0.010407,
+        "plan_generation": 0.015631,
+        "replan": 0.0
+      },
+      "total": 0.08333199999999999,
+      "observed": 17,
+      "statuses": {
+        "succeeded": 17
+      },
+      "qa": 12,
+      "replan": true,
+      "initial": true,
+      "pdf": 2,
+      "quiz": true,
+      "round": 5
+    }
+  ],
+  "c_phases": [
+    {
+      "phases": {
+        "init": {
+          "seconds": 22.196,
+          "cost": 0.014499,
+          "canConfirm": true,
+          "scheduled": 26,
+          "unscheduled": 2
+        },
+        "re": {
+          "seconds": 1.524,
+          "cost": 0.0,
+          "canConfirm": true,
+          "scheduled": 25,
+          "unscheduled": 0
+        }
+      },
+      "round": 1
+    },
+    {
+      "phases": {
+        "init": {
+          "seconds": 22.473,
+          "cost": 0.016234,
+          "canConfirm": true,
+          "scheduled": 33,
+          "unscheduled": 3
+        },
+        "re": {
+          "seconds": 1.216,
+          "cost": 0.0,
+          "canConfirm": true,
+          "scheduled": 29,
+          "unscheduled": 3
+        }
+      },
+      "round": 2
+    },
+    {
+      "phases": {
+        "init": {
+          "seconds": 30.663,
+          "cost": 0.022094,
+          "canConfirm": true,
+          "scheduled": 36,
+          "unscheduled": 0
+        },
+        "re": {
+          "seconds": 1.215,
+          "cost": 0.0,
+          "canConfirm": true,
+          "scheduled": 31,
+          "unscheduled": 4
+        }
+      },
+      "round": 3
+    },
+    {
+      "phases": {
+        "init": {
+          "seconds": 21.031,
+          "cost": 0.015911,
+          "canConfirm": true,
+          "scheduled": 36,
+          "unscheduled": 0
+        },
+        "re": {
+          "seconds": 1.037,
+          "cost": 0.0,
+          "canConfirm": true,
+          "scheduled": 35,
+          "unscheduled": 0
+        }
+      },
+      "round": 4
+    },
+    {
+      "phases": {
+        "init": {
+          "seconds": 22.149,
+          "cost": 0.015631,
+          "canConfirm": true,
+          "scheduled": 31,
+          "unscheduled": 0
+        },
+        "re": {
+          "seconds": 1.491,
+          "cost": 0.0,
+          "canConfirm": true,
+          "scheduled": 30,
+          "unscheduled": 0
+        }
+      },
+      "round": 5
+    }
+  ],
+  "d": {
+    "n": 120,
+    "grid": [
+      [
+        [
+          0,
+          10,
+          1.1701499461196363,
+          59.56294998759404
+        ],
+        [
+          0,
+          10,
+          3.3806500141508877,
+          173.21505001746118
+        ],
+        [
+          0,
+          10,
+          7.825999986380339,
+          416.1058999598026
+        ]
+      ],
+      [
+        [
+          7,
+          10,
+          0.9762999834492803,
+          29.97999999206513
+        ],
+        [
+          10,
+          10,
+          3.2807000097818673,
+          252.87374993786216
+        ],
+        [
+          10,
+          10,
+          8.480749966111034,
+          995.1010999502614
+        ]
+      ],
+      [
+        [
+          8,
+          10,
+          1.2684499961324036,
+          10.266650002449751
+        ],
+        [
+          10,
+          10,
+          3.4282999695278704,
+          215.15709994127974
+        ],
+        [
+          10,
+          10,
+          7.087300007697195,
+          621.9333499902859
+        ]
+      ],
+      [
+        [
+          0,
+          0,
+          1.229100045748055,
+          1.140400068834424
+        ],
+        [
+          0,
+          0,
+          3.4737999667413533,
+          181.93009996321052
+        ],
+        [
+          0,
+          0,
+          8.535149972885847,
+          415.3135500382632
+        ]
+      ]
+    ],
+    "miss": 55,
+    "overload_wrong": 0,
+    "cp_unknown": 0
+  },
+  "e": [
+    {
+      "chunk": 256,
+      "n": 40,
+      "ok": 40,
+      "support": 28,
+      "hit": 23,
+      "p95": 1.1896,
+      "median_cost": 0.00022499,
+      "model": "deepseek-flash"
+    },
+    {
+      "chunk": 384,
+      "n": 40,
+      "ok": 40,
+      "support": 28,
+      "hit": 28,
+      "p95": 1.1367,
+      "median_cost": 0.00024712,
+      "model": "deepseek-flash"
+    }
+  ]
+}
